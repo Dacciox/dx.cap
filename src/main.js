@@ -327,7 +327,9 @@ $("gpu").addEventListener("change", updatePlan);
 
 invoke("detect_gpu").then((name) => {
   state.gpuName = name;
-  $("gpu-tag").textContent = name ? `${name} · faster` : "no supported GPU";
+  $("gpu-label").title = name
+    ? `Use your ${name} graphics card's video encoder. Several times faster.`
+    : "No supported GPU encoder found on this PC.";
   $("gpu").disabled = !name;
   $("gpu-label").classList.toggle("disabled", !name);
   if (!name) $("gpu").checked = false;
