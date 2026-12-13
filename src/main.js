@@ -13,7 +13,7 @@ const state = {
   outPt: 0,
   targetMb: localStorage.getItem("targetMb") ?? "20", // "" = original
   busy: false,
-  usingPreview: false,
+  previewStage: 0, // 0 original, 1 remuxed copy, 2 converted copy
   gpuName: null,
 };
 
@@ -54,19 +54,24 @@ async function load(path) {
     state.probe = p;
     state.inPt = 0;
     state.outPt = p.duration;
-    state.usingPreview = false;
+    state.previewStage = 0;
     $("file-name").textContent = fileName(path);
     $("file-name").title = path;
     const fps = Math.round(p.fps * 100) / 100;
-    $("file-meta").innerHTML = `${p.width}×${p.height} · ${fps} fps · ${fmtShort(p.duration)} · <b>${fmtMb(p.size_bytes / 1e6)}</b>`;
+    $("file-meta").innerHTML = `${p.width}×${p.height} · ${fps} fps · ${escapeHtml(p.vcodec.toUpperCase())} · ${fmtShort(p.duration)} · <b>${fmtMb(p.size_bytes / 1e6)}</b>`;
     $("t-dur").textContent = fmt(p.duration);
     $("preview-note").hidden = true;
     app.classList.remove("empty");
     setStatus("idle");
-    video.src = convertFileSrc(path);
-    video.load();
     renderTimeline();
     updatePlan();
+    if (NATIVE.includes(p.vcodec)) {
+      video.src = convertFileSrc(path);
+      video.load();
+    } else {
+      video.removeAttribute("src");
+      usePreview(false); // e.g. HEVC: the built-in player can't decode it, convert right away
+    }
   } catch (e) {
     app.classList.add("empty");
     const t = document.querySelector(".drop-title");
@@ -75,24 +80,38 @@ async function load(path) {
   }
 }
 
-// If the built-in player can't decode it (HEVC, some MKV/AVI), build a small preview copy.
-video.addEventListener("error", async () => {
-  if (!state.probe || state.usingPreview) return;
-  state.usingPreview = true;
+// Codecs the built-in (Chromium) player decodes. Anything else gets a converted preview.
+const NATIVE = ["h264", "vp8", "vp9", "av1"];
+
+async function usePreview(remux) {
+  const probe = state.probe;
+  state.previewStage = remux ? 1 : 2;
   $("preview-note").hidden = false;
-  $("preview-note").textContent = "Preparing preview…";
+  $("preview-note").textContent = remux ? "Preparing preview…" : "Converting preview…";
   setBusy(true, false);
   try {
-    const prev = await invoke("make_preview", { probe: state.probe });
+    const prev = await invoke("make_preview", { probe, remux });
+    if (state.probe !== probe) return; // another file was opened meanwhile
+    const t = video.currentTime || 0;
     video.src = convertFileSrc(prev);
     video.load();
-    $("preview-note").textContent = "Low-res preview · export uses the original";
+    video.currentTime = t;
+    if (remux) $("preview-note").hidden = true; // full quality, nothing to mention
+    else $("preview-note").textContent = "Converted preview · export uses the original";
   } catch (e) {
-    $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
+    if (state.probe === probe) $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
   } finally {
     setBusy(false, false);
     setStatus("idle");
   }
+}
+
+// If the player can't open the original, first try a quick lossless remux, then a conversion.
+video.addEventListener("error", () => {
+  if (!state.probe || state.busy || !video.getAttribute("src")) return;
+  if (state.previewStage === 0) usePreview(state.probe.vcodec !== "h264" ? false : true);
+  else if (state.previewStage === 1) usePreview(false);
+  else $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
 });
 
 // ------------------------------------------------------------ timeline
@@ -121,8 +140,22 @@ function seek(t) {
 }
 
 let drag = null;
+let scrubSound = false, scrubTimer = null, lastScrub = 0;
+
+// Play a short slice of audio at the new position while dragging (only when paused).
+function scrubAudio() {
+  if (!scrubSound || video.muted || video.volume === 0) return;
+  const now = performance.now();
+  if (now - lastScrub < 90) return;
+  lastScrub = now;
+  video.play().catch(() => {});
+  clearTimeout(scrubTimer);
+  scrubTimer = setTimeout(() => video.pause(), 80);
+}
+
 timeline.addEventListener("pointerdown", (e) => {
   if (!state.probe) return;
+  scrubSound = video.paused;
   drag = e.target.id === "h-in" ? "in" : e.target.id === "h-out" ? "out" : "seek";
   timeline.setPointerCapture(e.pointerId);
   onDrag(e);
@@ -131,6 +164,13 @@ timeline.addEventListener("pointermove", (e) => drag && onDrag(e));
 timeline.addEventListener("pointerup", () => {
   if (drag === "in" || drag === "out") updatePlan();
   drag = null;
+  if (scrubSound) {
+    clearTimeout(scrubTimer);
+    const t = video.currentTime;
+    video.pause();
+    video.currentTime = t;
+  }
+  scrubSound = false;
 });
 
 function onDrag(e) {
@@ -144,6 +184,7 @@ function onDrag(e) {
   } else {
     seek(t);
   }
+  scrubAudio();
 }
 
 function setIn() {
@@ -162,15 +203,15 @@ function setOut() {
 // Stop at the end point when playing through the selection.
 let lastTime = 0;
 video.addEventListener("timeupdate", () => {
-  if (!video.paused && lastTime < state.outPt && video.currentTime >= state.outPt) {
+  if (!drag && !video.paused && lastTime < state.outPt && video.currentTime >= state.outPt) {
     video.pause();
     video.currentTime = state.outPt;
   }
   lastTime = video.currentTime;
   renderTimeline();
 });
-video.addEventListener("play", () => ($("play-btn").textContent = "❚❚"));
-video.addEventListener("pause", () => ($("play-btn").textContent = "▶"));
+video.addEventListener("play", () => { if (!scrubSound) $("play-btn").textContent = "❚❚"; });
+video.addEventListener("pause", () => { if (!scrubSound) $("play-btn").textContent = "▶"; });
 window.addEventListener("resize", renderTimeline);
 
 // Smooth playhead while playing.

@@ -55,7 +55,7 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 
 #player-wrap { grid-column: 1 / 3; grid-row: 1; background: #000; border-radius: 6px; position: relative; min-height: 0;
   display: flex; align-items: center; justify-content: center; border: 2px solid transparent; overflow: hidden; }
-#video { max-width: 100%; max-height: 100%; }
+#video { width: 100%; height: 100%; object-fit: contain; display: block; }
 #file-info { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.65); color: var(--muted);
   font-size: 12px; padding: 3px 9px; border-radius: 4px; display: flex; gap: 8px; align-items: center; max-width: calc(100% - 20px); }
 #file-name { color: var(--text); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -82,9 +82,12 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 #sel { position: absolute; top: 0; bottom: 0; background: var(--sel); border-top: 2px solid var(--accent);
   border-bottom: 2px solid var(--accent); pointer-events: none; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 #sel-len { font-size: 11px; color: var(--text); background: rgba(0,0,0,.5); padding: 0 6px; border-radius: 3px; position: relative; z-index: 4; white-space: nowrap; }
-.handle { position: absolute; top: -2px; bottom: -2px; width: 12px; margin-left: -6px; background: var(--accent);
+.handle { position: absolute; top: -2px; bottom: -2px; width: 12px; background: var(--accent);
   border-radius: 2px; cursor: ew-resize; z-index: 2; }
 .handle::after { content: ""; position: absolute; left: 5px; top: 10px; bottom: 10px; width: 2px; background: rgba(255,255,255,.7); }
+/* handles sit inside the selection so they never overhang the track ends */
+#h-in { margin-left: 0; }
+#h-out { margin-left: -12px; }
 #playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 3; }
 
 /* ---------------------------------------------------------------- size + options */
@@ -118,6 +121,7 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 #ptop { display: flex; align-items: baseline; gap: 8px; height: 18px; line-height: 18px; font-size: 12px; color: var(--muted); white-space: nowrap; min-width: 0; }
 #stage { color: var(--text); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #pct { font-size: 15px; font-weight: 600; color: var(--text); line-height: 18px; }
+#status.idle #eta { order: 5; }
 #status-link { color: var(--text); text-decoration: underline; cursor: pointer; flex: none; }
 #status.idle #stage { color: var(--muted); }
 #status.ok #stage { color: var(--ok); }

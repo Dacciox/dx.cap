@@ -623,12 +623,15 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
     }
 }
 
-/// Make a small H.264 copy for previewing files the built-in player can't play
-/// (HEVC, MKV, AVI…). Exports always use the original file.
-pub fn make_preview(runner: &Runner, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
+/// Make a copy the built-in player can play. Exports always use the original.
+/// `remux`: copy the video stream into a fresh MP4 (seconds, full quality); fixes
+/// files whose container the player chokes on. Otherwise re-encode to H.264,
+/// on the GPU when available.
+pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, progress: Progress) -> Result<PathBuf, String> {
     runner.cancelled.store(false, Ordering::SeqCst);
+    let kind = if remux { "remux" } else { "h264" };
     let out = std::env::temp_dir().join(format!(
-        "cliptrim-preview-{:x}.mp4",
+        "cliptrim-preview-{:x}-{kind}.mp4",
         hash(&format!("{}{}", p.path, p.size_bytes))
     ));
     if out.exists() {
@@ -636,15 +639,29 @@ pub fn make_preview(runner: &Runner, p: &Probe, progress: Progress) -> Result<Pa
     }
     let tmp = out.with_extension("part.mp4");
     let mut a = vec![s("-y"), s("-i"), p.path.clone(), s("-map"), s("0:v:0"), s("-map"), s("0:a:0?")];
-    a.extend([
-        s("-vf"), s("scale=-2:'min(540,ih)'"),
-        s("-c:v"), s("libx264"), s("-preset"), s("ultrafast"), s("-crf"), s("30"),
-        s("-g"), s("15"), s("-pix_fmt"), s("yuv420p"),
-        s("-c:a"), s("aac"), s("-b:a"), s("96k"),
-        s("-movflags"), s("+faststart"),
-        tmp.to_string_lossy().into(),
-    ]);
-    let r = runner.run(&a, p.duration, &mut |f| progress("Preparing preview", f));
+    if remux {
+        a.extend([s("-c:v"), s("copy")]);
+    } else {
+        match detect_gpu() {
+            Some(g) => {
+                a.extend([s("-vf"), s("scale=-2:'min(1080,ih)'"), s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
+                a.extend(g.quality_args());
+            }
+            None => a.extend([
+                s("-vf"), s("scale=-2:'min(720,ih)'"),
+                s("-c:v"), s("libx264"), s("-preset"), s("veryfast"), s("-crf"), s("22"), s("-pix_fmt"), s("yuv420p"),
+            ]),
+        }
+        a.extend([s("-g"), s("30")]);
+    }
+    if p.acodec == "aac" {
+        a.extend([s("-c:a"), s("copy")]);
+    } else {
+        a.extend([s("-c:a"), s("aac"), s("-b:a"), s("160k")]);
+    }
+    a.extend([s("-movflags"), s("+faststart"), tmp.to_string_lossy().into()]);
+    let label = if remux { "Preparing preview" } else { "Converting preview" };
+    let r = runner.run(&a, p.duration, &mut |f| progress(label, f));
     if let Err(e) = r {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);

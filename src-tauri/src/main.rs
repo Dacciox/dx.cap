@@ -59,11 +59,11 @@ async fn export(app: AppHandle, runner: State<'_, Runner>, job: Job, probe: Prob
 }
 
 #[tauri::command]
-async fn make_preview(app: AppHandle, runner: State<'_, Runner>, probe: Probe) -> Result<String, String> {
+async fn make_preview(app: AppHandle, runner: State<'_, Runner>, probe: Probe, remux: bool) -> Result<String, String> {
     let runner = runner.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut emit = emitter(app);
-        ffmpeg::make_preview(&runner, &probe, &mut emit).map(|p| p.to_string_lossy().into_owned())
+        ffmpeg::make_preview(&runner, &probe, remux, &mut emit).map(|p| p.to_string_lossy().into_owned())
     })
     .await
     .map_err(|e| e.to_string())?
