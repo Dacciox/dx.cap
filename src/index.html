@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Clip Trimmer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main id="app" class="empty">
+    <section id="drop">
+      <div class="drop-inner">
+        <div class="drop-title">Drop a video here</div>
+        <button id="open-btn">Open file…</button>
+        <div class="hint">or press Ctrl+O</div>
+      </div>
+    </section>
+
+    <section id="editor">
+      <div id="player-wrap">
+        <video id="video" preload="auto"></video>
+        <div id="preview-note" hidden></div>
+      </div>
+
+      <div id="transport">
+        <button id="play-btn" title="Play/pause (Space)">▶</button>
+        <span id="time">0:00.00 / 0:00.00</span>
+        <span class="spacer"></span>
+        <button id="in-btn" title="Set start at playhead (I)">[ Set start</button>
+        <button id="out-btn" title="Set end at playhead (O)">Set end ]</button>
+      </div>
+
+      <div id="timeline">
+        <div id="track"></div>
+        <div id="sel"></div>
+        <div id="h-in" class="handle"></div>
+        <div id="h-out" class="handle"></div>
+        <div id="playhead"></div>
+      </div>
+      <div id="sel-info"></div>
+
+      <div id="controls">
+        <div class="row">
+          <span class="label">Max size</span>
+          <div id="presets" class="chips">
+            <button data-mb="">Original</button>
+            <button data-mb="10">10 MB</button>
+            <button data-mb="20">20 MB</button>
+            <button data-mb="50">50 MB</button>
+            <button data-mb="500">500 MB</button>
+            <label class="custom">
+              <input id="custom-mb" type="number" min="1" step="1" placeholder="Custom" /> MB
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <label class="check" title="Re-encodes so the cut lands on the exact frame instead of the nearest keyframe">
+            <input type="checkbox" id="exact" /> Exact cut
+          </label>
+          <label class="check"><input type="checkbox" id="mute" /> Remove audio</label>
+          <span class="spacer"></span>
+          <span id="file-name"></span>
+          <button id="close-btn" title="Open another file">✕</button>
+        </div>
+        <div id="plan"></div>
+        <div class="row export-row">
+          <div id="progress" hidden>
+            <div id="bar"><div id="bar-fill"></div></div>
+            <span id="progress-text"></span>
+          </div>
+          <span id="result"></span>
+          <span class="spacer"></span>
+          <button id="cancel-btn" hidden>Cancel</button>
+          <button id="export-btn" class="primary">Export</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="main.js"></script>
+</body>
+</html>
