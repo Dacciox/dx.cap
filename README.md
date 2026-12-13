@@ -7,7 +7,8 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 1. Drop a video on the window (or Ctrl+O), or pick one from the **Clips** panel on the start screen. Choose your clip folder there once, and every video in it and its subfolders shows up with a thumbnail, newest first. Thumbnails are cached in `%TEMP%\cliptrim-thumbs`.
 2. Set the start and end: drag the handles, or press **I** / **O** at the playhead. Want several parts joined into one file? Press **A** (or the **+** button) to add another cut at the playhead. Click a cut to edit it, grab the edge of any cut to resize it, and right-click a cut to remove it, keep only it, or reset to the whole clip. Playback skips the gaps.
 3. Pick a max size, or **Original** to keep full quality.
-4. **Export.** The result is saved next to the source as `name_clip.mp4`. Click the name in the status bar (or press **F2**) to choose another one; after the export, **Rename** changes it again. In the clip library, right-click a clip (or hover it and press **F2**) to rename the file.
+4. **Several clips?** Drop more videos, press **+** in the **Clips** list (it opens your clip library), or use Ctrl+O with several files selected. Each clip keeps its own cuts, name, size and options; click one to switch. As soon as the list holds more than one clip the **Export** button becomes **Export all**: the clips export one after another ("2 of 5" in the progress bar) while you keep editing the waiting ones. Right-click a clip to export only that one. Ctrl+B collapses the list to a thumbnail strip.
+5. **Export.** The result is saved next to the source as `name_clip.mp4`. Click the name in the status bar (or press **F2**) to choose another one; after the export, **Rename** changes it again. In the clip library, right-click a clip (or hover it and press **F2**) to rename the file.
 
 | Key | Action |
 |---|---|
@@ -22,9 +23,10 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 | Ctrl+Z | Undo the last cut change |
 | F2 | Rename the export |
 | Home / End | Jump to start / end of the active cut |
-| Ctrl+Enter | Export |
+| Ctrl+Enter | Export (all clips in the list) |
+| Ctrl+B | Collapse / expand the clip list |
 
-Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-encoded); the preview is adjusted to roughly match, so you hear about what you'll get. **Delete original** moves the source to the Recycle Bin after a successful export and opens the new clip.
+Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-encoded); the preview is adjusted to roughly match, so you hear about what you'll get. **Delete original** moves the source to the Recycle Bin after a successful export and swaps the exported clip into its place in the list.
 
 ## What it does under the hood
 
