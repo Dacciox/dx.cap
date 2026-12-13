@@ -58,7 +58,8 @@ async function load(path) {
     $("file-name").textContent = fileName(path);
     $("file-name").title = path;
     const fps = Math.round(p.fps * 100) / 100;
-    $("file-meta").innerHTML = `${p.width}×${p.height} · ${fps} fps · ${escapeHtml(p.vcodec.toUpperCase())} · ${fmtShort(p.duration)} · <b>${fmtMb(p.size_bytes / 1e6)}</b>`;
+    $("file-meta").innerHTML = [`${p.width}×${p.height}`, `${fps} fps`, escapeHtml(p.vcodec.toUpperCase()), fmtShort(p.duration), `<b>${fmtMb(p.size_bytes / 1e6)}</b>`]
+      .map((x) => `<span>${x}</span>`).join("");
     $("t-dur").textContent = fmt(p.duration);
     $("preview-note").hidden = true;
     app.classList.remove("empty");
@@ -173,13 +174,19 @@ timeline.addEventListener("pointerup", () => {
   scrubSound = false;
 });
 
+// Smallest selection: the width of both handles, so they can never overlap.
+function minGap() {
+  const w = timeline.getBoundingClientRect().width || 1;
+  return Math.max(0.1, (26 / w) * dur());
+}
+
 function onDrag(e) {
   const t = timeAt(e.clientX);
   if (drag === "in") {
-    state.inPt = Math.min(t, state.outPt - 0.1);
+    state.inPt = clamp(t, 0, state.outPt - minGap());
     seek(state.inPt);
   } else if (drag === "out") {
-    state.outPt = Math.max(t, state.inPt + 0.1);
+    state.outPt = clamp(t, state.inPt + minGap(), dur());
     seek(state.outPt);
   } else {
     seek(t);
@@ -189,13 +196,13 @@ function onDrag(e) {
 
 function setIn() {
   if (!state.probe) return;
-  state.inPt = Math.min(video.currentTime, state.outPt - 0.1);
+  state.inPt = clamp(video.currentTime, 0, state.outPt - minGap());
   renderTimeline();
   updatePlan();
 }
 function setOut() {
   if (!state.probe) return;
-  state.outPt = Math.max(video.currentTime, state.inPt + 0.1);
+  state.outPt = clamp(video.currentTime, state.inPt + minGap(), dur());
   renderTimeline();
   updatePlan();
 }
@@ -392,7 +399,7 @@ function renderExportBtn() {
     b.disabled = false;
   } else {
     b.classList.remove("cancel");
-    b.innerHTML = "Export<small>Ctrl+Enter</small>";
+    b.innerHTML = "Export";
     b.disabled = !planOk || !state.probe;
   }
 }

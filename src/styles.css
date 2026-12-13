@@ -57,9 +57,10 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
   display: flex; align-items: center; justify-content: center; border: 2px solid transparent; overflow: hidden; }
 #video { width: 100%; height: 100%; object-fit: contain; display: block; }
 #file-info { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.65); color: var(--muted);
-  font-size: 12px; padding: 3px 9px; border-radius: 4px; display: flex; gap: 8px; align-items: center; max-width: calc(100% - 20px); }
+  font-size: 12px; padding: 6px 10px; border-radius: 4px; max-width: calc(100% - 20px); }
+#file-head { display: flex; gap: 10px; align-items: center; margin-bottom: 3px; }
+#file-meta { display: flex; flex-direction: column; line-height: 1.55; }
 #file-name { color: var(--text); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-#file-meta { white-space: nowrap; }
 #file-meta b { color: var(--text); font-weight: 500; }
 #close-btn { cursor: pointer; padding: 0 2px; }
 #close-btn:hover { color: var(--text); }
@@ -77,6 +78,8 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 /* ---------------------------------------------------------------- transport */
 #transport { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .sq { width: 34px; height: 30px; padding: 0; font-size: 13px; flex: none; }
+.mark { height: 30px; padding: 0 10px; flex: none; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.mark svg { color: var(--accent); }
 #timeline { flex: 1; position: relative; height: 30px; cursor: pointer; }
 #track { position: absolute; inset: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
 #sel { position: absolute; top: 0; bottom: 0; background: var(--sel); border-top: 2px solid var(--accent);
@@ -138,6 +141,5 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 
 #export-btn { font-size: 16px; border-radius: 4px; text-transform: uppercase;
   letter-spacing: .06em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
-#export-btn small { font: 400 10px "Azeret Mono", Consolas, monospace; opacity: .8; text-transform: none; letter-spacing: 0; }
 #export-btn.cancel { background: var(--panel); border-color: var(--line); color: var(--text); }
 #export-btn.cancel:hover { border-color: var(--danger); color: #ffb3b4; }
