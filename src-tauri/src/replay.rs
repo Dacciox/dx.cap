@@ -1,0 +1,712 @@
+//! Instant replay: a background FFmpeg recorder that keeps the last couple of
+//! minutes of a game (or the desktop) in 2-second MPEG-TS chunks, and joins the
+//! newest chunks into an MP4 on a hotkey, without re-encoding.
+//!
+//! Video comes from FFmpeg's `gdigrab` and is encoded on the GPU when possible.
+//! Audio is captured by a small WASAPI thread (just the game's process, or the
+//! whole default output device) and piped to FFmpeg over a local TCP socket,
+//! because FFmpeg itself cannot do per-process loopback capture.
+
+use crate::{ffmpeg, library};
+use serde::{Deserialize, Serialize};
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+const SEG_SECS: u32 = 2;
+const MAX_LENGTH: u32 = 300;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    /// Recorder should be running (also restored on the next app start).
+    pub enabled: bool,
+    pub length_secs: u32,
+    /// Global shortcut, in Tauri syntax, e.g. "Alt+F10".
+    pub hotkey: String,
+    /// "720p30", "1080p60" or "native".
+    pub quality: String,
+    /// Record only the focused fullscreen game and its audio.
+    pub game_only: bool,
+    /// With `game_only`: record the whole desktop while no game is detected.
+    pub fallback_desktop: bool,
+    /// Where replays are saved (the clip library folder).
+    pub folder: String,
+    /// Show a small toast window when a replay is saved.
+    pub notify: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            enabled: false,
+            length_secs: 120,
+            hotkey: "Alt+F10".into(),
+            quality: "1080p60".into(),
+            game_only: true,
+            fallback_desktop: false,
+            folder: String::new(),
+            notify: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Status {
+    /// off | waiting | recording | blocked | saving
+    pub state: String,
+    /// What is being recorded (game name, or "Desktop").
+    pub target: String,
+    /// Seconds currently in the buffer.
+    pub buffered: u32,
+    pub message: String,
+}
+
+struct Session {
+    dir: PathBuf,
+}
+
+struct Running {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+pub struct Replay {
+    cfg: Mutex<Config>,
+    status: Mutex<Status>,
+    run: Mutex<Option<Running>>,
+    session: Arc<Mutex<Option<Session>>>,
+    saving: Mutex<()>,
+}
+
+fn work_dir() -> PathBuf {
+    std::env::temp_dir().join("cliptrimmer-replay")
+}
+
+fn config_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("replay.json"))
+}
+
+pub fn load_config(app: &AppHandle) -> Config {
+    config_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_config(app: &AppHandle, cfg: &Config) {
+    if let Some(p) = config_path(app) {
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, serde_json::to_string_pretty(cfg).unwrap_or_default());
+    }
+}
+
+impl Replay {
+    pub fn config(&self) -> Config {
+        self.cfg.lock().unwrap().clone()
+    }
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.run.lock().unwrap().is_some()
+    }
+}
+
+fn set_status(app: &AppHandle, state: &str, target: &str, buffered: u32, message: &str) {
+    let r = app.state::<Replay>();
+    let s = Status { state: state.into(), target: target.into(), buffered, message: message.into() };
+    *r.status.lock().unwrap() = s.clone();
+    let _ = app.emit("replay-status", s);
+    crate::refresh_tray(app);
+}
+
+// ---------------------------------------------------------------- control
+
+/// Apply a new config: persist it, re-register the hotkey and (re)start or stop the recorder.
+pub fn apply(app: &AppHandle, cfg: Config) {
+    let r = app.state::<Replay>();
+    let old = std::mem::replace(&mut *r.cfg.lock().unwrap(), cfg.clone());
+    save_config(app, &cfg);
+    register_hotkey(app, &cfg.hotkey);
+    let running = r.is_enabled();
+    let restart_needed = old.length_secs != cfg.length_secs
+        || old.quality != cfg.quality
+        || old.game_only != cfg.game_only
+        || old.fallback_desktop != cfg.fallback_desktop;
+    if running && (!cfg.enabled || restart_needed) {
+        stop(app);
+    }
+    if cfg.enabled && !r.is_enabled() {
+        start(app);
+    }
+    if !cfg.enabled {
+        set_status(app, "off", "", 0, "");
+    }
+}
+
+pub fn register_hotkey(app: &AppHandle, hotkey: &str) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    if !hotkey.trim().is_empty() {
+        if let Err(e) = gs.register(hotkey) {
+            eprintln!("could not register hotkey {hotkey}: {e}");
+        }
+    }
+}
+
+fn start(app: &AppHandle) {
+    let r = app.state::<Replay>();
+    let mut run = r.run.lock().unwrap();
+    if run.is_some() {
+        return;
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let (a, s, cfg, sess) = (app.clone(), stop.clone(), r.config(), r.session.clone());
+    let thread = std::thread::spawn(move || supervise(a, cfg, s, sess));
+    *run = Some(Running { stop, thread: Some(thread) });
+}
+
+pub fn stop(app: &AppHandle) {
+    let r = app.state::<Replay>();
+    let running = r.run.lock().unwrap().take();
+    if let Some(mut run) = running {
+        run.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = run.thread.take() {
+            let _ = t.join();
+        }
+    }
+    *r.session.lock().unwrap() = None;
+    set_status(app, "off", "", 0, "");
+}
+
+/// Turn the recorder on or off from the UI or tray.
+pub fn set_enabled(app: &AppHandle, on: bool) {
+    let mut cfg = app.state::<Replay>().config();
+    cfg.enabled = on;
+    apply(app, cfg);
+}
+
+// ---------------------------------------------------------------- recording
+
+struct Target {
+    hwnd: isize,
+    pid: u32,
+    name: String,
+}
+
+fn scale_for(quality: &str) -> (u32, u32, u32) {
+    // (max height, fps, video kbps); 0 height = native.
+    match quality {
+        "720p30" => (720, 30, 6000),
+        "native" => (0, 60, 20000),
+        _ => (1080, 60, 14000),
+    }
+}
+
+fn encoder_args(kbps: u32) -> Vec<String> {
+    let k = |v: &str| v.to_string();
+    let mut v: Vec<String> = match ffmpeg::detect_gpu() {
+        Some(g) => {
+            let mut a = vec![k("-c:v"), g.encoder().into()];
+            match g {
+                ffmpeg::Gpu::Nvenc => a.extend(["-preset", "p4", "-rc", "cbr"].map(k)),
+                ffmpeg::Gpu::Amf => a.extend(["-quality", "speed", "-rc", "cbr"].map(k)),
+                ffmpeg::Gpu::Qsv => a.extend(["-preset", "veryfast"].map(k)),
+            }
+            a
+        }
+        None => ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency"].map(k).to_vec(),
+    };
+    v.extend(["-b:v".into(), format!("{kbps}k"), "-maxrate".into(), format!("{kbps}k"), "-bufsize".into(), format!("{}k", kbps * 2)]);
+    v
+}
+
+fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u16) -> Result<Child, String> {
+    let (max_h, fps, kbps) = scale_for(&cfg.quality);
+    let mut c = ffmpeg::command();
+    c.args(["-loglevel", "error", "-f", "gdigrab", "-framerate", &fps.to_string(), "-draw_mouse", "0", "-i"]);
+    match target {
+        Some(t) => c.arg(format!("hwnd=0x{:x}", t.hwnd)),
+        None => c.arg("desktop"),
+    };
+    c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{audio_port}")]);
+    // Even dimensions are required by the encoders; cap the height if asked to.
+    let vf = if max_h > 0 { format!("scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12".into() };
+    c.args(["-map", "0:v", "-map", "1:a", "-vf", &vf, "-af", "aresample=async=1"]);
+    c.args(encoder_args(kbps));
+    c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &format!("expr:gte(t,n_forced*{SEG_SECS})")]);
+    c.args(["-c:a", "aac", "-b:a", "160k"]);
+    c.args(["-f", "segment", "-segment_time", &SEG_SECS.to_string(), "-segment_format", "mpegts", "-reset_timestamps", "0"]);
+    c.arg(dir.join("seg_%05d.ts"));
+    c.stdout(Stdio::null()).stderr(Stdio::null());
+    c.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))
+}
+
+fn segments(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|e| e == "ts").unwrap_or(false)).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mutex<Option<Session>>>) {
+    let root = work_dir();
+    let _ = std::fs::remove_dir_all(&root);
+    let keep = (cfg.length_secs.min(MAX_LENGTH) / SEG_SECS + 4) as usize;
+    let mut sleep_until_ok = Instant::now();
+    let mut fails: Vec<Instant> = Vec::new();
+    let mut n = 0u32;
+    let mut last_target: Option<Target> = None;
+
+    while !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(400));
+        if Instant::now() < sleep_until_ok {
+            continue;
+        }
+        // Pick what to record.
+        let target: Option<Target>;
+        if cfg.game_only {
+            let alive = last_target.as_ref().map(|t| win::alive(t.hwnd)).unwrap_or(false);
+            let found = if alive { None } else { win::foreground_game() };
+            match (alive, found) {
+                (true, _) => target = last_target.take(),
+                (false, Some(t)) => target = Some(t),
+                (false, None) => {
+                    if cfg.fallback_desktop {
+                        target = None;
+                    } else {
+                        set_status(&app, "waiting", "", 0, "Waiting for a fullscreen game");
+                        continue;
+                    }
+                }
+            }
+        } else {
+            target = None;
+        }
+
+        n += 1;
+        let dir = root.join(format!("s{n}"));
+        let _ = std::fs::create_dir_all(&dir);
+        let name = target.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| "Desktop".into());
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(l) => l,
+            Err(e) => {
+                set_status(&app, "blocked", &name, 0, &format!("Audio socket failed: {e}"));
+                sleep_until_ok = Instant::now() + Duration::from_secs(5);
+                continue;
+            }
+        };
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let audio_stop = Arc::new(AtomicBool::new(false));
+        let pid = target.as_ref().map(|t| t.pid);
+        let audio = {
+            let s = audio_stop.clone();
+            std::thread::spawn(move || audio_thread(listener, pid, s))
+        };
+        let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, port) {
+            Ok(c) => c,
+            Err(e) => {
+                audio_stop.store(true, Ordering::SeqCst);
+                let _ = audio.join();
+                set_status(&app, "blocked", &name, 0, &e);
+                sleep_until_ok = Instant::now() + Duration::from_secs(10);
+                continue;
+            }
+        };
+        *session.lock().unwrap() = Some(Session { dir: dir.clone() });
+        let started = Instant::now();
+        let mut ticks = 0u32;
+        let mut ended_by_exit = false;
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            if let Ok(Some(_)) = child.try_wait() {
+                ended_by_exit = true;
+                break;
+            }
+            // The game closed, or another fullscreen game came to the front.
+            if let Some(t) = &target {
+                if !win::alive(t.hwnd) {
+                    break;
+                }
+                if ticks % 5 == 0 {
+                    if let Some(other) = win::foreground_game() {
+                        if other.hwnd != t.hwnd {
+                            break;
+                        }
+                    }
+                }
+            } else if cfg.game_only && ticks % 5 == 0 && win::foreground_game().is_some() {
+                break; // desktop fallback: a game started, switch to it
+            }
+            let segs = segments(&dir);
+            for old in segs.iter().take(segs.len().saturating_sub(keep)) {
+                let _ = std::fs::remove_file(old);
+            }
+            if ticks % 5 == 0 {
+                let buffered = (segs.len().saturating_sub(1) as u32 * SEG_SECS).min(cfg.length_secs);
+                set_status(&app, "recording", &name, buffered, "");
+            }
+            ticks += 1;
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        audio_stop.store(true, Ordering::SeqCst);
+        let _ = audio.join();
+        *session.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&dir);
+        last_target = None;
+
+        if ended_by_exit && started.elapsed() < Duration::from_secs(8) {
+            // FFmpeg died right away: capture is probably blocked (anti-cheat, protected window).
+            fails.push(Instant::now());
+            fails.retain(|t| t.elapsed() < Duration::from_secs(60));
+            if fails.len() >= 3 {
+                set_status(&app, "blocked", &name, 0, "Capture failed. The game may block screen capture (anti-cheat), or use exclusive fullscreen. Try borderless windowed.");
+                sleep_until_ok = Instant::now() + Duration::from_secs(15);
+                fails.clear();
+            } else {
+                sleep_until_ok = Instant::now() + Duration::from_secs(2);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Capture audio (one process, or the default output device) and stream raw
+/// 48 kHz stereo f32 to FFmpeg. Silence is padded in so the stream tracks real time.
+fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<AtomicBool>) {
+    let _ = listener.set_nonblocking(true);
+    let mut stream: Option<TcpStream> = None;
+    for _ in 0..200 {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        match listener.accept() {
+            Ok((s, _)) => {
+                let _ = s.set_nonblocking(false);
+                let _ = s.set_nodelay(true);
+                stream = Some(s);
+                break;
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+    let Some(mut out) = stream else { return };
+
+    #[cfg(windows)]
+    {
+        if capture_wasapi(&mut out, pid, &stop).is_ok() {
+            return;
+        }
+    }
+    let _ = pid;
+    // No audio source: send silence so the video still records.
+    let start = Instant::now();
+    let mut written = 0u64;
+    while !stop.load(Ordering::SeqCst) {
+        let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
+        if want > written + 480 {
+            let n = (want - written) as usize;
+            if out.write_all(&vec![0u8; n * 8]).is_err() {
+                return;
+            }
+            written = want;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+fn capture_wasapi(out: &mut TcpStream, pid: Option<u32>, stop: &AtomicBool) -> Result<(), String> {
+    use std::collections::VecDeque;
+    use wasapi::{initialize_mta, AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+    let _ = initialize_mta();
+    let fmt = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
+    let mut client = match pid {
+        Some(p) => AudioClient::new_application_loopback_client(p, true).map_err(|e| e.to_string())?,
+        None => {
+            let dev = DeviceEnumerator::new()
+                .and_then(|e| e.get_default_device(Direction::Render))
+                .map_err(|e| e.to_string())?;
+            dev.get_iaudioclient().map_err(|e| e.to_string())?
+        }
+    };
+    let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
+    client.initialize_client(&fmt, Direction::Capture, mode, None).map_err(|e| e.to_string())?;
+    let event = client.set_get_eventhandle().map_err(|e| e.to_string())?;
+    let capture = client.get_audiocaptureclient().map_err(|e| e.to_string())?;
+    client.start_stream().map_err(|e| e.to_string())?;
+
+    let start = Instant::now();
+    let mut written = 0u64; // frames
+    let mut queue: VecDeque<u8> = VecDeque::new();
+    while !stop.load(Ordering::SeqCst) {
+        let _ = event.wait_for_event(50);
+        if capture.get_next_packet_size().ok().flatten().unwrap_or(0) > 0 {
+            let _ = capture.read_from_device_to_deque(&mut queue);
+        }
+        if !queue.is_empty() {
+            let bytes: Vec<u8> = queue.drain(..).collect();
+            written += (bytes.len() / 8) as u64;
+            out.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+        // Silent sources deliver no packets: pad with zeros to keep pace with the video.
+        let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
+        if want > written + 2400 {
+            let n = (want - written - 960) as usize;
+            out.write_all(&vec![0u8; n * 8]).map_err(|e| e.to_string())?;
+            written += n as u64;
+        }
+    }
+    let _ = client.stop_stream();
+    Ok(())
+}
+
+// ---------------------------------------------------------------- saving
+
+#[derive(Clone, Serialize)]
+pub struct Saved {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+}
+
+fn sanitize(s: &str) -> String {
+    let t: String = s.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c }).collect();
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Join the newest `secs` of the buffer into an MP4 in the clip folder.
+pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
+    let r = app.state::<Replay>();
+    let cfg = r.config();
+    let _guard = r.saving.lock().map_err(|_| "busy".to_string())?;
+    let dir = r.session.lock().unwrap().as_ref().map(|s| s.dir.clone()).ok_or("Replay isn't recording right now.")?;
+    let prev = r.status();
+    set_status(app, "saving", &prev.target, prev.buffered, "");
+
+    let result = (|| {
+        let want = secs.unwrap_or(cfg.length_secs).clamp(SEG_SECS, MAX_LENGTH);
+        let mut segs = segments(&dir);
+        segs.pop(); // newest is still being written
+        let take = (want / SEG_SECS) as usize;
+        let from = segs.len().saturating_sub(take);
+        let segs = &segs[from..];
+        if segs.is_empty() {
+            return Err("The buffer is still empty. Try again in a few seconds.".to_string());
+        }
+        let folder = if cfg.folder.is_empty() { default_folder() } else { PathBuf::from(&cfg.folder) };
+        std::fs::create_dir_all(&folder).map_err(|e| format!("Can't write to {}: {e}", folder.display()))?;
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
+        let who = if prev.target.is_empty() { "Desktop".to_string() } else { sanitize(&prev.target) };
+        let out = folder.join(format!("Replay {who} {stamp}.mp4"));
+
+        let list = dir.join("join.txt");
+        let body: String = segs.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''"))).collect();
+        std::fs::write(&list, body).map_err(|e| e.to_string())?;
+        let res = ffmpeg::command()
+            .args(["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
+            .arg(&list)
+            .args(["-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
+            .arg(&out)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
+        let _ = std::fs::remove_file(&list);
+        if !res.status.success() {
+            let _ = std::fs::remove_file(&out);
+            let msg = String::from_utf8_lossy(&res.stderr);
+            return Err(format!("Saving failed: {}", msg.lines().last().unwrap_or("unknown error")));
+        }
+        let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+        Ok(Saved { name: out.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: out.to_string_lossy().into_owned(), size_bytes: size })
+    })();
+
+    // Back to recording.
+    let now = r.status();
+    set_status(app, "recording", &prev.target, now.buffered.max(prev.buffered), "");
+    match &result {
+        Ok(saved) => {
+            let _ = app.emit("replay-saved", saved.clone());
+            if cfg.notify {
+                toast(app, Some(saved), None);
+            }
+        }
+        Err(e) => {
+            let _ = app.emit("replay-error", e.clone());
+            if cfg.notify {
+                toast(app, None, Some(e));
+            }
+        }
+    }
+    result
+}
+
+fn default_folder() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|h| PathBuf::from(h).join("Videos").join("Clip Trimmer"))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+// ---------------------------------------------------------------- toast
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// A small always-on-top window in the screen corner, so it shows over borderless games.
+fn toast(app: &AppHandle, saved: Option<&Saved>, error: Option<&str>) {
+    if let Some(old) = app.get_webview_window("toast") {
+        let _ = old.close();
+    }
+    let mut q = String::new();
+    match (saved, error) {
+        (Some(s), _) => {
+            let thumb = library::thumbnail(&s.path).ok().and_then(|t| t.path).unwrap_or_default();
+            q = format!("?path={}&name={}&mb={}&thumb={}", enc(&s.path), enc(&s.name), s.size_bytes / 1_000_000, enc(&thumb));
+        }
+        (_, Some(e)) => q = format!("?error={}", enc(e)),
+        _ => {}
+    }
+    let (w, h) = (360.0, 96.0);
+    let mut x = 40.0;
+    let mut y = 40.0;
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let sf = m.scale_factor();
+        let pos = m.position().to_logical::<f64>(sf);
+        let size = m.size().to_logical::<f64>(sf);
+        x = pos.x + size.width - w - 24.0;
+        y = pos.y + 24.0;
+    }
+    let win = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App(format!("toast.html{q}").into()))
+        .title("Replay saved")
+        .inner_size(w, h)
+        .position(x, y)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .shadow(true)
+        .build();
+    if win.is_ok() {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(6));
+            if let Some(w) = app.get_webview_window("toast") {
+                let _ = w.close();
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------- windows
+
+#[cfg(windows)]
+mod win {
+    use super::Target;
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    const IGNORED_EXE: &[&str] = &[
+        "explorer", "clip-trimmer", "applicationframehost", "searchhost", "startmenuexperiencehost", "shellexperiencehost",
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpv", "discord", "spotify", "obs64", "obs32", "taskmgr", "lockapp",
+    ];
+
+    pub fn alive(hwnd: isize) -> bool {
+        unsafe { IsWindow(hwnd as HWND) != 0 }
+    }
+
+    fn exe_of(pid: u32) -> Option<String> {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let mut buf = [0u16; 520];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+            CloseHandle(h);
+            if ok == 0 {
+                return None;
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]);
+            let file = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
+            Some(file)
+        }
+    }
+
+    /// The focused window, if it covers a whole monitor (fullscreen or borderless) and isn't a known non-game.
+    pub fn foreground_game() -> Option<Target> {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                return None;
+            }
+            let mut rect: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return None;
+            }
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(mon, &mut mi) == 0 {
+                return None;
+            }
+            let m = mi.rcMonitor;
+            if rect.left > m.left + 1 || rect.top > m.top + 1 || rect.right < m.right - 1 || rect.bottom < m.bottom - 1 {
+                return None;
+            }
+            let mut cls = [0u16; 64];
+            let n = GetClassNameW(hwnd, cls.as_mut_ptr(), 64);
+            let class = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+            if ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow"].contains(&class.as_str()) {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 || pid == std::process::id() {
+                return None;
+            }
+            let exe = exe_of(pid).unwrap_or_default();
+            let stem = exe.trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
+            if IGNORED_EXE.contains(&stem.to_lowercase().as_str()) {
+                return None;
+            }
+            let mut t = [0u16; 256];
+            let n = GetWindowTextW(hwnd, t.as_mut_ptr(), 256);
+            let title = String::from_utf16_lossy(&t[..n.max(0) as usize]);
+            let name = if !title.trim().is_empty() { title.trim().to_string() } else if !stem.is_empty() { stem } else { "Game".into() };
+            Some(Target { hwnd: hwnd as isize, pid, name })
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod win {
+    use super::Target;
+    pub fn alive(_: isize) -> bool {
+        false
+    }
+    pub fn foreground_game() -> Option<Target> {
+        None
+    }
+}

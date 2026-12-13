@@ -1138,10 +1138,10 @@ function renderMoreClips() {
   const frag = document.createDocumentFragment();
   for (const e of lib.shown.slice(lib.rendered, lib.rendered + LIB_PAGE)) {
     const c = document.createElement("div");
-    c.className = "clip";
+    c.className = e.name.startsWith("Replay ") ? "clip rp" : "clip";
     c.title = e.path;
     c.dataset.path = e.path;
-    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span></div>
+    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span>${e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : ""}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
         e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
@@ -1265,3 +1265,117 @@ refreshLibrary();
 renderPresets();
 setStatus("idle");
 renderExportBtn();
+
+
+// ------------------------------------------------------------ instant replay
+const rp = { cfg: null, draft: null, status: null, listening: false };
+
+const fmtLen = (s) => (s >= 60 ? `${s / 60} min` : `${s}s`);
+const fmtBuf = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+function renderReplay() {
+  const { cfg, status: st } = rp;
+  if (!cfg || !st) return;
+  const el = $("replay"), state = st.state || "off";
+  el.className = state;
+  $("rp-toggle").checked = cfg.enabled;
+  const names = { off: "off", waiting: "waiting for a game", recording: "recording", saving: "saving…", blocked: "paused: capture blocked" };
+  $("rp-state").textContent = "· " + (names[state] ?? state);
+  let sub = "";
+  if (state === "recording") sub = `buffer ${fmtBuf(st.buffered)} / ${fmtBuf(cfg.length_secs)}`;
+  else if (state === "waiting") sub = "Start a fullscreen or borderless game and it begins recording on its own.";
+  else if (state === "blocked") sub = st.message;
+  else if (state === "off") sub = "Turn on to keep the last " + fmtLen(cfg.length_secs) + " of your game ready to save.";
+  $("rp-sub").textContent = sub;
+  $("rp-sub").classList.toggle("num", state === "recording");
+  $("rp-target").hidden = !(state === "recording" && st.target);
+  $("rp-target").textContent = st.target ? `${st.target}${cfg.game_only && st.target !== "Desktop" ? " · game audio only" : ""}` : "";
+  document.querySelector(".rp-hk-wrap").hidden = !cfg.enabled;
+  $("rp-len").textContent = fmtLen(cfg.length_secs);
+  $("rp-hk").textContent = cfg.hotkey;
+  $("rp-save").disabled = state !== "recording";
+}
+
+async function initReplay() {
+  const info = await invoke("replay_get");
+  rp.cfg = info.config;
+  rp.status = info.status;
+  // New installs save replays into the clip library folder.
+  if (!rp.cfg.folder && lib.root) {
+    rp.cfg.folder = lib.root;
+    invoke("replay_set_config", { config: rp.cfg });
+  }
+  renderReplay();
+}
+initReplay();
+
+listen("replay-status", ({ payload }) => { rp.status = payload; renderReplay(); });
+listen("replay-saved", () => { if (lib.root) refreshLibrary(); });
+
+$("rp-toggle").onchange = (e) => {
+  if (e.target.checked && !rp.cfg.folder && lib.root) rp.cfg.folder = lib.root;
+  rp.cfg.enabled = e.target.checked;
+  invoke("replay_set_config", { config: rp.cfg });
+  renderReplay();
+};
+$("rp-save").onclick = async () => {
+  $("rp-save").disabled = true;
+  try { await invoke("replay_save"); } catch (err) { $("rp-sub").textContent = String(err); }
+};
+
+function syncDialog() {
+  const d = rp.draft;
+  for (const seg of document.querySelectorAll("#rp-dlg .rseg")) {
+    const v = String(d[seg.dataset.key]);
+    for (const s of seg.children) s.classList.toggle("on", s.dataset.v === v);
+  }
+  $("rp-hotkey").textContent = d.hotkey;
+  $("rp-game-only").checked = d.game_only;
+  $("rp-notify").checked = d.notify;
+  $("rp-fb-row").style.display = d.game_only ? "" : "none";
+  $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer (pick a clip folder on the start screen to change this)";
+}
+$("rp-settings").onclick = () => {
+  rp.draft = { ...rp.cfg, folder: rp.cfg.folder || lib.root };
+  syncDialog();
+  $("rp-dlg").hidden = false;
+};
+const closeDlg = () => { rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
+$("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
+$("rp-ok").onclick = () => {
+  rp.cfg = { ...rp.draft };
+  invoke("replay_set_config", { config: rp.cfg });
+  renderReplay();
+  closeDlg();
+};
+for (const seg of document.querySelectorAll("#rp-dlg .rseg")) {
+  seg.onclick = (e) => {
+    const v = e.target.dataset?.v;
+    if (v === undefined) return;
+    rp.draft[seg.dataset.key] = v === "true" ? true : v === "false" ? false : /^\d+$/.test(v) ? Number(v) : v;
+    syncDialog();
+  };
+}
+$("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
+$("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
+$("rp-hk-change").onclick = () => {
+  rp.listening = true;
+  $("rp-hotkey").textContent = "Press a key…";
+  $("rp-hotkey").classList.add("listening");
+};
+window.addEventListener("keydown", (e) => {
+  if (!rp.listening) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+  if (e.key === "Escape") { rp.listening = false; syncDialog(); $("rp-hotkey").classList.remove("listening"); return; }
+  let key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
+  if (!/^(F\d+|[A-Z0-9]|Space|Insert|Home|End|PageUp|PageDown|Delete|Backquote)$/.test(key)) return;
+  const isF = /^F\d+$/.test(key);
+  if (!isF && !(e.ctrlKey || e.altKey || e.shiftKey)) return; // plain letters would clash with typing
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+  rp.draft.hotkey = [...mods, key].join("+");
+  rp.listening = false;
+  $("rp-hotkey").classList.remove("listening");
+  syncDialog();
+}, true);

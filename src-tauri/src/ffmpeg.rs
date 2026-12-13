@@ -167,7 +167,7 @@ pub enum Gpu {
 }
 
 impl Gpu {
-    fn encoder(self) -> &'static str {
+    pub(crate) fn encoder(self) -> &'static str {
         match self {
             Gpu::Nvenc => "h264_nvenc",
             Gpu::Amf => "h264_amf",

@@ -69,3 +69,12 @@ npm run build     # portable exe in src-tauri/target/release/
 Tests: `cd src-tauri && cargo test` (add `-- --include-ignored` for end-to-end runs with a real `ffmpeg` on PATH).
 
 Built with [Tauri 2](https://tauri.app) and a plain HTML/JS front end. Fonts: Monda and Azeret Mono (SIL Open Font License, see `src/fonts/`). Bundles a GPL build of [FFmpeg](https://ffmpeg.org) from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds).
+
+## Instant replay (experimental)
+
+A ShadowPlay-style background recorder, at the bottom of the start screen. Turn it on and it keeps the last 30 s to 5 min of your game ready; press the hotkey (default **Alt+F10**) and the buffer is joined into `Replay <game> <date>.mp4` in your clip folder, with no re-encode. The clip then shows up at the top of the library with a REPLAY tag.
+
+- Records only the focused fullscreen or borderless game and that game's audio (Windows 10 2004+ / 11), so Discord and music stay out. Optionally falls back to the whole desktop.
+- Video is encoded on your GPU (NVENC, AMF or Quick Sync) when available. Chunks are written to `%TEMP%\cliptrimmer-replay` and deleted as the buffer rolls.
+- With replay on, closing the window keeps recording from the tray. The tray menu saves, pauses and quits.
+- Limits: exclusive-fullscreen games and games with anti-cheat can block capture (the strip says so; try borderless windowed). Windowed games aren't auto-detected yet.

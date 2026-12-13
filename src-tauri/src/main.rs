@@ -3,11 +3,14 @@
 
 mod ffmpeg;
 mod library;
+mod replay;
 mod shell;
 
 use ffmpeg::{Job, Plan, Probe, Runner};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 #[derive(Clone, Serialize)]
 struct ProgressEvent {
@@ -165,22 +168,175 @@ fn cancel(runner: State<'_, Runner>) {
     runner.cancel();
 }
 
+// ---------------------------------------------------------------- instant replay
+
+#[derive(Serialize)]
+struct ReplayInfo {
+    config: replay::Config,
+    status: replay::Status,
+}
+
+#[tauri::command]
+fn replay_get(r: State<'_, replay::Replay>) -> ReplayInfo {
+    ReplayInfo { config: r.config(), status: r.status() }
+}
+
+#[tauri::command]
+fn replay_set_config(app: AppHandle, config: replay::Config) {
+    replay::apply(&app, config);
+}
+
+#[tauri::command]
+fn replay_set_enabled(app: AppHandle, on: bool) {
+    replay::set_enabled(&app, on);
+}
+
+#[tauri::command]
+async fn replay_save(app: AppHandle) -> Result<replay::Saved, String> {
+    tauri::async_runtime::spawn_blocking(move || replay::save(&app, None))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Clicked in the "replay saved" toast: bring the editor forward with that clip open.
+#[tauri::command]
+fn open_clip(app: AppHandle, path: String) {
+    show_main(&app);
+    let _ = app.emit("open-file", path);
+    if let Some(t) = app.get_webview_window("toast") {
+        let _ = t.close();
+    }
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+struct TrayItems {
+    status: MenuItem<tauri::Wry>,
+    save: MenuItem<tauri::Wry>,
+    toggle: MenuItem<tauri::Wry>,
+}
+
+/// Keep the tray menu's labels in step with the recorder.
+pub fn refresh_tray(app: &AppHandle) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    let r = app.state::<replay::Replay>();
+    let (st, cfg) = (r.status(), r.config());
+    let label = match st.state.as_str() {
+        "recording" => format!("Recording {} · buffer {}:{:02}", st.target, st.buffered / 60, st.buffered % 60),
+        "waiting" => "Waiting for a fullscreen game".to_string(),
+        "blocked" => "Capture blocked".to_string(),
+        "saving" => "Saving…".to_string(),
+        _ => "Instant replay is off".to_string(),
+    };
+    let _ = items.status.set_text(label);
+    let _ = items.save.set_text(format!("Save last {}", if cfg.length_secs >= 60 { format!("{} min", cfg.length_secs / 60) } else { format!("{} s", cfg.length_secs) }));
+    let _ = items.save.set_enabled(st.state == "recording");
+    let _ = items.toggle.set_text(if cfg.enabled { "Turn instant replay off" } else { "Turn instant replay on" });
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let status = MenuItem::with_id(app, "status", "Instant replay is off", false, None::<&str>)?;
+    let save = MenuItem::with_id(app, "save", "Save last 2 min", false, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", "Turn instant replay on", true, None::<&str>)?;
+    let folder = MenuItem::with_id(app, "folder", "Open clips folder", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Clip Trimmer", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit (stops recording)", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
+    let mut tray = TrayIconBuilder::new()
+        .tooltip("Clip Trimmer")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click { button: tauri::tray::MouseButton::Left, button_state: tauri::tray::MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        })
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "save" => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let _ = replay::save(&app, None);
+                });
+            }
+            "toggle" => {
+                let on = !app.state::<replay::Replay>().config().enabled;
+                replay::set_enabled(app, on);
+            }
+            "folder" => {
+                let cfg = app.state::<replay::Replay>().config();
+                if !cfg.folder.is_empty() {
+                    use tauri_plugin_opener::OpenerExt;
+                    let _ = app.opener().open_path(cfg.folder, None::<&str>);
+                }
+            }
+            "open" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    app.manage(TrayItems { status, save, toggle });
+    Ok(())
+}
+
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         // Opening another clip from Explorer while the app is open reuses this window.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            show_main(app);
             if let Some(path) = shell::file_arg(&args) {
                 let _ = app.emit("open-file", path);
             }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            let _ = replay::save(&app, None);
+                        });
+                    }
+                })
+                .build(),
+        )
         .manage(Runner::default())
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness])
-        .run(tauri::generate_context!())
-        .expect("error while running Clip Trimmer");
+        .manage(replay::Replay::default())
+        .setup(|app| {
+            build_tray(app)?;
+            let handle = app.handle().clone();
+            let cfg = replay::load_config(&handle);
+            replay::apply(&handle, cfg);
+            Ok(())
+        })
+        // With instant replay on, closing the window keeps recording from the tray.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && window.app_handle().state::<replay::Replay>().config().enabled {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, open_clip])
+        .build(tauri::generate_context!())
+        .expect("error while building Clip Trimmer");
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            replay::stop(app);
+        }
+    });
 }

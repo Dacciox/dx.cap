@@ -32,6 +32,20 @@
         </div>
       </div>
 
+      <div id="replay" class="off">
+        <span class="rp-dot"></span>
+        <div class="rp-main">
+          <div><b>Instant replay</b> <span id="rp-state" class="dim">off</span></div>
+          <div id="rp-sub" class="hint num"></div>
+        </div>
+        <span class="grow"></span>
+        <span id="rp-target" class="rp-chip" hidden></span>
+        <span class="hint rp-hk-wrap" hidden>Save last <span id="rp-len"></span> with <span id="rp-hk" class="kbd"></span></span>
+        <button id="rp-save" disabled>Save now</button>
+        <button id="rp-settings">⚙ Settings</button>
+        <label class="rp-sw" title="Instant replay on/off"><input type="checkbox" id="rp-toggle" /><span></span></label>
+      </div>
+
       <div id="start-foot">
         <label id="ctx-menu" class="check" hidden>
           <input type="checkbox" id="ctx-toggle" />
@@ -130,6 +144,28 @@
       <button id="export-btn" class="primary" title="Ctrl+Enter">Export</button>
       </div>
     </section>
+
+    <div id="rp-dlg" class="scrim" hidden>
+      <div class="dlg">
+        <header>Instant replay settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
+        <div class="body">
+          <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
+            <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span></div></div>
+          <div class="row"><div class="l">Save hotkey<small>Works while a game is focused</small></div>
+            <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
+          <div class="row"><div class="l">Quality<small>Uses your GPU encoder when there is one</small></div>
+            <div class="rseg" data-key="quality"><span data-v="720p30">720p30</span><span data-v="1080p60">1080p60</span><span data-v="native">Native</span></div></div>
+          <div class="row"><div class="l">Record only the game I am playing<small>Captures the focused fullscreen (or borderless) game and just its audio, so Discord and music stay out</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-game-only" /><span></span></label></div>
+          <div class="row" id="rp-fb-row"><div class="l">When no game is detected<small>Fallback</small></div>
+            <div class="rseg" data-key="fallback_desktop"><span data-v="false">Don't record</span><span data-v="true">Whole desktop</span></div></div>
+          <div class="row"><div class="l">Notify when saved<small>A small toast in the screen corner</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-notify" /><span></span></label></div>
+          <div class="row"><div class="l">Saved to<small id="rp-folder" class="num"></small></div></div>
+        </div>
+        <footer><button id="rp-cancel">Cancel</button><button id="rp-ok" class="primary">Save</button></footer>
+      </div>
+    </div>
   </main>
   <div id="ctx" hidden></div>
   <script src="main.js"></script>
