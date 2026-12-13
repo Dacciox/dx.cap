@@ -101,6 +101,26 @@ async fn recycle_file(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Rename a file (extension kept). Returns the new path.
+#[tauri::command]
+async fn rename_file(path: String, name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let new = ffmpeg::rename(&path, &name)?;
+        let new = new.to_string_lossy().into_owned();
+        library::move_thumb(&path, &new);
+        Ok(new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn measure_loudness(path: String, segments: Vec<[f64; 2]>) -> Result<f64, String> {
+    tauri::async_runtime::spawn_blocking(move || ffmpeg::measure_loudness(&path, &segments))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn list_videos(folder: String) -> Result<Vec<library::Entry>, String> {
     tauri::async_runtime::spawn_blocking(move || library::list(&folder))
@@ -160,7 +180,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::default())
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail, recycle_file, snapshot])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness])
         .run(tauri::generate_context!())
         .expect("error while running Clip Trimmer");
 }

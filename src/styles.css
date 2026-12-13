@@ -111,8 +111,9 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 #player-wrap.info-hidden #info-btn { display: flex; }
 #ptime { position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,.65); color: var(--text);
   font-size: 13px; padding: 3px 9px; border-radius: 4px; }
-#preview-note { position: absolute; right: 10px; bottom: 10px; background: rgba(0,0,0,.7); color: var(--muted);
-  padding: 3px 10px; border-radius: 4px; font-size: 12px; }
+#notes { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+#preview-note, #norm-note { background: rgba(0,0,0,.7); color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; }
+#norm-note b { color: var(--accent); font-weight: 600; }
 
 #vol { grid-column: 3; grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 12px 0 8px; min-height: 0; }
@@ -140,6 +141,15 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 /* handles sit inside the selection so they never overhang the track ends */
 #h-in { margin-left: 0; }
 #h-out { margin-left: -12px; }
+#segs { position: absolute; inset: 0; pointer-events: none; }
+.seg { position: absolute; top: 0; bottom: 0; background: rgba(61,191,178,.12); border-top: 2px solid rgba(61,191,178,.45);
+  border-bottom: 2px solid rgba(61,191,178,.45); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.seg.hover { background: rgba(61,191,178,.2); border-color: rgba(61,191,178,.8); }
+.seg span { font-size: 11px; color: #9fd9d2; }
+#sel-len i { font-style: normal; color: var(--accent); margin-right: 6px; }
+#timeline.edge { cursor: ew-resize; }
+#add-btn { display: flex; align-items: center; justify-content: center; }
+#add-btn svg { color: var(--accent); }
 #playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 3; }
 
 /* ---------------------------------------------------------------- size + options */
@@ -192,3 +202,27 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
   letter-spacing: .06em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 #export-btn.cancel { background: var(--panel); border-color: var(--line); color: var(--text); }
 #export-btn.cancel:hover { border-color: var(--danger); color: #ffb3b4; }
+
+
+/* ---------------------------------------------------------------- output name */
+#outname { display: flex; align-items: baseline; gap: 8px; margin-left: auto; min-width: 0; font-size: 12px; }
+#status:not(.idle) #outname { display: none; }
+#outbox { display: flex; align-items: baseline; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 0 6px 0 8px; height: 20px; align-self: center; }
+#outbox:focus-within { border-color: var(--accent); }
+#out-name { background: none; border: none; outline: none; color: var(--text); font: inherit; font-size: 12px; min-width: 40px; width: 240px; max-width: 46vw; padding: 0; height: 18px; user-select: text; }
+#out-ext { color: var(--muted); font-size: 11px; }
+#outname.taken #outbox { border-color: #c9962f; }
+#out-taken { color: #d9a93f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#out-taken:empty { display: none; }
+#stage input.rn { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: 3px; outline: none; padding: 0 6px; height: 20px; width: min(420px, 60vw); user-select: text; }
+#status-link2 { color: var(--text); text-decoration: underline; cursor: pointer; flex: none; margin-left: 10px; }
+#status-link2:empty { display: none; }
+
+/* ---------------------------------------------------------------- context menu */
+#ctx { position: fixed; z-index: 100; min-width: 200px; background: #1f1f21; border: 1px solid #48484c; border-radius: 5px; padding: 4px; box-shadow: 0 10px 28px rgba(0,0,0,.55); font-size: 13px; }
+#ctx .mi { display: flex; justify-content: space-between; gap: 22px; padding: 5px 10px; border-radius: 3px; cursor: pointer; white-space: nowrap; }
+#ctx .mi:hover { background: rgba(61,191,178,.18); }
+#ctx .mi.off { opacity: .45; pointer-events: none; }
+#ctx .k { color: var(--muted); font-size: 11px; }
+#ctx .sep { height: 1px; background: var(--line); margin: 4px 2px; }
+.clip .nm input { font: inherit; font-size: 12.5px; width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--accent); border-radius: 3px; outline: none; padding: 1px 4px; user-select: text; }

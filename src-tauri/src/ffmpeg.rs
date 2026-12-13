@@ -132,8 +132,11 @@ fn parse_probe(text: &str, path: &str, size_bytes: u64) -> Result<Probe, String>
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Job {
-    pub start: f64,
-    pub end: f64,
+    /// The parts of the clip to keep, in seconds, joined in this order.
+    pub segments: Vec<[f64; 2]>,
+    /// Output file name without extension; empty/None = `name_clip`.
+    #[serde(default)]
+    pub name: Option<String>,
     /// None = keep original quality (no size target).
     pub target_mb: Option<f64>,
     /// Re-encode so the cut is frame-accurate instead of snapping to keyframes.
@@ -150,7 +153,7 @@ pub struct Job {
 /// Single-pass loudness normalisation to -14 LUFS. loudnorm upsamples to
 /// 192 kHz internally, so the output rate is set back to 48 kHz.
 fn normalize_args() -> Vec<String> {
-    vec![s("-af"), s("loudnorm=I=-14:TP=-1.5:LRA=11"), s("-ar"), s("48000")]
+    vec![s("-af"), s(LOUDNORM), s("-ar"), s("48000")]
 }
 
 // ---------------------------------------------------------------- GPU
@@ -250,13 +253,30 @@ pub struct Plan {
     /// Size of the selection if cut without re-encoding.
     pub src_est_mb: f64,
     pub summary: String,
+    /// File name the export will be saved as (after avoiding existing files).
+    pub out_name: String,
+    /// The requested name was taken, so `out_name` got a `_2`-style suffix.
+    pub out_renamed: bool,
+}
+
+impl Job {
+    /// Segments clamped to the clip, too-short ones dropped.
+    pub fn cuts(&self, p: &Probe) -> Vec<(f64, f64)> {
+        self.segments
+            .iter()
+            .map(|[a, b]| (a.max(0.0), b.min(p.duration)))
+            .filter(|(a, b)| b - a >= 0.05)
+            .collect()
+    }
 }
 
 pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
-    let dur = (job.end.min(p.duration) - job.start.max(0.0)).max(0.0);
+    let cuts = job.cuts(p);
+    let dur: f64 = cuts.iter().map(|(a, b)| b - a).sum();
     if dur < 0.1 {
         return Err("The selection is too short.".into());
     }
+    let multi = cuts.len() > 1;
     let has_audio = p.has_audio && !job.mute;
     let copy_est_mb = p.size_bytes as f64 * (dur / p.duration.max(0.001)) / MB;
     let src_kbps = (p.size_bytes as f64 * 8.0 / p.duration.max(0.001) / 1000.0) as u32;
@@ -273,11 +293,23 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
         est_mb: Some(copy_est_mb),
         src_est_mb: copy_est_mb,
         summary: String::new(),
+        out_name: String::new(),
+        out_renamed: false,
+    };
+    let input = Path::new(&p.path);
+    let named = |pl: Plan| -> Plan {
+        let ext = if pl.mode == Mode::Copy { source_ext(input) } else { "mp4".into() };
+        let (out, renamed) = output_path(input, &ext, job.name.as_deref());
+        Plan {
+            out_name: out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            out_renamed: renamed,
+            ..pl
+        }
     };
 
     let target = match job.target_mb {
         None => {
-            return Ok(if job.exact {
+            return Ok(named(if job.exact {
                 Plan {
                     mode: Mode::Reencode,
                     est_mb: None,
@@ -286,13 +318,20 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
                 }
             } else {
                 Plan {
-                    summary: format!(
-                        "Lossless cut, no re-encode (~{}). Instant, but the start snaps to the nearest keyframe.",
-                        fmt_mb(copy_est_mb)
-                    ),
+                    summary: if multi {
+                        format!(
+                            "Lossless cut, no re-encode (~{}). Fast, but each cut starts at the nearest keyframe before it, so joins can repeat a few frames.",
+                            fmt_mb(copy_est_mb)
+                        )
+                    } else {
+                        format!(
+                            "Lossless cut, no re-encode (~{}). Instant, but the start snaps to the nearest keyframe.",
+                            fmt_mb(copy_est_mb)
+                        )
+                    },
                     ..base
                 }
-            })
+            }))
         }
         Some(t) if t > 0.0 => t,
         _ => return Err("Enter a target size above 0 MB.".into()),
@@ -300,13 +339,13 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
 
     // Already small enough: no need to touch quality.
     if !job.exact && copy_est_mb <= target * 0.95 {
-        return Ok(Plan {
+        return Ok(named(Plan {
             summary: format!(
                 "Already fits: lossless cut (~{}), no compression needed.",
                 fmt_mb(copy_est_mb)
             ),
             ..base
-        });
+        }));
     }
 
     // Leave ~4% for container overhead and encoder overshoot.
@@ -363,7 +402,7 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
     }
     summary += ".";
 
-    Ok(Plan {
+    Ok(named(Plan {
         mode: Mode::Target,
         video_kbps,
         audio_kbps,
@@ -374,7 +413,7 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
         est_mb: Some(target * 0.96),
         summary,
         ..base
-    })
+    }))
 }
 
 fn even(v: f64) -> u32 {
@@ -465,23 +504,64 @@ impl Runner {
     }
 }
 
-/// `name_clip.ext`, or `name_clip_2.ext` etc. if that exists.
-pub fn output_path(input: &Path, ext: &str) -> PathBuf {
+/// Windows-safe file name: drops characters Explorer refuses and trailing dots/spaces.
+pub fn clean_name(name: &str) -> String {
+    let n: String = name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control())
+        .collect();
+    let n = n.trim().trim_end_matches(['.', ' ']).to_string();
+    let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"];
+    if reserved.contains(&n.to_uppercase().as_str()) {
+        format!("{n}_")
+    } else {
+        n
+    }
+}
+
+fn source_ext(input: &Path) -> String {
+    input.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase()
+}
+
+/// `<name>.ext` next to the input (default name `stem_clip`), with `_2`, `_3`…
+/// added if that file exists. Also says whether a suffix was needed.
+pub fn output_path(input: &Path, ext: &str, name: Option<&str>) -> (PathBuf, bool) {
     let dir = input.parent().unwrap_or(Path::new("."));
     let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
+    let base = name.map(clean_name).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("{stem}_clip"));
     let mut n = 1;
     loop {
-        let name = if n == 1 {
-            format!("{stem}_clip.{ext}")
-        } else {
-            format!("{stem}_clip_{n}.{ext}")
-        };
-        let p = dir.join(name);
+        let file = if n == 1 { format!("{base}.{ext}") } else { format!("{base}_{n}.{ext}") };
+        let p = dir.join(file);
         if !p.exists() {
-            return p;
+            return (p, n > 1);
         }
         n += 1;
     }
+}
+
+/// Rename `path` to `new_name` (extension kept). Refuses to overwrite.
+pub fn rename(path: &str, new_name: &str) -> Result<PathBuf, String> {
+    let src = Path::new(path);
+    let base = clean_name(new_name);
+    if base.is_empty() {
+        return Err("Enter a name.".into());
+    }
+    let file = match src.extension().and_then(|e| e.to_str()) {
+        Some(ext) => format!("{base}.{ext}"),
+        None => base,
+    };
+    let dst = src.with_file_name(file);
+    if dst == src {
+        return Ok(dst);
+    }
+    // Case-only renames on Windows: the "existing" file is the same one.
+    let same_file = dst.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
+    if dst.exists() && !same_file {
+        return Err(format!("{} already exists.", dst.file_name().unwrap().to_string_lossy()));
+    }
+    std::fs::rename(src, &dst).map_err(|e| format!("Couldn't rename: {e}"))?;
+    Ok(dst)
 }
 
 fn s(v: impl ToString) -> String {
@@ -519,33 +599,145 @@ pub fn snapshot(path: &str, t: f64) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+const LOUDNORM: &str = "loudnorm=I=-14:TP=-1.5:LRA=11";
+
+/// Input options and stream mapping for the selected cuts.
+/// One cut: a plain seek, so `-vf`/`-af` can be added later (`filtered` = false).
+/// Several cuts: one seeked input per cut, joined with the concat filter so the
+/// joins are frame-accurate; `post_v`/`post_a` run on the joined result.
+fn source_args(p: &Probe, cuts: &[(f64, f64)], audio: bool, post_v: &[String], post_a: Option<&str>) -> (Vec<String>, bool) {
+    let mut a = vec![s("-y")];
+    if let [(start, end)] = cuts {
+        a.extend([s("-ss"), format!("{start:.3}"), s("-i"), p.path.clone(), s("-t"), format!("{:.3}", end - start)]);
+        a.extend([s("-map"), s("0:v:0")]);
+        if audio {
+            a.extend([s("-map"), s("0:a:0?")]);
+        }
+        return (a, false);
+    }
+    let mut graph = String::new();
+    let mut joined = String::new();
+    for (i, (start, end)) in cuts.iter().enumerate() {
+        a.extend([s("-ss"), format!("{start:.3}"), s("-t"), format!("{:.3}", end - start), s("-i"), p.path.clone()]);
+        graph += &format!("[{i}:v:0]setpts=PTS-STARTPTS[v{i}];");
+        joined += &format!("[v{i}]");
+        if audio {
+            graph += &format!("[{i}:a:0]asetpts=PTS-STARTPTS[a{i}];");
+            joined += &format!("[a{i}]");
+        }
+    }
+    let n = cuts.len();
+    if audio {
+        graph += &format!("{joined}concat=n={n}:v=1:a=1[vj][aj];");
+    } else {
+        graph += &format!("{joined}concat=n={n}:v=1:a=0[vj];");
+    }
+    let pv = if post_v.is_empty() { s("null") } else { post_v.join(",") };
+    graph += &format!("[vj]{pv}[v]");
+    if audio {
+        graph += &format!(";[aj]{}[a]", post_a.unwrap_or("anull"));
+    }
+    a.extend([s("-filter_complex"), graph, s("-map"), s("[v]")]);
+    if audio {
+        a.extend([s("-map"), s("[a]")]);
+    }
+    (a, true)
+}
+
+/// Audio encoder options after `source_args`.
+fn audio_args(codec: &str, kbps: u32, normalize: bool, filtered: bool) -> Vec<String> {
+    let mut v = vec![s("-c:a"), s(codec), s("-b:a"), format!("{kbps}k")];
+    if normalize {
+        if filtered {
+            v.extend([s("-ar"), s("48000")]); // loudnorm already in the filter graph
+        } else {
+            v.extend(normalize_args());
+        }
+    }
+    v
+}
+
+/// Lossless export of several cuts: copy each one out, then join them without
+/// re-encoding (concat demuxer). Each cut starts on the keyframe before it.
+fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)], out: &Path, ext: &str, progress: Progress) -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("cliptrim-cuts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let audio = p.has_audio && !job.mute;
+    let total: f64 = cuts.iter().map(|(a, b)| b - a).sum::<f64>().max(0.001);
+    let n = cuts.len();
+    let result = (|| {
+        let mut list = String::new();
+        let mut done = 0.0;
+        for (i, (start, end)) in cuts.iter().enumerate() {
+            let part = tmp.join(format!("part{i}.mkv"));
+            let d = end - start;
+            let mut a = vec![s("-y"), s("-ss"), format!("{start:.3}"), s("-i"), p.path.clone(), s("-t"), format!("{d:.3}"), s("-map"), s("0:v:0")];
+            if audio {
+                a.extend([s("-map"), s("0:a:0?")]);
+            }
+            a.extend([s("-c"), s("copy"), s("-avoid_negative_ts"), s("make_zero"), part.to_string_lossy().into()]);
+            let label = format!("Cutting {} of {n}", i + 1);
+            runner.run(&a, d, &mut |f| progress(&label, (done + f * d) / total * 0.85))?;
+            done += d;
+            let path = part.to_string_lossy().replace('\\', "/").replace('\'', r"'\''");
+            list += &format!("file '{path}'\n");
+        }
+        let list_path = tmp.join("list.txt");
+        std::fs::write(&list_path, list).map_err(|e| e.to_string())?;
+        let mut a = vec![s("-y"), s("-f"), s("concat"), s("-safe"), s("0"), s("-i"), list_path.to_string_lossy().into(), s("-map"), s("0:v:0")];
+        if audio {
+            a.extend([s("-map"), s("0:a:0?")]);
+            if job.normalize {
+                a.extend([s("-c:v"), s("copy")]);
+                a.extend(audio_args(if ext == "webm" { "libopus" } else { "aac" }, 192, true, false));
+            } else {
+                a.extend([s("-c"), s("copy")]);
+            }
+        } else {
+            a.extend([s("-c"), s("copy"), s("-an")]);
+        }
+        if ext == "mp4" || ext == "mov" {
+            a.extend([s("-movflags"), s("+faststart")]);
+        }
+        a.push(out.to_string_lossy().into());
+        runner.run(&a, total, &mut |f| progress(&format!("Joining {n} cuts"), 0.85 + f * 0.15))
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    if result.is_err() {
+        let _ = std::fs::remove_file(out);
+    }
+    result
+}
+
 pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
     runner.cancelled.store(false, Ordering::SeqCst);
     let pl = plan(job, p)?;
+    let cuts = job.cuts(p);
+    let multi = cuts.len() > 1;
     let gpu = if job.gpu { detect_gpu() } else { None };
     let input = Path::new(&p.path);
     let dur = pl.duration;
-
-    let mut input_args = vec![s("-y"), s("-ss"), format!("{:.3}", job.start), s("-i"), p.path.clone(), s("-t"), format!("{:.3}", dur)];
-    input_args.extend([s("-map"), s("0:v:0")]);
-    if p.has_audio && !job.mute {
-        input_args.extend([s("-map"), s("0:a:0?")]);
-    }
+    let audio = p.has_audio && !job.mute;
+    let name = job.name.as_deref();
+    let cuts_note = if multi { format!(" {} cuts", cuts.len()) } else { String::new() };
 
     match pl.mode {
         Mode::Copy => {
             // Keep the original container so any codec combo stays valid.
-            let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase();
-            let out = output_path(input, &ext);
-            let mut a = input_args;
-            if job.mute || !p.has_audio {
+            let ext = source_ext(input);
+            let (out, _) = output_path(input, &ext, name);
+            if multi {
+                export_copy_multi(runner, job, p, &cuts, &out, &ext, progress)?;
+                return Ok(out);
+            }
+            let (mut a, _) = source_args(p, &cuts, audio, &[], None);
+            if !audio {
                 a.extend([s("-c"), s("copy"), s("-an")]);
             } else if job.normalize {
                 // Video stays a lossless copy; only the audio is re-encoded.
                 a.extend([s("-c:v"), s("copy")]);
-                let codec = if ext == "webm" { "libopus" } else { "aac" };
-                a.extend([s("-c:a"), s(codec), s("-b:a"), s("192k")]);
-                a.extend(normalize_args());
+                a.extend(audio_args(if ext == "webm" { "libopus" } else { "aac" }, 192, true, false));
             } else {
                 a.extend([s("-c"), s("copy")]);
             }
@@ -558,8 +750,8 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             Ok(out)
         }
         Mode::Reencode => {
-            let out = output_path(input, "mp4");
-            let mut a = input_args;
+            let (out, _) = output_path(input, "mp4", name);
+            let (mut a, filtered) = source_args(p, &cuts, audio, &[], job.normalize.then_some(LOUDNORM));
             match gpu {
                 Some(g) => {
                     a.extend([s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
@@ -567,20 +759,21 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 }
                 None => a.extend([s("-c:v"), s("libx264"), s("-preset"), s("medium"), s("-crf"), s("18"), s("-pix_fmt"), s("yuv420p")]),
             }
-            if p.has_audio && !job.mute {
-                a.extend([s("-c:a"), s("aac"), s("-b:a"), s("192k")]);
-                if job.normalize {
-                    a.extend(normalize_args());
-                }
+            if audio {
+                a.extend(audio_args("aac", 192, job.normalize, filtered));
             } else {
                 a.push(s("-an"));
             }
             a.extend([s("-movflags"), s("+faststart"), out.to_string_lossy().into()]);
-            runner.run(&a, dur, &mut |f| progress(if gpu.is_some() { "Encoding · GPU" } else { "Encoding" }, f))?;
-            Ok(out)
+            let label = format!("Encoding{cuts_note}{}", if gpu.is_some() { " · GPU" } else { "" });
+            let r = runner.run(&a, dur, &mut |f| progress(&label, f));
+            if r.is_err() {
+                let _ = std::fs::remove_file(&out);
+            }
+            r.map(|_| out)
         }
         Mode::Target => {
-            let out = output_path(input, "mp4");
+            let (out, _) = output_path(input, "mp4", name);
             let target_bytes = job.target_mb.unwrap_or(0.0) * MB;
             let passlog = std::env::temp_dir().join(format!("cliptrim-{}", std::process::id()));
             let passlog_s: String = passlog.to_string_lossy().into();
@@ -592,24 +785,26 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             if pl.fps_capped {
                 vf.push(s("fps=30"));
             }
+            let with_audio = pl.audio_kbps > 0;
+            let (src1, _) = source_args(p, &cuts, false, &vf, None);
+            let (src2, filtered) = source_args(p, &cuts, with_audio, &vf, job.normalize.then_some(LOUDNORM));
             let video_args = |kbps: u32, pass: u8| {
-                if let Some(g) = gpu {
-                    let mut v = vec![s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())];
-                    v.extend(g.bitrate_args(kbps));
-                    if !vf.is_empty() {
-                        v.extend([s("-vf"), vf.join(",")]);
+                let mut v = match gpu {
+                    Some(g) => {
+                        let mut v = vec![s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())];
+                        v.extend(g.bitrate_args(kbps));
+                        v
                     }
-                    return v;
-                }
-                let mut v = vec![
-                    s("-c:v"), s("libx264"), s("-preset"), s("medium"),
-                    s("-b:v"), format!("{kbps}k"),
-                    s("-pix_fmt"), s("yuv420p"),
-                    // Stream-scoped (:v) so the audio encoder doesn't also look for a pass log,
-                    // which newer FFmpeg builds do with a bare -pass.
-                    s("-pass:v"), pass.to_string(), s("-passlogfile:v"), passlog_s.clone(),
-                ];
-                if !vf.is_empty() {
+                    None => vec![
+                        s("-c:v"), s("libx264"), s("-preset"), s("medium"),
+                        s("-b:v"), format!("{kbps}k"),
+                        s("-pix_fmt"), s("yuv420p"),
+                        // Stream-scoped (:v) so the audio encoder doesn't also look for a pass log,
+                        // which newer FFmpeg builds do with a bare -pass.
+                        s("-pass:v"), pass.to_string(), s("-passlogfile:v"), passlog_s.clone(),
+                    ],
+                };
+                if !filtered && !vf.is_empty() {
                     v.extend([s("-vf"), vf.join(",")]);
                 }
                 v
@@ -617,34 +812,32 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
 
             // Pass 1: analysis only (CPU / x264). GPU encodes are a single pass.
             let (p2_start, p2_span) = if gpu.is_some() { (0.0, 1.0) } else { (0.4, 0.6) };
-            if gpu.is_none() {
-                let mut a1 = input_args.clone();
-                a1.extend(video_args(pl.video_kbps, 1));
-                a1.extend([s("-an"), s("-f"), s("null"), s("-")]);
-                runner.run(&a1, dur, &mut |f| progress("Analyzing · pass 1 of 2", f * 0.4))?;
-            }
-
-            // Pass 2, retrying once with a lower bitrate if it overshot.
-            let mut kbps = pl.video_kbps;
             let result = (|| {
+                if gpu.is_none() {
+                    let mut a1 = src1.clone();
+                    a1.extend(video_args(pl.video_kbps, 1));
+                    a1.extend([s("-an"), s("-f"), s("null"), s("-")]);
+                    let label = format!("Analyzing{cuts_note} · pass 1 of 2");
+                    runner.run(&a1, dur, &mut |f| progress(&label, f * 0.4))?;
+                }
+
+                // Pass 2, retrying once with a lower bitrate if it overshot.
+                let mut kbps = pl.video_kbps;
                 for attempt in 0..2 {
-                    let mut a2 = input_args.clone();
+                    let mut a2 = src2.clone();
                     a2.extend(video_args(kbps, 2));
-                    if pl.audio_kbps > 0 {
-                        a2.extend([s("-c:a"), s("aac"), s("-b:a"), format!("{}k", pl.audio_kbps)]);
-                        if job.normalize {
-                            a2.extend(normalize_args());
-                        }
+                    if with_audio {
+                        a2.extend(audio_args("aac", pl.audio_kbps, job.normalize, filtered));
                     } else {
                         a2.push(s("-an"));
                     }
                     a2.extend([s("-movflags"), s("+faststart"), out.to_string_lossy().into()]);
                     let label = match (attempt, gpu.is_some()) {
-                        (0, false) => "Encoding · pass 2 of 2",
-                        (0, true) => "Encoding · GPU",
-                        _ => "Re-encoding a bit smaller",
+                        (0, false) => format!("Encoding{cuts_note} · pass 2 of 2"),
+                        (0, true) => format!("Encoding{cuts_note} · GPU"),
+                        _ => s("Re-encoding a bit smaller"),
                     };
-                    runner.run(&a2, dur, &mut |f| progress(label, p2_start + f * p2_span))?;
+                    runner.run(&a2, dur, &mut |f| progress(&label, p2_start + f * p2_span))?;
 
                     let size = std::fs::metadata(&out).map(|m| m.len() as f64).unwrap_or(0.0);
                     if size <= target_bytes || attempt == 1 {
@@ -672,6 +865,32 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             result.map(|_| out)
         }
     }
+}
+
+/// Integrated loudness (LUFS) of the selected cuts joined together, so the
+/// preview can play at roughly the level "Normalize audio" will produce.
+pub fn measure_loudness(path: &str, segments: &[[f64; 2]]) -> Result<f64, String> {
+    let mut a = vec![s("-hide_banner"), s("-nostats")];
+    let mut graph = String::new();
+    let cuts: Vec<_> = segments.iter().filter(|[x, y]| y - x >= 0.05).collect();
+    if cuts.is_empty() {
+        return Err("Nothing selected".into());
+    }
+    for (i, [start, end]) in cuts.iter().enumerate() {
+        a.extend([s("-ss"), format!("{start:.3}"), s("-t"), format!("{:.3}", end - start), s("-i"), s(path)]);
+        graph += &format!("[{i}:a:0]");
+    }
+    graph += &format!("concat=n={}:v=0:a=1,ebur128=framelog=quiet[out]", cuts.len());
+    a.extend([s("-filter_complex"), graph, s("-map"), s("[out]"), s("-f"), s("null"), s("-")]);
+    let out = command().args(&a).stdout(Stdio::null()).output().map_err(|e| format!("Could not run FFmpeg: {e}"))?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    let re = Regex::new(r"I:\s+(-?[\d.]+|-inf) LUFS").unwrap();
+    let v = re
+        .captures_iter(&err)
+        .last()
+        .map(|c| c[1].parse::<f64>().unwrap_or(-70.0))
+        .ok_or_else(|| err.lines().last().unwrap_or("No audio").to_string())?;
+    Ok(v)
 }
 
 /// Make a copy the built-in player can play. Exports always use the original.
@@ -747,7 +966,39 @@ mod tests {
     }
 
     fn job(start: f64, end: f64, target: Option<f64>) -> Job {
-        Job { start, end, target_mb: target, exact: false, mute: false, gpu: false, normalize: false }
+        cuts(&[(start, end)], target)
+    }
+
+    fn cuts(c: &[(f64, f64)], target: Option<f64>) -> Job {
+        Job {
+            segments: c.iter().map(|&(a, b)| [a, b]).collect(),
+            name: None,
+            target_mb: target,
+            exact: false,
+            mute: false,
+            gpu: false,
+            normalize: false,
+        }
+    }
+
+    #[test]
+    fn multi_cut_plan_uses_total_length() {
+        let p = probe_fixture(1920, 1080, 60.0, 120.0, 600.0);
+        let pl = plan(&cuts(&[(0.0, 20.0), (50.0, 60.0), (100.0, 130.0)], Some(10.0)), &p).unwrap();
+        // 20 + 10 + 20 (clamped to the 120 s clip) = 50 s
+        assert!((pl.duration - 50.0).abs() < 1e-9, "{}", pl.duration);
+        assert!((pl.src_est_mb - 250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn names_are_cleaned() {
+        assert_eq!(clean_name(" my: clip?. "), "my clip");
+        assert_eq!(clean_name("a/b\\c"), "abc");
+        assert_eq!(clean_name("con"), "con_");
+        let (o, renamed) = output_path(Path::new("/nonexistent-dir/x.mp4"), "mp4", Some("best play"));
+        assert!(o.ends_with("best play.mp4") && !renamed);
+        let (o, _) = output_path(Path::new("/nonexistent-dir/x.mp4"), "mkv", Some("  "));
+        assert!(o.ends_with("x_clip.mkv"));
     }
 
     #[test]
@@ -863,5 +1114,51 @@ mod tests {
         let out = export(&r, &j, &p, &mut log).unwrap();
         let q = probe(out.to_str().unwrap()).unwrap();
         assert!(q.has_audio && q.size_bytes as f64 <= 3.0 * MB);
+
+        // Several cuts, lossless: joined length ≈ sum (keyframes every 2 s can add a bit per cut)
+        let three = [(2.0, 5.0), (10.0, 14.0), (20.0, 22.5)];
+        let mut j = cuts(&three, None);
+        j.name = Some("joined lossless".into());
+        let out = export(&r, &j, &p, &mut log).unwrap();
+        assert!(out.ends_with("joined lossless.mp4"), "{}", out.display());
+        let q = probe(out.to_str().unwrap()).unwrap();
+        println!("multi copy: {:.3}s a={}", q.duration, q.has_audio);
+        assert!(q.duration >= 9.0 && q.duration < 9.5 + 6.5, "{}", q.duration);
+        assert!(q.has_audio);
+
+        // Several cuts, exact: frame-accurate joins
+        let mut j = cuts(&three, None);
+        j.exact = true;
+        j.normalize = true;
+        let out = export(&r, &j, &p, &mut log).unwrap();
+        let q = probe(out.to_str().unwrap()).unwrap();
+        println!("multi exact: {:.3}s a={}", q.duration, q.has_audio);
+        assert!((q.duration - 9.5).abs() < 0.15, "{}", q.duration);
+        assert!(q.has_audio);
+
+        // Several cuts to a target size, muted
+        let mut j = cuts(&three, Some(2.0));
+        j.mute = true;
+        let out = export(&r, &j, &p, &mut log).unwrap();
+        let q = probe(out.to_str().unwrap()).unwrap();
+        println!("multi target: {:.3}s {:.3} MB {}x{}", q.duration, q.size_bytes as f64 / MB, q.width, q.height);
+        assert!((q.duration - 9.5).abs() < 0.15 && q.size_bytes as f64 <= 2.0 * MB && !q.has_audio);
+
+        // Several cuts to a target size, with audio + normalize
+        let mut j = cuts(&three, Some(2.0));
+        j.normalize = true;
+        let out = export(&r, &j, &p, &mut log).unwrap();
+        let q = probe(out.to_str().unwrap()).unwrap();
+        assert!((q.duration - 9.5).abs() < 0.15 && q.size_bytes as f64 <= 2.0 * MB && q.has_audio);
+
+        // Loudness of the joined cuts (sine at -inf..0 dBFS → some finite LUFS)
+        let l = measure_loudness(src.to_str().unwrap(), &[[2.0, 5.0], [10.0, 14.0]]).unwrap();
+        println!("loudness: {l} LUFS");
+        assert!(l < 0.0 && l > -40.0);
+
+        // Rename keeps the extension and refuses to overwrite
+        let renamed = rename(out.to_str().unwrap(), "renamed: clip").unwrap();
+        assert!(renamed.ends_with("renamed clip.mp4"));
+        assert!(rename(renamed.to_str().unwrap(), "joined lossless").is_err());
     }
 }
