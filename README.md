@@ -5,9 +5,9 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 ## Use it
 
 1. Drop a video on the window (or Ctrl+O), or pick one from the **Clips** panel on the start screen. Choose your clip folder there once, and every video in it and its subfolders shows up with a thumbnail, newest first. Thumbnails are cached in `%TEMP%\cliptrim-thumbs`.
-2. Set the start and end: drag the handles, or press **I** / **O** at the playhead.
+2. Set the start and end: drag the handles, or press **I** / **O** at the playhead. Want several parts joined into one file? Press **A** (or the **+** button) to add another cut at the playhead. Click a cut to edit it, grab the edge of any cut to resize it, and right-click a cut to remove it, keep only it, or reset to the whole clip. Playback skips the gaps.
 3. Pick a max size, or **Original** to keep full quality.
-4. **Export.** The result is saved next to the source as `name_clip.mp4`.
+4. **Export.** The result is saved next to the source as `name_clip.mp4`. Click the name in the status bar (or press **F2**) to choose another one; after the export, **Rename** changes it again. In the clip library, right-click a clip (or hover it and press **F2**) to rename the file.
 
 | Key | Action |
 |---|---|
@@ -16,16 +16,22 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 | ← / → | Step one frame (Shift: one second) |
 | ↑ / ↓, M | Preview volume, mute |
 | S | Snapshot: save the current frame as a full-res PNG from the original |
-| Home / End | Jump to start / end of selection |
+| A | Add a cut at the playhead |
+| Del | Remove the active cut |
+| Tab / Shift+Tab | Next / previous cut |
+| Ctrl+Z | Undo the last cut change |
+| F2 | Rename the export |
+| Home / End | Jump to start / end of the active cut |
 | Ctrl+Enter | Export |
 
-Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-encoded). **Delete original** moves the source to the Recycle Bin after a successful export and opens the new clip.
+Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-encoded); the preview is adjusted to roughly match, so you hear about what you'll get. **Delete original** moves the source to the Recycle Bin after a successful export and opens the new clip.
 
 ## What it does under the hood
 
 - **Original / already small enough:** lossless cut (stream copy). Instant, no quality loss, but the start snaps to the nearest keyframe. Tick **Exact cut** to re-encode for a frame-accurate cut.
 - **Target size:** two-pass H.264 encode at the bitrate that fits the size, with a ~4% safety margin. When the bitrate is low it lowers resolution (1080p → 720p → 480p → 360p) and caps 60 fps to 30 fps so it still looks clean. If the result overshoots, it re-runs once at a lower bitrate.
 - Files the built-in player can't preview (HEVC, some MKV/AVI) get a quick low-res preview copy. Exports always use the original.
+- **Several cuts:** a lossless export copies each cut and joins them without re-encoding (each cut starts at the keyframe before it, so a join can repeat a few frames). **Exact cut** or a size target re-encodes everything in one go with frame-accurate joins, and the size target uses the total length of all cuts.
 - Output is H.264 + AAC MP4, which plays inline on Discord.
 - **GPU encoding** (NVIDIA NVENC, AMD AMF or Intel QuickSync, detected automatically) is much faster; target-size encodes then run single-pass with an overshoot retry.
 - **Copy file when done** puts the exported file on the clipboard, ready to paste into a chat or folder.

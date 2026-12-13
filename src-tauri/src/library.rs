@@ -92,12 +92,26 @@ pub fn cache_dir() -> PathBuf {
     std::env::temp_dir().join("cliptrim-thumbs")
 }
 
+fn thumb_key(path: &str, md: &std::fs::Metadata) -> String {
+    format!("{:x}", hash(&format!("{path}|{}|{}", md.len(), mtime_ms(md))))
+}
+
+/// After a rename, move the cached thumbnail along so it doesn't get rebuilt.
+pub fn move_thumb(old: &str, new: &str) {
+    let Ok(md) = std::fs::metadata(new) else { return };
+    let dir = cache_dir();
+    let (a, b) = (thumb_key(old, &md), thumb_key(new, &md));
+    for ext in ["jpg", "txt"] {
+        let _ = std::fs::rename(dir.join(format!("{a}.{ext}")), dir.join(format!("{b}.{ext}")));
+    }
+}
+
 /// A 320px-wide frame from about one second in, cached by path + size + mtime.
 pub fn thumbnail(path: &str) -> Result<Thumb, String> {
     let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let dir = cache_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let key = format!("{:x}", hash(&format!("{path}|{}|{}", md.len(), mtime_ms(&md))));
+    let key = thumb_key(path, &md);
     let jpg = dir.join(format!("{key}.jpg"));
     let info = dir.join(format!("{key}.txt"));
     if info.exists() {

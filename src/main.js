@@ -9,8 +9,10 @@ const app = $("app"), video = $("video"), timeline = $("timeline");
 
 const state = {
   probe: null,
-  inPt: 0,
-  outPt: 0,
+  cuts: [{ a: 0, b: 0 }], // parts to keep, sorted, never overlapping
+  active: 0,
+  outName: null, // null = the default "<name>_clip"
+  undo: [],
   targetMb: localStorage.getItem("targetMb") ?? "20", // "" = original
   busy: false,
   previewStage: 0, // 0 original, 1 remuxed copy, 2 converted copy
@@ -37,6 +39,11 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const frame = () => 1 / (state.probe?.fps || 30);
 const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fileName = (p) => p.split(/[\\/]/).pop();
+const stemOf = (p) => fileName(p).replace(/\.[^.]+$/, "");
+const GAP = 0.05; // smallest space left between two cuts
+const cur = () => state.cuts[state.active];
+const multi = () => state.cuts.length > 1;
+const totalLen = () => state.cuts.reduce((t, c) => t + (c.b - c.a), 0);
 
 // ------------------------------------------------------------ loading
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
@@ -52,8 +59,11 @@ async function load(path) {
   try {
     const p = await invoke("probe", { path });
     state.probe = p;
-    state.inPt = 0;
-    state.outPt = p.duration;
+    state.cuts = [{ a: 0, b: p.duration }];
+    state.active = 0;
+    state.undo = [];
+    state.outName = null;
+    syncNameInput();
     state.previewStage = 0;
     $("play-btn").textContent = "▶";
     $("file-name").textContent = fileName(path);
@@ -68,6 +78,8 @@ async function load(path) {
     renderTimeline();
     syncAudioOpts();
     updatePlan();
+    state.loud = null;
+    scheduleLoudness();
     if (NATIVE.includes(p.vcodec)) {
       video.src = convertFileSrc(path);
       video.load();
@@ -117,20 +129,62 @@ video.addEventListener("error", () => {
   else $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
 });
 
+// ------------------------------------------------------------ context menu
+function showCtx(x, y, items) {
+  const m = $("ctx");
+  m.innerHTML = "";
+  for (const it of items) {
+    const d = document.createElement("div");
+    if (it === "sep") d.className = "sep";
+    else {
+      d.className = "mi" + (it.off ? " off" : "");
+      d.innerHTML = `<span>${escapeHtml(it.label)}</span>${it.key ? `<span class="k num">${it.key}</span>` : ""}`;
+      d.onclick = () => (hideCtx(), it.run());
+    }
+    m.appendChild(d);
+  }
+  m.hidden = false;
+  m.style.left = `${Math.min(x, innerWidth - m.offsetWidth - 6)}px`;
+  m.style.top = `${Math.min(y, innerHeight - m.offsetHeight - 6)}px`;
+}
+function hideCtx() {
+  $("ctx").hidden = true;
+}
+document.addEventListener("pointerdown", (e) => { if (!$("ctx").contains(e.target)) hideCtx(); }, true);
+window.addEventListener("blur", hideCtx);
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, #timeline, .clip")) e.preventDefault(); });
+
 // ------------------------------------------------------------ timeline
 function renderTimeline() {
   const d = dur() || 1;
   const pct = (t) => `${(t / d) * 100}%`;
-  $("h-in").style.left = pct(state.inPt);
-  $("h-out").style.left = pct(state.outPt);
-  $("sel").style.left = pct(state.inPt);
-  $("sel").style.width = `${((state.outPt - state.inPt) / d) * 100}%`;
+  const c = cur();
+  $("h-in").style.left = pct(c.a);
+  $("h-out").style.left = pct(c.b);
+  $("sel").style.left = pct(c.a);
+  $("sel").style.width = `${((c.b - c.a) / d) * 100}%`;
   $("playhead").style.left = pct(video.currentTime || 0);
   $("t-now").textContent = fmt(video.currentTime);
-  $("sel-len").textContent = fmt(state.outPt - state.inPt);
+  $("sel-len").innerHTML = (multi() ? `<i>${state.active + 1}</i>` : "") + fmt(c.b - c.a);
+  // Other cuts: dim blocks with their number.
+  const segs = $("segs");
+  const want = state.cuts.length - 1;
+  while (segs.children.length > want) segs.lastChild.remove();
+  while (segs.children.length < want) segs.appendChild(document.createElement("div"));
+  let k = 0;
+  state.cuts.forEach((x, i) => {
+    if (i === state.active) return;
+    const el = segs.children[k++];
+    el.className = "seg" + (i === hoverCut ? " hover" : "");
+    el.style.left = pct(x.a);
+    el.style.width = `${((x.b - x.a) / d) * 100}%`;
+    el.innerHTML = `<span class="num">${i + 1}</span>`;
+  });
   // Hide the length label when the selection is too narrow to hold it.
+  $("sel-len").style.visibility = "visible";
   $("sel-len").style.visibility = $("sel").offsetWidth > $("sel-len").offsetWidth + 16 ? "visible" : "hidden";
 }
+let hoverCut = -1;
 
 function timeAt(clientX) {
   const r = timeline.getBoundingClientRect();
@@ -156,16 +210,53 @@ function scrubAudio() {
   scrubTimer = setTimeout(() => video.pause(), 80);
 }
 
+const EDGE_PX = 9;
+const pxToSec = (px) => (px / (timeline.getBoundingClientRect().width || 1)) * dur();
+
+// Which other cut (if any) is under the pointer, and whether it's near one of its edges.
+function hitCut(clientX) {
+  const t = timeAt(clientX), e = pxToSec(EDGE_PX);
+  let best = null;
+  state.cuts.forEach((c, i) => {
+    if (i === state.active) return;
+    if (Math.abs(t - c.a) <= e) best = best ?? { i, edge: "in" };
+    else if (Math.abs(t - c.b) <= e) best = best ?? { i, edge: "out" };
+    else if (t > c.a && t < c.b) best = best ?? { i, edge: null };
+  });
+  return best;
+}
+
 timeline.addEventListener("pointerdown", (e) => {
-  if (!state.probe) return;
+  if (!state.probe || e.button !== 0) return;
+  hideCtx();
   scrubSound = video.paused;
   drag = e.target.id === "h-in" ? "in" : e.target.id === "h-out" ? "out" : "seek";
+  if (drag === "seek") {
+    const h = hitCut(e.clientX);
+    if (h) {
+      setActive(h.i);
+      if (h.edge) drag = h.edge; // grab its edge straight away
+    }
+  }
   timeline.setPointerCapture(e.pointerId);
   onDrag(e);
 });
-timeline.addEventListener("pointermove", (e) => drag && onDrag(e));
+timeline.addEventListener("pointermove", (e) => {
+  if (drag) return onDrag(e);
+  const h = hitCut(e.clientX);
+  const hv = h ? h.i : -1;
+  if (hv !== hoverCut) {
+    hoverCut = hv;
+    renderTimeline();
+  }
+  timeline.classList.toggle("edge", !!h?.edge);
+});
+timeline.addEventListener("pointerleave", () => {
+  if (hoverCut !== -1) (hoverCut = -1), renderTimeline();
+  timeline.classList.remove("edge");
+});
 timeline.addEventListener("pointerup", () => {
-  if (drag === "in" || drag === "out") updatePlan();
+  if (drag === "in" || drag === "out") edited();
   drag = null;
   if (scrubSound) {
     clearTimeout(scrubTimer);
@@ -182,14 +273,20 @@ function minGap() {
   return Math.max(0.1, (26 / w) * dur());
 }
 
+// How far the active cut's edges may move: up to its neighbours, never past them.
+function limits() {
+  const prev = state.cuts[state.active - 1], next = state.cuts[state.active + 1];
+  return { lo: prev ? prev.b + GAP : 0, hi: next ? next.a - GAP : dur() };
+}
+
 function onDrag(e) {
-  const t = timeAt(e.clientX);
+  const t = timeAt(e.clientX), c = cur(), { lo, hi } = limits();
   if (drag === "in") {
-    state.inPt = clamp(t, 0, state.outPt - minGap());
-    seek(state.inPt);
+    c.a = clamp(t, lo, c.b - minGap());
+    seek(c.a);
   } else if (drag === "out") {
-    state.outPt = clamp(t, state.inPt + minGap(), dur());
-    seek(state.outPt);
+    c.b = clamp(t, c.a + minGap(), hi);
+    seek(c.b);
   } else {
     seek(t);
   }
@@ -198,47 +295,180 @@ function onDrag(e) {
 
 function setIn() {
   if (!state.probe) return;
-  state.inPt = clamp(video.currentTime, 0, state.outPt - minGap());
+  const c = cur();
+  c.a = clamp(video.currentTime, limits().lo, c.b - minGap());
   renderTimeline();
-  updatePlan();
+  edited();
 }
 function setOut() {
   if (!state.probe) return;
-  state.outPt = clamp(video.currentTime, state.inPt + minGap(), dur());
+  const c = cur();
+  c.b = clamp(video.currentTime, c.a + minGap(), limits().hi);
   renderTimeline();
-  updatePlan();
+  edited();
 }
 
-// Stop at the end point when playing through the selection.
-let lastTime = 0;
-video.addEventListener("timeupdate", () => {
-  if (!drag && !video.paused && lastTime < state.outPt && video.currentTime >= state.outPt) {
-    video.pause();
-    video.currentTime = state.outPt;
+// ------------------------------------------------------------ several cuts
+function setActive(i, seekTo = false) {
+  state.active = clamp(i, 0, state.cuts.length - 1);
+  if (seekTo) video.currentTime = cur().a;
+  renderTimeline();
+}
+
+// Called whenever the set of cuts changed: refresh estimates, loudness, labels.
+function edited() {
+  updatePlan();
+  scheduleLoudness();
+  $("add-btn").title = "Add another cut at the playhead (A)";
+}
+
+function pushUndo(label) {
+  state.undo.push({ cuts: state.cuts.map((c) => ({ ...c })), active: state.active, label });
+  if (state.undo.length > 30) state.undo.shift();
+}
+function undo() {
+  const u = state.undo.pop();
+  if (!u) return;
+  state.cuts = u.cuts;
+  state.active = u.active;
+  renderTimeline();
+  edited();
+  say(`Undid: ${u.label}`);
+}
+// A short note in the status line (only while nothing is running).
+function say(text, undoable = false) {
+  if (state.busy) return;
+  setStatus("idle");
+  $("stage").textContent = text;
+  if (undoable) {
+    const l = $("status-link");
+    l.textContent = "Undo";
+    l.onclick = undo;
   }
+}
+
+function addCut() {
+  if (!state.probe) return;
+  const t = video.currentTime || 0, need = minGap() * 1.5;
+  // Free stretches between the existing cuts.
+  const gaps = [];
+  let from = 0;
+  for (const c of state.cuts) {
+    if (c.a - GAP - from >= need) gaps.push([from, c.a - GAP]);
+    from = c.b + GAP;
+  }
+  if (dur() - from >= need) gaps.push([from, dur()]);
+  if (!gaps.length) return say("No room for another cut.");
+  const here = gaps.find(([x, y]) => t >= x && t <= y);
+  const [x, y] = here ?? gaps.reduce((m, g) => (g[1] - g[0] > m[1] - m[0] ? g : m));
+  const a = here ? Math.min(t, y - need) : x;
+  const nc = { a: Math.max(x, a), b: Math.min(y, Math.max(x, a) + 5) };
+  pushUndo("add cut");
+  state.cuts.push(nc);
+  state.cuts.sort((p, q) => p.a - q.a);
+  state.active = state.cuts.indexOf(nc);
+  seek(nc.a);
+  edited();
+  say(`Cut ${state.active + 1} added`, true);
+}
+
+function removeCut(i = state.active) {
+  if (!multi()) return say("The last cut can't be removed.");
+  pushUndo("remove cut");
+  state.cuts.splice(i, 1);
+  state.active = clamp(i > 0 && i >= state.cuts.length ? i - 1 : i, 0, state.cuts.length - 1);
+  seek(cur().a);
+  edited();
+  say(`Cut ${i + 1} removed`, true);
+}
+function keepOnly(i) {
+  if (!multi()) return;
+  pushUndo("keep only one cut");
+  state.cuts = [state.cuts[i]];
+  state.active = 0;
+  edited();
+  say("Kept only this cut", true);
+}
+function resetCuts() {
+  if (state.cuts.length === 1 && cur().a === 0 && cur().b === dur()) return;
+  pushUndo("reset cuts");
+  state.cuts = [{ a: 0, b: dur() }];
+  state.active = 0;
+  edited();
+  say("Back to the whole clip", true);
+}
+
+// Right-click menu on the timeline.
+timeline.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  if (!state.probe || state.busy) return;
+  const t = timeAt(e.clientX);
+  let i = state.cuts.findIndex((c) => t >= c.a && t <= c.b);
+  if (i < 0) i = state.active;
+  setActive(i);
+  showCtx(e.clientX, e.clientY, [
+    { label: "Remove this cut", key: "Del", off: !multi(), run: () => removeCut(i) },
+    { label: "Keep only this cut", off: !multi(), run: () => keepOnly(i) },
+    "sep",
+    { label: "Add cut at playhead", key: "A", run: addCut },
+    { label: "Reset to the whole clip", run: resetCuts },
+  ]);
+});
+
+// Play only the kept parts: at the end of a cut jump to the next one, after the last one stop.
+let lastTime = 0;
+function playbackGuard() {
+  if (drag || video.paused) return;
+  const t = video.currentTime, cs = state.cuts;
+  for (let i = 0; i < cs.length; i++) {
+    if (lastTime < cs[i].b && t >= cs[i].b) {
+      if (cs[i + 1] && cs[i + 1].a > t - 0.001) video.currentTime = cs[i + 1].a;
+      else {
+        video.pause();
+        video.currentTime = cs[i].b;
+      }
+      break;
+    }
+  }
+  lastTime = video.currentTime;
+}
+
+video.addEventListener("timeupdate", () => {
+  playbackGuard();
   lastTime = video.currentTime;
   renderTimeline();
 });
+video.addEventListener("seeked", () => (lastTime = video.currentTime));
 video.addEventListener("play", () => { if (!scrubSound) $("play-btn").textContent = "❚❚"; });
 video.addEventListener("pause", () => { if (!scrubSound) $("play-btn").textContent = "▶"; });
 window.addEventListener("resize", renderTimeline);
 
 // Smooth playhead while playing.
 (function tick() {
-  if (!video.paused) renderTimeline();
+  if (!video.paused) {
+    playbackGuard();
+    renderTimeline();
+  }
   requestAnimationFrame(tick);
 })();
 
 function togglePlay() {
   if (!state.probe) return;
   if (video.paused) {
-    // Playing from the end of the selection starts again from its beginning.
-    if (Math.abs(video.currentTime - state.outPt) < 0.05) video.currentTime = state.inPt;
+    // Playing from the end of the last cut starts again from the first one.
+    const last = state.cuts[state.cuts.length - 1];
+    if (Math.abs(video.currentTime - last.b) < 0.05) video.currentTime = state.cuts[0].a;
+    else if (multi() && !state.cuts.some((c) => video.currentTime >= c.a && video.currentTime < c.b)) {
+      const nx = state.cuts.find((c) => c.a > video.currentTime);
+      if (nx) video.currentTime = nx.a; // in a gap: continue with the next cut
+    }
+    lastTime = video.currentTime;
     video.play();
   } else video.pause();
 }
 
 $("play-btn").onclick = togglePlay;
+$("add-btn").onclick = addCut;
 $("in-btn").onclick = setIn;
 $("out-btn").onclick = setOut;
 video.onclick = togglePlay;
@@ -275,6 +505,100 @@ function nudgeVolume(d) {
 }
 $("vol-btn").onclick = toggleMute;
 renderVolume();
+
+// ------------------------------------------------------------ normalize preview
+// With "Normalize audio" ticked the preview is played at roughly the level the export will have:
+// FFmpeg measures the loudness of the selected cuts, and a gain brings that to -14 LUFS.
+// It's an approximation (the export evens out peaks as well), and the preview can only be
+// boosted once the player's audio goes through the Web Audio API.
+const TARGET_LUFS = -14;
+let audio = null; // { ctx, gain }
+let loudTimer = null, loudSeq = 0;
+
+function setNormNote(html) {
+  $("norm-note").hidden = !html;
+  $("norm-note").innerHTML = html ?? "";
+}
+
+async function ensureAudioGraph() {
+  if (audio) return true;
+  if (audio === false) return false;
+  // The player must be allowed to hand its audio to Web Audio (CORS); reload it that way.
+  const src = video.getAttribute("src");
+  if (!src) return false; // nothing loaded yet; try again after the next measurement
+  const t = video.currentTime, wasPlaying = !video.paused;
+  const reload = (cors) =>
+    new Promise((res) => {
+      video.crossOrigin = cors ? "anonymous" : null;
+      const done = (ok) => (video.removeEventListener("loadeddata", onOk), video.removeEventListener("error", onErr), clearTimeout(to), res(ok));
+      const onOk = () => done(true), onErr = () => done(false);
+      const to = setTimeout(() => done(false), 5000);
+      video.addEventListener("loadeddata", onOk);
+      video.addEventListener("error", onErr);
+      video.src = src;
+      video.load();
+    });
+  if (src && !(await reload(true))) {
+    await reload(false);
+    video.currentTime = t;
+    audio = false;
+    return false;
+  }
+  try {
+    const ctx = new AudioContext();
+    const node = ctx.createMediaElementSource(video);
+    const gain = ctx.createGain();
+    const limiter = ctx.createDynamicsCompressor(); // keeps a boosted preview from clipping
+    limiter.threshold.value = -2;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.1;
+    node.connect(gain).connect(limiter).connect(ctx.destination);
+    audio = { ctx, gain };
+  } catch (e) {
+    audio = false;
+  }
+  video.currentTime = t;
+  if (wasPlaying) video.play().catch(() => {});
+  return !!audio;
+}
+
+function applyLoudness() {
+  if (audio) audio.gain.gain.value = 1;
+  const on = $("normalize").checked && !$("normalize").disabled;
+  if (!on || !state.probe) return setNormNote(null);
+  const L = state.loud;
+  if (!L || L.key !== loudKey()) return;
+  if (!isFinite(L.lufs)) return setNormNote("Preview isn't normalized · no sound in the selection");
+  const db = clamp(TARGET_LUFS - L.lufs, -24, 15);
+  if (audio) audio.ctx.resume?.(), (audio.gain.gain.value = 10 ** (db / 20));
+  setNormNote(audio ? `Preview normalized <b>${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB</b> · approximate` : "Preview can't be normalized here · export still will be");
+}
+const loudKey = () => `${state.probe?.path}|${state.cuts.map((c) => c.a.toFixed(2) + "-" + c.b.toFixed(2)).join(",")}`;
+
+function scheduleLoudness() {
+  clearTimeout(loudTimer);
+  const on = $("normalize").checked && !$("normalize").disabled;
+  if (!on || !state.probe) return applyLoudness();
+  if (state.loud?.key === loudKey()) return applyLoudness();
+  setNormNote("Measuring loudness…");
+  loudTimer = setTimeout(async () => {
+    const seq = ++loudSeq, key = loudKey(), probe = state.probe;
+    const segments = state.cuts.map((c) => [c.a, c.b]);
+    let lufs = -Infinity;
+    try {
+      lufs = await invoke("measure_loudness", { path: probe.path, segments });
+    } catch (e) {
+      if (seq === loudSeq && state.probe === probe) return setNormNote("Couldn't measure loudness for the preview");
+      return;
+    }
+    if (seq !== loudSeq || state.probe !== probe) return;
+    state.loud = { key, lufs };
+    await ensureAudioGraph();
+    applyLoudness();
+  }, 450);
+}
 
 // ------------------------------------------------------------ size + options
 function renderPresets() {
@@ -321,8 +645,8 @@ function syncAudioOpts() {
   $("norm-label").classList.toggle("disabled", !!off);
 }
 $("exact").onchange = updatePlan;
-$("mute").onchange = () => (syncAudioOpts(), updatePlan());
-$("normalize").addEventListener("change", updatePlan);
+$("mute").onchange = () => (syncAudioOpts(), updatePlan(), scheduleLoudness());
+$("normalize").addEventListener("change", () => (updatePlan(), scheduleLoudness()));
 $("gpu").addEventListener("change", updatePlan);
 
 invoke("detect_gpu").then((name) => {
@@ -340,8 +664,8 @@ const useGpu = () => $("gpu").checked && !!state.gpuName;
 
 function job() {
   return {
-    start: state.inPt,
-    end: state.outPt,
+    segments: state.cuts.map((c) => [c.a, c.b]),
+    name: state.outName?.trim() || null,
     target_mb: state.targetMb === "" ? null : Number(state.targetMb),
     exact: $("exact").checked,
     mute: $("mute").checked,
@@ -357,6 +681,8 @@ async function updatePlan() {
     const p = await invoke("plan", { job: job(), probe: state.probe });
     const codec = `H.264${useGpu() ? ` · ${state.gpuName} GPU` : ""}`;
     $("est-src").textContent = fmtMb(p.src_est_mb);
+    $("est-src-label").textContent = multi() ? `${state.cuts.length} cuts as-is` : "Selection as-is";
+    showOutName(p);
     if (p.mode === "copy") {
       $("est-out").textContent = `~${fmtMb(p.est_mb)}`;
       $("est-spec").innerHTML = `original quality<br>no re-encode`;
@@ -376,9 +702,49 @@ async function updatePlan() {
     $("plan-err").hidden = false;
     $("plan-err").textContent = String(e);
     planOk = false;
+    $("outname").hidden = true;
   }
   renderExportBtn();
 }
+
+// ------------------------------------------------------------ output name
+const defaultStem = () => (state.probe ? `${stemOf(state.probe.path)}_clip` : "");
+function syncNameInput() {
+  if (document.activeElement !== $("out-name")) $("out-name").value = state.outName ?? defaultStem();
+  fitNameInput();
+}
+function fitNameInput() {
+  const i = $("out-name");
+  i.style.width = `${clamp(i.value.length * 7 + 14, 60, 420)}px`;
+}
+function showOutName(p) {
+  const w = $("outname");
+  w.hidden = !!$("status").className.match(/busy|ok|error/);
+  syncNameInput();
+  $("out-ext").textContent = p.out_name.slice(p.out_name.lastIndexOf("."));
+  w.classList.toggle("taken", p.out_renamed);
+  $("out-taken").textContent = p.out_renamed ? `exists · will save as ${p.out_name}` : "";
+}
+let nameTimer;
+$("out-name").addEventListener("input", () => {
+  const v = $("out-name").value;
+  state.outName = v === defaultStem() ? null : v;
+  fitNameInput();
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(updatePlan, 200);
+});
+$("out-name").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    state.outName = null;
+    syncNameInput();
+    updatePlan();
+    e.target.blur();
+  }
+});
+$("out-name").addEventListener("blur", () => {
+  if (!$("out-name").value.trim()) state.outName = null;
+  syncNameInput();
+});
 
 // ------------------------------------------------------------ status + export
 let exportStart = 0;
@@ -393,13 +759,13 @@ function setStatus(kind, opts = {}) {
   const link = $("status-link");
   link.textContent = opts.link ?? "";
   link.onclick = opts.onLink ?? null;
+  const link2 = $("status-link2");
+  link2.textContent = opts.link2 ?? "";
+  link2.onclick = opts.onLink2 ?? null;
   $("details").hidden = true;
   if (kind === "idle") {
-    $("stage").textContent = state.probe ? "Ready" : "";
-    $("eta").textContent = state.probe ? "saves next to the original" : "";
-    $("eta").style.marginLeft = "auto";
-  } else {
-    $("eta").style.marginLeft = "";
+    $("stage").textContent = state.probe ? (multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready") : "";
+    $("outname").hidden = !state.probe || !planOk;
   }
 }
 
@@ -468,13 +834,9 @@ async function doExport() {
         video.load();
       }
     }
-    setStatus("ok", {
-      stage: `✓ Saved ${fileName(out.path)} · ${fmtMb(out.size_bytes / 1e6)}${note}`,
-      fill: 1,
-      link: "Show in folder",
-      onLink: () => revealItemInDir(out.path),
-    });
-    $("stage").title = out.path;
+    state.outName = null;
+    syncNameInput();
+    showDone(out.path, out.size_bytes, note);
   } catch (e) {
     const msg = String(e);
     if (msg === "Cancelled") {
@@ -501,6 +863,64 @@ async function doExport() {
 document.addEventListener("click", (e) => {
   if (!$("details").hidden && !$("details").contains(e.target)) $("details").hidden = true;
 });
+
+// "✓ Saved …" line with Show in folder / Rename.
+function showDone(path, size, note) {
+  setStatus("ok", {
+    stage: `✓ Saved ${fileName(path)} · ${fmtMb(size / 1e6)}${note}`,
+    fill: 1,
+    link: "Show in folder",
+    onLink: () => revealItemInDir(path),
+    link2: "Rename",
+    onLink2: () => renameDone(path, size, note),
+  });
+  $("stage").title = path;
+}
+
+function renameDone(path, size, note) {
+  const stage = $("stage");
+  const input = document.createElement("input");
+  input.className = "rn";
+  input.spellcheck = false;
+  input.value = stemOf(path);
+  stage.textContent = "";
+  stage.append("Rename to ", input);
+  input.focus();
+  input.select();
+  let finished = false;
+  const finish = async (commit) => {
+    if (finished) return;
+    finished = true;
+    let np = path;
+    const name = input.value.trim();
+    if (commit && name && name !== stemOf(path)) {
+      try {
+        const wasOpen = state.probe?.path === path;
+        if (wasOpen) {
+          video.pause();
+          video.removeAttribute("src");
+          video.load(); // let go of the file so Windows allows the rename
+        }
+        np = await invoke("rename_file", { path, name });
+        if (wasOpen) await load(np);
+      } catch (e) {
+        if (state.probe?.path === path && !video.getAttribute("src")) {
+          video.src = convertFileSrc(path);
+          video.load();
+        }
+        showDone(path, size, note);
+        return setStatus("error", { stage: `✕ ${e}`, fill: 0.04 });
+      }
+    }
+    showDone(np, size, note);
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+    e.stopPropagation();
+  });
+  input.addEventListener("blur", () => finish(true));
+}
 
 async function takeSnapshot() {
   if (!state.probe || state.busy || state.snapping) return;
@@ -544,6 +964,7 @@ $("close-btn").onclick = () => {
   video.load();
   $("play-btn").textContent = "▶";
   state.probe = null;
+  setNormNote(null);
   setStatus("idle");
   app.classList.add("empty");
   refreshLibrary();
@@ -551,10 +972,11 @@ $("close-btn").onclick = () => {
 
 // ------------------------------------------------------------ keyboard
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" && e.target.type === "number") {
+  if (e.target.tagName === "INPUT" && ["number", "text", "search"].includes(e.target.type)) {
     if (e.key === "Enter") e.target.blur();
     return;
   }
+  if (e.key === "Escape" && !$("ctx").hidden) return hideCtx();
   if (e.ctrlKey && e.key.toLowerCase() === "o") return e.preventDefault(), pickFile();
   if (!state.probe) return;
   const step = e.shiftKey ? 1 : frame();
@@ -568,8 +990,13 @@ document.addEventListener("keydown", (e) => {
     case "s": case "S": if (!e.ctrlKey) takeSnapshot(); break;
     case "ArrowUp": e.preventDefault(); nudgeVolume(0.05); break;
     case "ArrowDown": e.preventDefault(); nudgeVolume(-0.05); break;
-    case "Home": seek(state.inPt); break;
-    case "End": seek(state.outPt); break;
+    case "Home": seek(cur().a); break;
+    case "End": seek(cur().b); break;
+    case "a": case "A": if (!e.ctrlKey) addCut(); break;
+    case "Delete": case "Backspace": removeCut(); break;
+    case "Tab": e.preventDefault(); setActive(state.active + (e.shiftKey ? -1 : 1), true); break;
+    case "z": case "Z": if (e.ctrlKey) { e.preventDefault(); undo(); } break;
+    case "F2": e.preventDefault(); $("out-name").focus(); $("out-name").select(); break;
     case "Enter": if (e.ctrlKey) doExport(); break;
     case "Escape": if (state.busy) invoke("cancel"); break;
   }
@@ -718,7 +1145,17 @@ function renderMoreClips() {
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
         e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
-    c.onclick = () => load(e.path);
+    c.onclick = (ev) => { if (!ev.target.closest("input")) load(c.dataset.path); };
+    c.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      showCtx(ev.clientX, ev.clientY, [
+        { label: "Open", run: () => load(c.dataset.path) },
+        { label: "Rename", key: "F2", run: () => renameClip(c) },
+        { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
+      ]);
+    };
+    c.onmouseenter = () => (hoverClip = c);
+    c.onmouseleave = () => hoverClip === c && (hoverClip = null);
     frag.appendChild(c);
     thumbObserver.observe(c);
   }
@@ -733,6 +1170,56 @@ function renderMoreClips() {
     thumbObserver.observe(more);
   }
 }
+
+let hoverClip = null;
+// Rename a clip in the library: the name turns into a text box on the card.
+function renameClip(card) {
+  const path = card.dataset.path;
+  const entry = lib.all.find((x) => x.path === path);
+  const nm = card.querySelector(".nm");
+  if (!entry || !nm || nm.querySelector("input")) return;
+  const input = document.createElement("input");
+  input.spellcheck = false;
+  input.value = stemOf(path);
+  nm.textContent = "";
+  nm.appendChild(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (commit) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    nm.textContent = entry.name;
+    if (!commit || !name || name === stemOf(path)) return;
+    try {
+      const np = await invoke("rename_file", { path, name });
+      entry.path = np;
+      entry.name = fileName(np);
+      card.dataset.path = np;
+      card.title = np;
+      nm.textContent = entry.name;
+    } catch (e) {
+      nm.textContent = entry.name;
+      nm.title = String(e);
+      nm.style.color = "var(--danger)";
+      nm.textContent = String(e);
+      setTimeout(() => { nm.style.color = ""; nm.textContent = entry.name; nm.title = ""; }, 3500);
+    }
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+    e.stopPropagation();
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "F2" && app.classList.contains("empty") && hoverClip) {
+    e.preventDefault();
+    renameClip(hoverClip);
+  }
+});
 
 function queueThumb(card) {
   lib.queue.push(card);
