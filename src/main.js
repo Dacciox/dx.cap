@@ -176,6 +176,31 @@ function togglePlay() {
   } else video.pause();
 }
 
+// ------------------------------------------------------------ preview volume
+const volEl = $("volume");
+video.volume = Number(localStorage.getItem("volume") ?? 0.5);
+video.muted = localStorage.getItem("muted") === "1";
+function renderVolume() {
+  volEl.value = video.muted ? 0 : video.volume;
+  $("vol-btn").textContent = video.muted || video.volume === 0 ? "🔇" : video.volume < 0.5 ? "🔉" : "🔊";
+}
+volEl.addEventListener("input", () => {
+  video.volume = Number(volEl.value);
+  video.muted = video.volume === 0;
+  localStorage.setItem("volume", video.volume);
+  localStorage.setItem("muted", video.muted ? "1" : "0");
+  renderVolume();
+});
+function toggleMute() {
+  if (video.volume === 0) video.volume = 0.5;
+  video.muted = !video.muted;
+  localStorage.setItem("volume", video.volume);
+  localStorage.setItem("muted", video.muted ? "1" : "0");
+  renderVolume();
+}
+$("vol-btn").onclick = toggleMute;
+renderVolume();
+
 $("play-btn").onclick = togglePlay;
 $("in-btn").onclick = setIn;
 $("out-btn").onclick = setOut;
@@ -213,7 +238,34 @@ $("mute").onchange = updatePlan;
 
 function saveAndPlan() {
   localStorage.setItem("targetMb", state.targetMb);
-  renderPresets();
+  // ------------------------------------------------------------ open from Explorer
+listen("open-file", ({ payload }) => {
+  if (state.busy) return setResult("Finish or cancel the current export first.", "error");
+  load(payload);
+});
+invoke("initial_file").then((p) => p && load(p));
+
+// ------------------------------------------------------------ right-click menu toggle
+async function renderCtxMenu(st) {
+  st ??= await invoke("context_menu_status");
+  $("ctx-menu").hidden = !st.supported;
+  $("ctx-toggle").checked = st.enabled;
+  $("ctx-note").textContent = st.stale
+    ? "The menu entry points to an old location of this app. Tick the box to update it."
+    : st.enabled
+      ? "On Windows 11 it's under “Show more options”. If you move this app, tick it again."
+      : "";
+}
+$("ctx-toggle").onchange = async (e) => {
+  try {
+    renderCtxMenu(await invoke("set_context_menu", { enable: e.target.checked }));
+  } catch (err) {
+    $("ctx-note").textContent = String(err);
+  }
+};
+renderCtxMenu();
+
+renderPresets();
   updatePlan();
 }
 
@@ -323,6 +375,9 @@ document.addEventListener("keydown", (e) => {
     case "o": case "O": setOut(); break;
     case "ArrowLeft": e.preventDefault(); video.pause(); seek(video.currentTime - step); break;
     case "ArrowRight": e.preventDefault(); video.pause(); seek(video.currentTime + step); break;
+    case "m": case "M": toggleMute(); break;
+    case "ArrowUp": e.preventDefault(); video.muted = false; video.volume = clamp(video.volume + 0.05, 0, 1); localStorage.setItem("volume", video.volume); renderVolume(); break;
+    case "ArrowDown": e.preventDefault(); video.volume = clamp(video.volume - 0.05, 0, 1); localStorage.setItem("volume", video.volume); renderVolume(); break;
     case "Home": seek(state.inPt); break;
     case "End": seek(state.outPt); break;
     case "Enter": if (e.ctrlKey) doExport(); break;
@@ -336,5 +391,32 @@ getCurrentWebview().onDragDropEvent((ev) => {
   else app.classList.remove("dragover");
   if (t === "drop" && ev.payload.paths?.length) load(ev.payload.paths[0]);
 });
+
+// ------------------------------------------------------------ open from Explorer
+listen("open-file", ({ payload }) => {
+  if (state.busy) return setResult("Finish or cancel the current export first.", "error");
+  load(payload);
+});
+invoke("initial_file").then((p) => p && load(p));
+
+// ------------------------------------------------------------ right-click menu toggle
+async function renderCtxMenu(st) {
+  st ??= await invoke("context_menu_status");
+  $("ctx-menu").hidden = !st.supported;
+  $("ctx-toggle").checked = st.enabled;
+  $("ctx-note").textContent = st.stale
+    ? "The menu entry points to an old location of this app. Tick the box to update it."
+    : st.enabled
+      ? "On Windows 11 it's under “Show more options”. If you move this app, tick it again."
+      : "";
+}
+$("ctx-toggle").onchange = async (e) => {
+  try {
+    renderCtxMenu(await invoke("set_context_menu", { enable: e.target.checked }));
+  } catch (err) {
+    $("ctx-note").textContent = String(err);
+  }
+};
+renderCtxMenu();
 
 renderPresets();

@@ -1,6 +1,6 @@
 [package]
 name = "clip-trimmer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight clip trimmer and target-size compressor"
 edition = "2021"
 
@@ -14,6 +14,10 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 
 [profile.release]
 opt-level = "s"

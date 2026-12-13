@@ -14,6 +14,7 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 | Space | Play / pause |
 | I / O | Set start / end at playhead |
 | ← / → | Step one frame (Shift: one second) |
+| ↑ / ↓, M | Preview volume, mute |
 | Home / End | Jump to start / end of selection |
 | Ctrl+Enter | Export |
 
@@ -26,7 +27,11 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 
 ## Download
 
-Every push to `main` builds the app in GitHub Actions: open the latest run under **Actions → Build Windows app** and download the `ClipTrimmer-windows` artifact. It has an installer and a portable zip. Pushing a `v*` tag also publishes a release.
+Every push to `main` builds the app in GitHub Actions: open the latest run under **Actions → Build Windows app** and download the `ClipTrimmer-portable-win64` artifact. Unzip it anywhere and run `Clip Trimmer.exe` (keep `ffmpeg.exe` next to it). Pushing a `v*` tag also publishes a release.
+
+### Right-click "Open with Clip Trimmer"
+
+Tick the checkbox on the start screen. It adds the entry for common video types under your user account (no admin), pointing at wherever the exe is right now. If you move the folder, tick it again. On Windows 11 it's under "Show more options". You can also drag a video onto the exe.
 
 ## Develop
 
@@ -35,7 +40,7 @@ Needs Node 22+, Rust, and an `ffmpeg` binary placed at `src-tauri/binaries/ffmpe
 ```
 npm install
 npm run dev       # run with hot reload
-npm run build     # build installer
+npm run build     # release build
 cd src-tauri && cargo test                  # unit tests
 cd src-tauri && cargo test -- --ignored     # end-to-end with real ffmpeg on PATH
 ```

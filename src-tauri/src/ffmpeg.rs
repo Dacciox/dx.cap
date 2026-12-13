@@ -465,7 +465,9 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                     s("-c:v"), s("libx264"), s("-preset"), s("medium"),
                     s("-b:v"), format!("{kbps}k"),
                     s("-pix_fmt"), s("yuv420p"),
-                    s("-pass"), pass.to_string(), s("-passlogfile"), passlog_s.clone(),
+                    // Stream-scoped (:v) so the audio encoder doesn't also look for a pass log,
+                    // which newer FFmpeg builds do with a bare -pass.
+                    s("-pass:v"), pass.to_string(), s("-passlogfile:v"), passlog_s.clone(),
                 ];
                 if !vf.is_empty() {
                     v.extend([s("-vf"), vf.join(",")]);
@@ -505,8 +507,14 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 Ok(())
             })();
 
-            for ext in ["-0.log", "-0.log.mbtree", "-0.log.temp", "-0.log.mbtree.temp"] {
-                let _ = std::fs::remove_file(format!("{passlog_s}{ext}"));
+            if let (Some(dir), Some(prefix)) = (passlog.parent(), passlog.file_name().and_then(|n| n.to_str())) {
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for e in entries.flatten() {
+                        if e.file_name().to_str().is_some_and(|n| n.starts_with(&format!("{prefix}-"))) {
+                            let _ = std::fs::remove_file(e.path());
+                        }
+                    }
+                }
             }
             if result.is_err() {
                 let _ = std::fs::remove_file(&out);
