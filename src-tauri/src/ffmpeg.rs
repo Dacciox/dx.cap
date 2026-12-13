@@ -27,7 +27,7 @@ pub fn ffmpeg_path() -> PathBuf {
     PathBuf::from(exe) // fall back to PATH (dev)
 }
 
-fn command() -> Command {
+pub(crate) fn command() -> Command {
     let mut c = Command::new(ffmpeg_path());
     #[cfg(windows)]
     {
@@ -670,7 +670,7 @@ pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, progress: Progress)
     Ok(out)
 }
 
-fn hash(v: &str) -> u64 {
+pub(crate) fn hash(v: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     v.hash(&mut h);

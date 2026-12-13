@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ffmpeg;
+mod library;
 mod shell;
 
 use ffmpeg::{Job, Plan, Probe, Runner};
@@ -86,6 +87,20 @@ fn set_context_menu(enable: bool) -> Result<shell::MenuStatus, String> {
     Ok(shell::status())
 }
 
+#[tauri::command]
+async fn list_videos(folder: String) -> Result<Vec<library::Entry>, String> {
+    tauri::async_runtime::spawn_blocking(move || library::list(&folder))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn thumbnail(path: String) -> Result<library::Thumb, String> {
+    tauri::async_runtime::spawn_blocking(move || library::thumbnail(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Name of the usable GPU encoder vendor, if any (e.g. "NVIDIA").
 #[tauri::command]
 async fn detect_gpu() -> Option<String> {
@@ -131,7 +146,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::default())
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail])
         .run(tauri::generate_context!())
         .expect("error while running Clip Trimmer");
 }

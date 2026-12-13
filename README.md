@@ -4,7 +4,7 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 
 ## Use it
 
-1. Drop a video on the window (or Ctrl+O).
+1. Drop a video on the window (or Ctrl+O), or pick one from the **Clips** panel on the start screen. Choose your clip folder there once, and every video in it and its subfolders shows up with a thumbnail, newest first. Thumbnails are cached in `%TEMP%\cliptrim-thumbs`.
 2. Set the start and end: drag the handles, or press **I** / **O** at the playhead.
 3. Pick a max size, or **Original** to keep full quality.
 4. **Export.** The result is saved next to the source as `name_clip.mp4`.

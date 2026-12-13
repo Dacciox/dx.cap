@@ -490,6 +490,7 @@ $("close-btn").onclick = () => {
   state.probe = null;
   setStatus("idle");
   app.classList.add("empty");
+  refreshLibrary();
 };
 
 // ------------------------------------------------------------ keyboard
@@ -551,6 +552,171 @@ $("ctx-toggle").onchange = async (e) => {
   }
 };
 renderCtxMenu();
+
+// ------------------------------------------------------------ clip library (start screen)
+const lib = {
+  root: localStorage.getItem("libFolder") || "",
+  all: [],
+  shown: [],
+  rendered: 0,
+  queue: [],
+  running: 0,
+  gen: 0,
+};
+const LIB_PAGE = 120;
+
+function fmtDate(ms) {
+  const d = new Date(ms), now = new Date();
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return `Today ${time}`;
+  if (diff === 1) return `Yesterday ${time}`;
+  return d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+
+async function chooseLibFolder() {
+  const dir = await open({ directory: true, multiple: false, defaultPath: lib.root || undefined });
+  if (!dir) return;
+  lib.root = dir;
+  localStorage.setItem("libFolder", dir);
+  localStorage.removeItem("libSub");
+  $("lib-search").value = "";
+  refreshLibrary();
+}
+
+async function refreshLibrary() {
+  const has = !!lib.root;
+  $("library").classList.toggle("has-folder", has);
+  for (const id of ["lib-search", "lib-refresh"]) $(id).hidden = !has;
+  $("lib-pick").textContent = has ? "Change folder…" : "Choose folder…";
+  $("lib-path").textContent = lib.root;
+  $("lib-path").title = lib.root;
+  if (!has) return;
+  const gen = ++lib.gen;
+  if (!lib.all.length) $("lib-grid").innerHTML = '<div class="lib-msg">Loading clips…</div>';
+  try {
+    const list = await invoke("list_videos", { folder: lib.root });
+    if (gen !== lib.gen) return;
+    const sig = (l) => l.length + "|" + l.map((e) => e.path + e.mtime).join("|");
+    if (lib.all.length && sig(list) === sig(lib.all) && $("lib-grid").querySelector(".clip")) return;
+    lib.all = list;
+  } catch (err) {
+    lib.all = [];
+    $("lib-grid").innerHTML = `<div class="lib-msg">${escapeHtml(String(err))}</div>`;
+    $("lib-count").textContent = "";
+    $("lib-folder").hidden = true;
+    return;
+  }
+  renderFolderSelect();
+  filterLibrary();
+}
+
+function renderFolderSelect() {
+  const subs = [...new Set(lib.all.map((e) => e.folder))].sort((a, b) => a.localeCompare(b));
+  const sel = $("lib-folder");
+  sel.hidden = subs.length < 2;
+  const cur = localStorage.getItem("libSub") ?? "*";
+  sel.innerHTML = `<option value="*">All folders</option>` +
+    subs.map((f) => `<option value="${escapeHtml(f)}">${f ? escapeHtml(f) : "(top folder)"}</option>`).join("");
+  sel.value = subs.includes(cur) ? cur : "*";
+}
+
+function filterLibrary() {
+  const q = $("lib-search").value.trim().toLowerCase();
+  const sub = $("lib-folder").hidden ? "*" : $("lib-folder").value;
+  lib.shown = lib.all.filter((e) => (sub === "*" || e.folder === sub) && (!q || e.name.toLowerCase().includes(q)));
+  $("lib-count").textContent = `${lib.shown.length}${lib.shown.length !== lib.all.length ? ` of ${lib.all.length}` : ""} video${lib.all.length === 1 ? "" : "s"}`;
+  const grid = $("lib-grid");
+  grid.innerHTML = "";
+  grid.scrollTop = 0;
+  lib.rendered = 0;
+  lib.queue = [];
+  if (!lib.shown.length) {
+    grid.innerHTML = `<div class="lib-msg">${lib.all.length ? "No clips match." : "No videos in this folder yet."}</div>`;
+    return;
+  }
+  renderMoreClips();
+}
+
+const thumbObserver = new IntersectionObserver((entries) => {
+  for (const en of entries) {
+    if (!en.isIntersecting) continue;
+    thumbObserver.unobserve(en.target);
+    if (en.target.id === "lib-more") renderMoreClips();
+    else queueThumb(en.target);
+  }
+}, { root: $("lib-grid"), rootMargin: "300px" });
+
+function renderMoreClips() {
+  const grid = $("lib-grid");
+  $("lib-more")?.remove();
+  const frag = document.createDocumentFragment();
+  for (const e of lib.shown.slice(lib.rendered, lib.rendered + LIB_PAGE)) {
+    const c = document.createElement("div");
+    c.className = "clip";
+    c.title = e.path;
+    c.dataset.path = e.path;
+    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span></div>
+      <div class="nm">${escapeHtml(e.name)}</div>
+      <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
+        e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
+    c.onclick = () => load(e.path);
+    frag.appendChild(c);
+    thumbObserver.observe(c);
+  }
+  lib.rendered += LIB_PAGE;
+  grid.appendChild(frag);
+  if (lib.rendered < lib.shown.length) {
+    const more = document.createElement("div");
+    more.id = "lib-more";
+    more.className = "lib-msg";
+    more.textContent = "Loading more…";
+    grid.appendChild(more);
+    thumbObserver.observe(more);
+  }
+}
+
+function queueThumb(card) {
+  lib.queue.push(card);
+  pumpThumbs();
+}
+
+function pumpThumbs() {
+  while (lib.running < 3 && lib.queue.length) {
+    const card = lib.queue.shift();
+    if (!card.isConnected) continue;
+    lib.running++;
+    invoke("thumbnail", { path: card.dataset.path })
+      .then((t) => {
+        if (t.duration) card.querySelector(".d").textContent = fmtShort(t.duration);
+        if (t.path) {
+          const img = card.querySelector("img");
+          img.onload = () => img.classList.add("ok");
+          img.src = convertFileSrc(t.path);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        lib.running--;
+        pumpThumbs();
+      });
+  }
+}
+
+$("lib-pick").onclick = chooseLibFolder;
+$("lib-pick2").onclick = chooseLibFolder;
+$("lib-refresh").onclick = refreshLibrary;
+$("lib-search").oninput = filterLibrary;
+$("lib-folder").onchange = (e) => {
+  localStorage.setItem("libSub", e.target.value);
+  filterLibrary();
+};
+// Pick up newly recorded clips when coming back to the window.
+window.addEventListener("focus", () => {
+  if (app.classList.contains("empty") && lib.root) refreshLibrary();
+});
+refreshLibrary();
 
 renderPresets();
 setStatus("idle");

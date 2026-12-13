@@ -1,0 +1,164 @@
+//! Clip library on the start screen: list the videos under a folder and make
+//! small cached thumbnails for them.
+
+use crate::ffmpeg::{command, hash};
+use regex::Regex;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::UNIX_EPOCH;
+
+pub const VIDEO_EXT: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
+const MAX_DEPTH: usize = 8;
+const MAX_FILES: usize = 3000;
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub path: String,
+    pub name: String,
+    /// Subfolder relative to the library root ("" for the root itself).
+    pub folder: String,
+    pub size_bytes: u64,
+    /// Modified time, ms since the epoch.
+    pub mtime: f64,
+}
+
+fn mtime_ms(md: &std::fs::Metadata) -> f64 {
+    md.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+fn is_video(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| VIDEO_EXT.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// All videos under `root` (subfolders included), newest first.
+pub fn list(root: &str) -> Result<Vec<Entry>, String> {
+    let root = PathBuf::from(root);
+    if !root.is_dir() {
+        return Err(format!("Folder not found: {}", root.display()));
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![(root.clone(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                if depth < MAX_DEPTH && !name.starts_with('.') && !name.starts_with('$') {
+                    stack.push((p, depth + 1));
+                }
+            } else if ft.is_file() && is_video(&p) && !name.contains("cliptrim-") {
+                let Ok(md) = e.metadata() else { continue };
+                let folder = p
+                    .parent()
+                    .and_then(|d| d.strip_prefix(&root).ok())
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                out.push(Entry { path: p.to_string_lossy().into_owned(), name, folder, size_bytes: md.len(), mtime: mtime_ms(&md) });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+    out.truncate(MAX_FILES);
+    Ok(out)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Thumb {
+    /// JPEG path, or None when no frame could be decoded.
+    pub path: Option<String>,
+    pub duration: Option<f64>,
+}
+
+fn parse_duration(text: &str) -> Option<f64> {
+    let re = Regex::new(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)").unwrap();
+    let c = re.captures(text)?;
+    let h: f64 = c[1].parse().ok()?;
+    let m: f64 = c[2].parse().ok()?;
+    let s: f64 = c[3].parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+pub fn cache_dir() -> PathBuf {
+    std::env::temp_dir().join("cliptrim-thumbs")
+}
+
+/// A 320px-wide frame from about one second in, cached by path + size + mtime.
+pub fn thumbnail(path: &str) -> Result<Thumb, String> {
+    let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let dir = cache_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let key = format!("{:x}", hash(&format!("{path}|{}|{}", md.len(), mtime_ms(&md))));
+    let jpg = dir.join(format!("{key}.jpg"));
+    let info = dir.join(format!("{key}.txt"));
+    if info.exists() {
+        let duration = std::fs::read_to_string(&info).ok().and_then(|s| s.trim().parse().ok());
+        return Ok(Thumb { path: jpg.exists().then(|| jpg.to_string_lossy().into_owned()), duration });
+    }
+    let mut duration = None;
+    for ss in ["1", "0"] {
+        let out = command()
+            .args(["-y", "-v", "info", "-ss", ss, "-i", path, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "5"])
+            .arg(&jpg)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
+        duration = duration.or_else(|| parse_duration(&String::from_utf8_lossy(&out.stderr)));
+        if jpg.exists() && std::fs::metadata(&jpg).map(|m| m.len() > 0).unwrap_or(false) {
+            break;
+        }
+        let _ = std::fs::remove_file(&jpg);
+    }
+    let _ = std::fs::write(&info, duration.map(|d| d.to_string()).unwrap_or_default());
+    Ok(Thumb { path: jpg.exists().then(|| jpg.to_string_lossy().into_owned()), duration })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_videos_newest_first() {
+        let root = std::env::temp_dir().join(format!("cliptrim-libtest-{}", std::process::id()));
+        let sub = root.join("Game A");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(root.join("old.mp4"), b"x").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(sub.join("new.MKV"), b"xx").unwrap();
+        std::fs::write(root.join("notes.txt"), b"x").unwrap();
+        let l = list(root.to_str().unwrap()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(l.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["new.MKV", "old.mp4"]);
+        assert_eq!(l[0].folder, "Game A");
+        assert_eq!(l[1].folder, "");
+    }
+
+    #[test]
+    #[ignore]
+    fn real_thumbnail() {
+        let src = std::env::temp_dir().join("cliptrim-thumbsrc.mp4");
+        let st = command().args(["-y", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=3", "-pix_fmt", "yuv420p"]).arg(&src).status().unwrap();
+        assert!(st.success());
+        let t = thumbnail(src.to_str().unwrap()).unwrap();
+        assert!(t.path.is_some());
+        assert!((t.duration.unwrap() - 3.0).abs() < 0.1);
+        let t2 = thumbnail(src.to_str().unwrap()).unwrap(); // cached
+        assert_eq!(t.path, t2.path);
+        println!("{:?}", t2);
+    }
+
+    #[test]
+    fn duration_parse() {
+        assert_eq!(parse_duration("  Duration: 00:01:02.50, start"), Some(62.5));
+    }
+}

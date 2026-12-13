@@ -12,11 +12,32 @@
         <div class="drop-title">Drop a video here</div>
         <button id="open-btn">Open file…</button>
         <div class="hint">or press <span class="num">Ctrl+O</span></div>
+      </div>
+
+      <div id="library" class="panel">
+        <div id="lib-head">
+          <h4>Clips</h4>
+          <span id="lib-path" class="dim"></span>
+          <span id="lib-count" class="dim num"></span>
+          <span class="grow"></span>
+          <select id="lib-folder" hidden></select>
+          <input id="lib-search" type="search" placeholder="Search" hidden />
+          <button id="lib-refresh" title="Refresh" hidden><svg viewBox="0 0 16 16" width="13" height="13"><path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5v3.2h-3.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button id="lib-pick">Choose folder…</button>
+        </div>
+        <div id="lib-grid"></div>
+        <div id="lib-empty">
+          <div>Pick the folder your clips are saved to, and they'll show up here, newest first.</div>
+          <button id="lib-pick2" class="primary">Choose clip folder…</button>
+        </div>
+      </div>
+
+      <div id="start-foot">
         <label id="ctx-menu" class="check" hidden>
           <input type="checkbox" id="ctx-toggle" />
           <span>Add “Open with Clip Trimmer” to the right-click menu for videos</span>
         </label>
-        <div id="ctx-note" class="hint"></div>
+        <span id="ctx-note" class="hint"></span>
       </div>
     </section>
 
