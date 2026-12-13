@@ -27,7 +27,7 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 
 ## Download
 
-Every push to `main` builds the app in GitHub Actions: open the latest run under **Actions → Build Windows app** and download the `ClipTrimmer-portable-win64` artifact. Unzip it anywhere and run `Clip Trimmer.exe` (keep `ffmpeg.exe` next to it). Pushing a `v*` tag also publishes a release.
+Grab the latest zip from **Releases**. Every version bump in `src-tauri/tauri.conf.json` pushed to `main` publishes a new release automatically (other pushes still leave a test build under **Actions**). Unzip it anywhere and run `Clip Trimmer.exe` (keep `ffmpeg.exe` next to it).
 
 ### Right-click "Open with Clip Trimmer"
 
