@@ -18,6 +18,8 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 | Home / End | Jump to start / end of selection |
 | Ctrl+Enter | Export |
 
+Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-encoded). **Delete original** moves the source to the Recycle Bin after a successful export and opens the new clip.
+
 ## What it does under the hood
 
 - **Original / already small enough:** lossless cut (stream copy). Instant, no quality loss, but the start snaps to the nearest keyframe. Tick **Exact cut** to re-encode for a frame-accurate cut.

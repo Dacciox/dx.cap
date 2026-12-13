@@ -142,6 +142,15 @@ pub struct Job {
     /// Use the graphics card's H.264 encoder when one is available.
     #[serde(default)]
     pub gpu: bool,
+    /// Even out the audio loudness (EBU R128 loudnorm).
+    #[serde(default)]
+    pub normalize: bool,
+}
+
+/// Single-pass loudness normalisation to -14 LUFS. loudnorm upsamples to
+/// 192 kHz internally, so the output rate is set back to 48 kHz.
+fn normalize_args() -> Vec<String> {
+    vec![s("-af"), s("loudnorm=I=-14:TP=-1.5:LRA=11"), s("-ar"), s("48000")]
 }
 
 // ---------------------------------------------------------------- GPU
@@ -501,10 +510,18 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase();
             let out = output_path(input, &ext);
             let mut a = input_args;
-            a.extend([s("-c"), s("copy"), s("-avoid_negative_ts"), s("make_zero")]);
-            if job.mute {
-                a.push(s("-an"));
+            if job.mute || !p.has_audio {
+                a.extend([s("-c"), s("copy"), s("-an")]);
+            } else if job.normalize {
+                // Video stays a lossless copy; only the audio is re-encoded.
+                a.extend([s("-c:v"), s("copy")]);
+                let codec = if ext == "webm" { "libopus" } else { "aac" };
+                a.extend([s("-c:a"), s(codec), s("-b:a"), s("192k")]);
+                a.extend(normalize_args());
+            } else {
+                a.extend([s("-c"), s("copy")]);
             }
+            a.extend([s("-avoid_negative_ts"), s("make_zero")]);
             if ext == "mp4" || ext == "mov" {
                 a.extend([s("-movflags"), s("+faststart")]);
             }
@@ -524,6 +541,9 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             }
             if p.has_audio && !job.mute {
                 a.extend([s("-c:a"), s("aac"), s("-b:a"), s("192k")]);
+                if job.normalize {
+                    a.extend(normalize_args());
+                }
             } else {
                 a.push(s("-an"));
             }
@@ -584,6 +604,9 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                     a2.extend(video_args(kbps, 2));
                     if pl.audio_kbps > 0 {
                         a2.extend([s("-c:a"), s("aac"), s("-b:a"), format!("{}k", pl.audio_kbps)]);
+                        if job.normalize {
+                            a2.extend(normalize_args());
+                        }
                     } else {
                         a2.push(s("-an"));
                     }
@@ -696,7 +719,7 @@ mod tests {
     }
 
     fn job(start: f64, end: f64, target: Option<f64>) -> Job {
-        Job { start, end, target_mb: target, exact: false, mute: false, gpu: false }
+        Job { start, end, target_mb: target, exact: false, mute: false, gpu: false, normalize: false }
     }
 
     #[test]
@@ -786,5 +809,21 @@ mod tests {
         println!("exact: {:.3}s audio={}", q.duration, q.has_audio);
         assert!((q.duration - 4.4).abs() < 0.1);
         assert!(!q.has_audio);
+
+        // Copy + normalize: video copied, audio re-encoded at 48 kHz
+        let mut j = job(1.0, 6.0, None);
+        j.normalize = true;
+        let out = export(&r, &j, &p, &mut log).unwrap();
+        let q = probe(out.to_str().unwrap()).unwrap();
+        println!("copy+normalize: {:.3}s a={} v={}", q.duration, q.acodec, q.vcodec);
+        assert!(q.has_audio);
+        assert_eq!(q.acodec, "aac");
+
+        // Target + normalize
+        let mut j = job(0.0, 10.0, Some(3.0));
+        j.normalize = true;
+        let out = export(&r, &j, &p, &mut log).unwrap();
+        let q = probe(out.to_str().unwrap()).unwrap();
+        assert!(q.has_audio && q.size_bytes as f64 <= 3.0 * MB);
     }
 }

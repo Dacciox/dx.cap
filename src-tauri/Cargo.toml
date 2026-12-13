@@ -1,6 +1,6 @@
 [package]
 name = "clip-trimmer"
-version = "0.4.0"
+version = "0.5.0"
 description = "Lightweight clip trimmer and target-size compressor"
 edition = "2021"
 
@@ -19,6 +19,7 @@ tauri-plugin-single-instance = "2"
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5"
 winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell"] }
 
 [profile.release]
 opt-level = "s"

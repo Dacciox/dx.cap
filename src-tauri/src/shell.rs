@@ -90,3 +90,42 @@ pub fn file_arg(args: &[String]) -> Option<String> {
         .find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file())
         .cloned()
 }
+
+/// Move a file to the Recycle Bin (never a permanent delete without asking:
+/// if the drive has no Recycle Bin, Windows shows its own warning first).
+#[cfg(windows)]
+pub fn recycle(path: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE,
+        SHFILEOPSTRUCTW,
+    };
+    let full = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    // SHFileOperation wants a plain path (no \\?\ prefix), double-NUL terminated.
+    let plain = full.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let mut from: Vec<u16> = std::ffi::OsStr::new(&plain).encode_wide().collect();
+    from.extend([0, 0]);
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: std::ptr::null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING) as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 {
+        return Err(format!("Windows couldn't move the file to the Recycle Bin (code {rc})."));
+    }
+    if op.fAnyOperationsAborted != 0 || std::path::Path::new(&plain).exists() {
+        return Err("The original was kept.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn recycle(_path: &str) -> Result<(), String> {
+    Err("Moving to the Recycle Bin only works on Windows.".into())
+}

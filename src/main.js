@@ -55,6 +55,7 @@ async function load(path) {
     state.inPt = 0;
     state.outPt = p.duration;
     state.previewStage = 0;
+    $("play-btn").textContent = "▶";
     $("file-name").textContent = fileName(path);
     $("file-name").title = path;
     const fps = Math.round(p.fps * 100) / 100;
@@ -65,6 +66,7 @@ async function load(path) {
     app.classList.remove("empty");
     setStatus("idle");
     renderTimeline();
+    syncAudioOpts();
     updatePlan();
     if (NATIVE.includes(p.vcodec)) {
       video.src = convertFileSrc(path);
@@ -308,12 +310,19 @@ function saveAndPlan() {
 }
 
 // Remembered toggles.
-for (const id of ["gpu", "copy"]) {
-  $(id).checked = localStorage.getItem(id) !== "0";
+for (const [id, def] of [["gpu", true], ["copy", true], ["normalize", false], ["delorig", false]]) {
+  const v = localStorage.getItem(id);
+  $(id).checked = v === null ? def : v === "1";
   $(id).addEventListener("change", () => localStorage.setItem(id, $(id).checked ? "1" : "0"));
 }
+function syncAudioOpts() {
+  const off = $("mute").checked || (state.probe && !state.probe.has_audio);
+  $("normalize").disabled = !!off;
+  $("norm-label").classList.toggle("disabled", !!off);
+}
 $("exact").onchange = updatePlan;
-$("mute").onchange = updatePlan;
+$("mute").onchange = () => (syncAudioOpts(), updatePlan());
+$("normalize").addEventListener("change", updatePlan);
 $("gpu").addEventListener("change", updatePlan);
 
 invoke("detect_gpu").then((name) => {
@@ -335,6 +344,7 @@ function job() {
     exact: $("exact").checked,
     mute: $("mute").checked,
     gpu: useGpu(),
+    normalize: $("normalize").checked && !$("normalize").disabled,
   };
 }
 
@@ -438,6 +448,23 @@ async function doExport() {
         note = " · couldn't copy";
       }
     }
+    if ($("delorig").checked && out.size_bytes > 0 && out.path !== state.probe.path) {
+      const orig = state.probe.path;
+      // Let go of the file before moving it.
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      try {
+        await invoke("recycle_file", { path: orig });
+        note += " · original in Recycle Bin";
+        setBusy(false);
+        await load(out.path); // keep working on the exported clip
+      } catch (e) {
+        note += ` · original kept (${e})`;
+        video.src = convertFileSrc(orig);
+        video.load();
+      }
+    }
     setStatus("ok", {
       stage: `✓ Saved ${fileName(out.path)} · ${fmtMb(out.size_bytes / 1e6)}${note}`,
       fill: 1,
@@ -487,6 +514,7 @@ $("close-btn").onclick = () => {
   video.pause();
   video.removeAttribute("src");
   video.load();
+  $("play-btn").textContent = "▶";
   state.probe = null;
   setStatus("idle");
   app.classList.add("empty");
