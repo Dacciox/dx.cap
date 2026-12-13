@@ -24,9 +24,11 @@
       <div id="player-wrap">
         <video id="video" preload="auto"></video>
         <div id="file-info">
-          <div id="file-head"><b id="file-name"></b><span id="close-btn" title="Close file">✕</span></div>
+          <div id="file-head"><b id="file-name"></b><button id="info-hide" class="ov-x" title="Hide info">✕</button></div>
           <div id="file-meta" class="num"></div>
         </div>
+        <button id="info-btn" class="ov-btn" title="Show file info"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="7.3" y="7" width="1.4" height="4.5" rx=".7" fill="currentColor"/><circle cx="8" cy="4.9" r=".9" fill="currentColor"/></svg></button>
+        <button id="close-btn" class="ov-btn" title="Close file"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
         <div id="ptime" class="num"><span id="t-now">0:00.00</span> <span class="dim">/ <span id="t-dur">0:00.00</span></span></div>
         <div id="preview-note" hidden></div>
       </div>

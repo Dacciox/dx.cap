@@ -474,6 +474,14 @@ document.addEventListener("click", (e) => {
 
 $("export-btn").onclick = () => (state.busy ? invoke("cancel") : doExport());
 $("open-btn").onclick = pickFile;
+function setInfoHidden(h) {
+  $("player-wrap").classList.toggle("info-hidden", h);
+  localStorage.setItem("infoHidden", h ? "1" : "");
+}
+setInfoHidden(!!localStorage.getItem("infoHidden"));
+$("info-hide").onclick = () => setInfoHidden(true);
+$("info-btn").onclick = () => setInfoHidden(false);
+
 $("close-btn").onclick = () => {
   if (state.busy) return;
   video.pause();
