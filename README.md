@@ -15,6 +15,7 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 | I / O | Set start / end at playhead |
 | ← / → | Step one frame (Shift: one second) |
 | ↑ / ↓, M | Preview volume, mute |
+| S | Snapshot: save the current frame as a full-res PNG from the original |
 | Home / End | Jump to start / end of selection |
 | Ctrl+Enter | Export |
 

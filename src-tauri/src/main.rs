@@ -88,6 +88,13 @@ fn set_context_menu(enable: bool) -> Result<shell::MenuStatus, String> {
 }
 
 #[tauri::command]
+async fn snapshot(path: String, t: f64) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || ffmpeg::snapshot(&path, t).map(|p| p.to_string_lossy().into_owned()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn recycle_file(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || shell::recycle(&path))
         .await
@@ -153,7 +160,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::default())
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail, recycle_file])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail, recycle_file, snapshot])
         .run(tauri::generate_context!())
         .expect("error while running Clip Trimmer");
 }

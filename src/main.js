@@ -417,6 +417,7 @@ function renderExportBtn() {
 function setBusy(b, exporting = true) {
   state.busy = b;
   $("close-btn").style.visibility = b ? "hidden" : "";
+  $("snap-btn").disabled = b;
   if (exporting) renderExportBtn();
   else $("export-btn").disabled = b || !planOk;
 }
@@ -499,6 +500,31 @@ document.addEventListener("click", (e) => {
   if (!$("details").hidden && !$("details").contains(e.target)) $("details").hidden = true;
 });
 
+async function takeSnapshot() {
+  if (!state.probe || state.busy || state.snapping) return;
+  state.snapping = true;
+  const btn = $("snap-btn");
+  btn.classList.add("flash");
+  try {
+    const path = await invoke("snapshot", { path: state.probe.path, t: video.currentTime || 0 });
+    let note = "";
+    if ($("copy").checked) {
+      try {
+        await invoke("copy_file_to_clipboard", { path });
+        note = " · copied";
+      } catch (e) {}
+    }
+    setStatus("ok", { stage: `✓ Snapshot saved ${fileName(path)}${note}`, fill: 1, link: "Show in folder", onLink: () => revealItemInDir(path) });
+    $("stage").title = path;
+  } catch (e) {
+    setStatus("error", { stage: `✕ Snapshot failed: ${e}`, fill: 0.04 });
+  } finally {
+    state.snapping = false;
+    setTimeout(() => btn.classList.remove("flash"), 150);
+  }
+}
+$("snap-btn").onclick = takeSnapshot;
+
 $("export-btn").onclick = () => (state.busy ? invoke("cancel") : doExport());
 $("open-btn").onclick = pickFile;
 function setInfoHidden(h) {
@@ -537,6 +563,7 @@ document.addEventListener("keydown", (e) => {
     case "ArrowLeft": e.preventDefault(); video.pause(); seek(video.currentTime - step); break;
     case "ArrowRight": e.preventDefault(); video.pause(); seek(video.currentTime + step); break;
     case "m": case "M": toggleMute(); break;
+    case "s": case "S": if (!e.ctrlKey) takeSnapshot(); break;
     case "ArrowUp": e.preventDefault(); nudgeVolume(0.05); break;
     case "ArrowDown": e.preventDefault(); nudgeVolume(-0.05); break;
     case "Home": seek(state.inPt); break;

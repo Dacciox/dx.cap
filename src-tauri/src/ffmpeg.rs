@@ -491,6 +491,34 @@ fn s(v: impl ToString) -> String {
 /// Progress callback: (stage label, fraction 0..1 of the whole export).
 pub type Progress<'a> = &'a mut dyn FnMut(&str, f64);
 
+/// Save the frame at `t` seconds from the original file as a full-resolution PNG
+/// next to it (`name_snap_1m02.50s.png`).
+pub fn snapshot(path: &str, t: f64) -> Result<PathBuf, String> {
+    let input = Path::new(path);
+    let dir = input.parent().unwrap_or(Path::new("."));
+    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("frame");
+    let t = t.max(0.0);
+    let stamp = format!("{}m{:05.2}s", (t / 60.0).floor() as u64, t % 60.0);
+    let mut out = dir.join(format!("{stem}_snap_{stamp}.png"));
+    let mut n = 2;
+    while out.exists() {
+        out = dir.join(format!("{stem}_snap_{stamp}_{n}.png"));
+        n += 1;
+    }
+    let r = command()
+        .args(["-y", "-v", "error", "-ss", &format!("{t:.3}"), "-i", path, "-map", "0:v:0", "-frames:v", "1", "-update", "1"])
+        .arg(&out)
+        .stdout(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
+    if !out.exists() || std::fs::metadata(&out).map(|m| m.len() == 0).unwrap_or(true) {
+        let _ = std::fs::remove_file(&out);
+        let err = String::from_utf8_lossy(&r.stderr);
+        return Err(err.lines().last().unwrap_or("No frame at this position").to_string());
+    }
+    Ok(out)
+}
+
 pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
     runner.cancelled.store(false, Ordering::SeqCst);
     let pl = plan(job, p)?;
@@ -809,6 +837,16 @@ mod tests {
         println!("exact: {:.3}s audio={}", q.duration, q.has_audio);
         assert!((q.duration - 4.4).abs() < 0.1);
         assert!(!q.has_audio);
+
+        // Snapshot
+        let png = snapshot(src.to_str().unwrap(), 4.5).unwrap();
+        assert!(png.to_string_lossy().ends_with("_snap_0m04.50s.png"), "{}", png.display());
+        let b = std::fs::read(&png).unwrap();
+        let be = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        assert_eq!(&b[1..4], b"PNG");
+        assert_eq!((be(16), be(20)), (p.width, p.height));
+        let png2 = snapshot(src.to_str().unwrap(), 4.5).unwrap();
+        assert!(png2.to_string_lossy().ends_with("_snap_0m04.50s_2.png"));
 
         // Copy + normalize: video copied, audio re-encoded at 48 kHz
         let mut j = job(1.0, 6.0, None);
