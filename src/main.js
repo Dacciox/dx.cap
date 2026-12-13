@@ -17,6 +17,9 @@ const state = {
   busy: false,
   previewStage: 0, // 0 original, 1 remuxed copy, 2 converted copy
   gpuName: null,
+  clips: [], // every opened clip; the working copy of the selected one lives in this object
+  cur: -1,
+  exporting: false, // the export queue is running (the editor stays usable meanwhile)
 };
 
 // ------------------------------------------------------------ helpers
@@ -50,60 +53,147 @@ const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts
 
 async function pickFile() {
   if (state.busy) return;
-  const path = await open({ multiple: false, filters: [{ name: "Video", extensions: VIDEO_EXT }] });
-  if (path) load(path);
+  const sel = await open({ multiple: true, filters: [{ name: "Video", extensions: VIDEO_EXT }] });
+  if (sel) await addClips(Array.isArray(sel) ? sel : [sel]);
 }
 
-async function load(path) {
+let clipSeq = 0;
+// Open files into the clip list; the first new one is shown.
+async function addClips(paths) {
+  let first = true;
+  for (const path of paths) {
+    await addClip(path, { show: first });
+    first = false;
+  }
+}
+const load = (path) => addClip(path);
+
+async function addClip(path, { show = true, replace = -1 } = {}) {
   if (state.busy) return;
+  if (replace < 0) {
+    const ex = state.clips.findIndex((c) => c.path === path);
+    if (ex >= 0) return show && switchTo(ex);
+  }
+  let p;
   try {
-    const p = await invoke("probe", { path });
-    state.probe = p;
-    state.cuts = [{ a: 0, b: p.duration }];
-    state.active = 0;
-    state.undo = [];
-    state.outName = null;
-    syncNameInput();
-    state.previewStage = 0;
-    $("play-btn").textContent = "▶";
-    $("file-name").textContent = fileName(path);
-    $("file-name").title = path;
-    const fps = Math.round(p.fps * 100) / 100;
-    $("file-meta").innerHTML = [`${p.width}×${p.height}`, `${fps} fps`, escapeHtml(p.vcodec.toUpperCase()), fmtShort(p.duration), `<b>${fmtMb(p.size_bytes / 1e6)}</b>`]
-      .map((x) => `<span>${x}</span>`).join("");
-    $("t-dur").textContent = fmt(p.duration);
-    $("preview-note").hidden = true;
-    app.classList.remove("empty");
-    setStatus("idle");
-    renderTimeline();
-    syncAudioOpts();
-    updatePlan();
-    state.loud = null;
-    scheduleLoudness();
-    if (NATIVE.includes(p.vcodec)) {
-      video.src = convertFileSrc(path);
-      video.load();
-    } else {
-      video.removeAttribute("src");
-      usePreview(false); // e.g. HEVC: the built-in player can't decode it, convert right away
-    }
+    p = await invoke("probe", { path });
   } catch (e) {
+    if (state.clips.length) return setStatus("error", { stage: `✕ ${fileName(path)}: ${e}`, fill: 0.04 });
     app.classList.add("empty");
     const t = document.querySelector(".drop-title");
     t.textContent = String(e);
     setTimeout(() => (t.textContent = "Drop a video here"), 4000);
+    return;
+  }
+  const clip = {
+    id: ++clipSeq, path, probe: p,
+    cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null,
+    // a new clip starts with the settings of the one you were just editing
+    targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+    status: "ready", result: null, sig: null, thumb: null, t: 0,
+  };
+  if (replace >= 0) Object.assign(clip, replace_keep(replace));
+  const i = replace >= 0 ? replace : state.clips.push(clip) - 1;
+  if (replace >= 0) state.clips[i] = clip;
+  renderClipList();
+  if (show) {
+    if (state.cur >= 0 && state.cur !== i) saveCurrent();
+    state.cur = i;
+    applyClip(clip);
+  }
+  renderExportBtn();
+}
+// A replaced file keeps its place, its status and its settings.
+function replace_keep(i) {
+  const o = state.clips[i];
+  return { status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize };
+}
+
+// Copy what the editor shows back into the selected clip.
+function saveCurrent() {
+  const c = state.clips[state.cur];
+  if (!c || !state.probe) return;
+  Object.assign(c, {
+    probe: state.probe, cuts: state.cuts, active: state.active, undo: state.undo, outName: state.outName,
+    targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+    t: video.currentTime || 0,
+  });
+}
+const workClip = () => ({
+  probe: state.probe, cuts: state.cuts, outName: state.outName, targetMb: state.targetMb,
+  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+});
+
+function switchTo(i) {
+  if (i < 0 || i >= state.clips.length) return;
+  if (i === state.cur && state.probe) {
+    app.classList.remove("empty", "adding");
+    return;
+  }
+  if (state.cur >= 0) saveCurrent();
+  state.cur = i;
+  applyClip(state.clips[i]);
+}
+
+// Show a clip in the editor.
+function applyClip(c) {
+  const p = c.probe;
+  state.probe = p;
+  state.cuts = c.cuts;
+  state.active = c.active;
+  state.undo = c.undo;
+  state.outName = c.outName;
+  state.targetMb = c.targetMb;
+  $("exact").checked = c.exact;
+  $("mute").checked = c.mute;
+  $("normalize").checked = c.normalize;
+  syncNameInput();
+  state.previewStage = 0;
+  $("play-btn").textContent = "▶";
+  const path = p.path;
+  $("file-name").textContent = fileName(path);
+  $("file-name").title = path;
+  const fps = Math.round(p.fps * 100) / 100;
+  $("file-meta").innerHTML = [`${p.width}×${p.height}`, `${fps} fps`, escapeHtml(p.vcodec.toUpperCase()), fmtShort(p.duration), `<b>${fmtMb(p.size_bytes / 1e6)}</b>`]
+    .map((x) => `<span>${x}</span>`).join("");
+  $("t-dur").textContent = fmt(p.duration);
+  $("preview-note").hidden = true;
+  app.classList.remove("empty", "adding");
+  if (!state.exporting) setStatus("idle");
+  renderPresets();
+  renderTimeline();
+  syncAudioOpts();
+  updatePlan();
+  state.loud = null;
+  scheduleLoudness();
+  renderClipList();
+  if (c.t) video.addEventListener("loadedmetadata", () => { video.currentTime = c.t; }, { once: true });
+  if (NATIVE.includes(p.vcodec)) {
+    video.src = convertFileSrc(path);
+    video.load();
+  } else {
+    video.removeAttribute("src");
+    usePreview(false); // e.g. HEVC: the built-in player can't decode it, convert right away
   }
 }
 
 // Codecs the built-in (Chromium) player decodes. Anything else gets a converted preview.
 const NATIVE = ["h264", "vp8", "vp9", "av1"];
 
+let pendingPreview = null;
 async function usePreview(remux) {
   const probe = state.probe;
+  if (state.exporting) {
+    // FFmpeg is busy exporting; prepare the preview right after.
+    pendingPreview = { probe, remux };
+    $("preview-note").hidden = false;
+    $("preview-note").textContent = "Preview is prepared after the export";
+    return;
+  }
   state.previewStage = remux ? 1 : 2;
   $("preview-note").hidden = false;
   $("preview-note").textContent = remux ? "Preparing preview…" : "Converting preview…";
-  setBusy(true, false);
+  setBusy(true);
   try {
     const prev = await invoke("make_preview", { probe, remux });
     if (state.probe !== probe) return; // another file was opened meanwhile
@@ -116,8 +206,8 @@ async function usePreview(remux) {
   } catch (e) {
     if (state.probe === probe) $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
   } finally {
-    setBusy(false, false);
-    setStatus("idle");
+    setBusy(false);
+    if (!state.exporting && $("status").classList.contains("busy")) setStatus("idle");
   }
 }
 
@@ -662,23 +752,27 @@ invoke("detect_gpu").then((name) => {
 
 const useGpu = () => $("gpu").checked && !!state.gpuName;
 
-function job() {
+// The export job for a clip (the editor's working copy, or a saved clip from the list).
+function jobFrom(c) {
   return {
-    segments: state.cuts.map((c) => [c.a, c.b]),
-    name: state.outName?.trim() || null,
-    target_mb: state.targetMb === "" ? null : Number(state.targetMb),
-    exact: $("exact").checked,
-    mute: $("mute").checked,
+    segments: c.cuts.map((x) => [x.a, x.b]),
+    name: c.outName?.trim() || null,
+    target_mb: c.targetMb === "" ? null : Number(c.targetMb),
+    exact: c.exact,
+    mute: c.mute,
     gpu: useGpu(),
-    normalize: $("normalize").checked && !$("normalize").disabled,
+    normalize: c.normalize && !c.mute && !!c.probe.has_audio,
   };
 }
+const job = () => jobFrom(workClip());
 
 let planOk = false;
 async function updatePlan() {
   if (!state.probe) return;
+  const forProbe = state.probe;
   try {
-    const p = await invoke("plan", { job: job(), probe: state.probe });
+    const p = await invoke("plan", { job: job(), probe: forProbe });
+    if (state.probe !== forProbe) return; // switched to another clip meanwhile
     const codec = `H.264${useGpu() ? ` · ${state.gpuName} GPU` : ""}`;
     $("est-src").textContent = fmtMb(p.src_est_mb);
     $("est-src-label").textContent = multi() ? `${state.cuts.length} cuts as-is` : "Selection as-is";
@@ -703,6 +797,12 @@ async function updatePlan() {
     $("plan-err").textContent = String(e);
     planOk = false;
     $("outname").hidden = true;
+  }
+  // A clip that was exported and then edited needs exporting again.
+  const c = state.clips[state.cur];
+  if (c && c.status === "done" && c.sig && planOk && c.sig !== JSON.stringify(job())) {
+    c.status = "ready";
+    renderClipList();
   }
   renderExportBtn();
 }
@@ -749,6 +849,7 @@ $("out-name").addEventListener("blur", () => {
 // ------------------------------------------------------------ status + export
 let exportStart = 0;
 
+// opts.segs: one entry per clip of a multi-clip export ({ s: "ok" | "run" | "err" | "wait", f: 0..1 }).
 function setStatus(kind, opts = {}) {
   const st = $("status");
   st.className = `panel ${kind}`;
@@ -756,6 +857,11 @@ function setStatus(kind, opts = {}) {
   $("eta").textContent = opts.eta ?? "";
   $("pct").textContent = opts.pct != null ? `${Math.floor(opts.pct * 100)}%` : "";
   $("pfill").style.width = `${(opts.fill ?? 0) * 100}%`;
+  const qc = $("qcount");
+  qc.hidden = !opts.count;
+  qc.textContent = opts.count ?? "";
+  qc.className = `cnt num ${kind === "ok" ? "ok" : kind === "error" ? "err" : ""}`;
+  renderSegs(opts.segs);
   const link = $("status-link");
   link.textContent = opts.link ?? "";
   link.onclick = opts.onLink ?? null;
@@ -764,100 +870,226 @@ function setStatus(kind, opts = {}) {
   link2.onclick = opts.onLink2 ?? null;
   $("details").hidden = true;
   if (kind === "idle") {
-    $("stage").textContent = state.probe ? (multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready") : "";
+    const n = state.clips.length;
+    $("stage").textContent = state.probe
+      ? n > 1 ? `Ready · ${n} clips export one after another` : multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
+      : "";
     $("outname").hidden = !state.probe || !planOk;
   }
 }
 
+// The progress bar is split in one piece per clip when several are exported.
+function renderSegs(segs) {
+  const bar = $("pbar"), box = $("pseg");
+  bar.classList.toggle("multi", !!segs);
+  box.hidden = !segs;
+  if (!segs) return;
+  while (box.children.length > segs.length) box.lastChild.remove();
+  while (box.children.length < segs.length) box.appendChild(document.createElement("div")).appendChild(document.createElement("i"));
+  segs.forEach((g, k) => {
+    box.children[k].className = `s ${g.s}`;
+    box.children[k].firstChild.style.width = `${(g.s === "ok" || g.s === "err" ? 1 : g.f || 0) * 100}%`;
+  });
+}
+
+const pending = () => state.clips.filter((c) => c.status === "ready" || c.status === "error");
+
 function renderExportBtn() {
   const b = $("export-btn");
-  if (state.busy) {
+  const n = state.clips.length;
+  if (state.exporting) {
     b.classList.add("cancel");
     b.innerHTML = "Cancel";
     b.disabled = false;
+  } else if (n > 1) {
+    const k = pending().length;
+    b.classList.remove("cancel");
+    b.innerHTML = `Export all<small>${k ? `${k} clip${k === 1 ? "" : "s"}` : "all exported"}</small>`;
+    b.disabled = state.busy || !k;
   } else {
     b.classList.remove("cancel");
     b.innerHTML = "Export";
-    b.disabled = !planOk || !state.probe;
+    b.disabled = state.busy || !planOk || !state.probe;
   }
+  renderClipFoot();
 }
 
-function setBusy(b, exporting = true) {
+function setBusy(b) {
   state.busy = b;
-  $("close-btn").style.visibility = b ? "hidden" : "";
   $("snap-btn").disabled = b;
-  if (exporting) renderExportBtn();
-  else $("export-btn").disabled = b || !planOk;
+  renderExportBtn();
 }
 
+// Fraction of the clip being exported; drives the bar and the clip's thumbnail.
+let runInfo = null; // { name, done, total }
+let runClip = null;
 listen("progress", ({ payload }) => {
-  if (!state.busy) return;
   const pct = payload.pct;
+  if (!state.exporting) {
+    // preview conversion
+    if (state.busy) setStatus("busy", { stage: payload.stage, pct, fill: pct });
+    return;
+  }
+  if (!runClip) return;
   let eta = "";
   const elapsed = (Date.now() - exportStart) / 1000;
   if (pct > 0.03 && elapsed > 2) eta = `~${fmtShort((elapsed / pct) * (1 - pct))} left`;
-  setStatus("busy", { stage: payload.stage, eta, pct, fill: pct });
+  runClip.prog = pct;
+  const mini = document.querySelector(`.it[data-id="${runClip.id}"] .mini i`);
+  if (mini) mini.style.width = `${pct * 100}%`;
+  const it = document.querySelector(`.it[data-id="${runClip.id}"] .st`);
+  if (it) it.textContent = `Exporting ${Math.floor(pct * 100)}%`;
+  if (runInfo.total > 1) {
+    setStatus("busy", {
+      stage: `Exporting ${runClip.name} · ${payload.stage}`, eta, pct, fill: 0,
+      count: `${runInfo.done + 1} of ${runInfo.total}`, segs: runSegs(pct),
+    });
+  } else setStatus("busy", { stage: payload.stage, eta, pct, fill: pct });
 });
 
-async function doExport() {
-  if (state.busy) return;
-  if (!state.probe || !planOk) return;
+function runSegs(frac) {
+  const segs = [];
+  for (let k = 0; k < runInfo.total; k++) segs.push(k < runInfo.done ? { s: runInfo.errs.has(k) ? "err" : "ok" } : k === runInfo.done ? { s: "run", f: frac } : { s: "wait" });
+  return segs;
+}
+
+// Exports every clip that isn't done yet, one after another. `only` = just that clip.
+async function doExport(only = -1) {
+  if (state.exporting || !state.probe) return;
+  saveCurrent();
+  const single = state.clips.length === 1;
+  if (single && !planOk) return;
+  if (only >= 0) state.clips.forEach((c, i) => i !== only && c.status === "ready" && (c.hold = true));
   video.pause();
-  exportStart = Date.now();
-  setBusy(true);
-  setStatus("busy", { stage: "Starting…", pct: 0, fill: 0 });
+  state.exporting = true;
+  runInfo = { done: 0, total: 0, errs: new Set() };
+  renderExportBtn();
+  renderClipList();
+  const outs = [], failed = [];
+  let cancelled = false;
+  const next = () => single
+    ? (runInfo.done === 0 ? state.clips[0] : undefined)
+    : state.clips.find((c) => !c.hold && (c.status === "ready" || (c.status === "error" && !c.tried)));
   try {
-    const out = await invoke("export", { job: job(), probe: state.probe });
-    let note = "";
-    if ($("copy").checked) {
+    for (let c; (c = next()); ) {
+      runInfo.total = single ? 1 : runInfo.done + state.clips.filter((x) => !x.hold && (x.status === "ready" || (x.status === "error" && !x.tried))).length;
+      c.tried = true;
+      runInfo.name = c.name = fileName(c.path);
+      runClip = c;
+      if (state.clips[state.cur] === c) saveCurrent();
+      c.status = "running";
+      c.prog = 0;
+      renderClipList();
+      exportStart = Date.now();
+      const multiRun = runInfo.total > 1;
+      setStatus("busy", multiRun
+        ? { stage: `Starting ${c.name}…`, count: `${runInfo.done + 1} of ${runInfo.total}`, segs: runSegs(0) }
+        : { stage: "Starting…", pct: 0, fill: 0 });
       try {
-        await invoke("copy_file_to_clipboard", { path: out.path });
-        note = " · copied";
+        const j = jobFrom(c);
+        const out = await invoke("export", { job: j, probe: c.probe });
+        c.status = "done";
+        c.result = { path: out.path, size: out.size_bytes };
+        let note = "";
+        if (single && $("copy").checked) {
+          try { await invoke("copy_files_to_clipboard", { paths: [out.path] }); note = " · copied"; } catch (e) { note = " · couldn't copy"; }
+        }
+        if ($("delorig").checked && out.size_bytes > 0 && out.path !== c.path) note += await recycleOriginal(c, out);
+        c.outName = null;
+        if (state.clips[state.cur] === c) { state.outName = null; syncNameInput(); }
+        c.sig = JSON.stringify(jobFrom(c));
+        outs.push({ ...c.result, note });
       } catch (e) {
-        note = " · couldn't copy";
+        const msg = String(e);
+        if (msg === "Cancelled") {
+          c.status = "ready";
+          cancelled = true;
+          break;
+        }
+        c.status = "error";
+        c.err = msg;
+        failed.push(c);
+        runInfo.errs.add(runInfo.done);
       }
-    }
-    if ($("delorig").checked && out.size_bytes > 0 && out.path !== state.probe.path) {
-      const orig = state.probe.path;
-      // Let go of the file before moving it.
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-      try {
-        await invoke("recycle_file", { path: orig });
-        note += " · original in Recycle Bin";
-        setBusy(false);
-        await load(out.path); // keep working on the exported clip
-      } catch (e) {
-        note += ` · original kept (${e})`;
-        video.src = convertFileSrc(orig);
-        video.load();
-      }
-    }
-    state.outName = null;
-    syncNameInput();
-    showDone(out.path, out.size_bytes, note);
-  } catch (e) {
-    const msg = String(e);
-    if (msg === "Cancelled") {
-      setStatus("idle");
-      $("stage").textContent = "Cancelled";
-    } else {
-      const first = msg.split("\n").filter(Boolean).pop() || msg;
-      setStatus("error", {
-        stage: `✕ Failed: ${first}`,
-        fill: Math.max(0.04, parseFloat($("pfill").style.width) / 100 || 0.04),
-        link: "Details",
-        onLink: (ev) => {
-          ev.stopPropagation();
-          $("details").hidden = !$("details").hidden;
-        },
-      });
-      $("details").textContent = msg;
+      runInfo.done++;
     }
   } finally {
-    setBusy(false);
+    state.exporting = false;
+    runClip = null;
+    state.clips.forEach((c) => { delete c.tried; delete c.hold; });
+    renderClipList();
+    renderExportBtn();
   }
+  summarize(outs, failed, cancelled, single);
+  if (pendingPreview) {
+    const { probe, remux } = pendingPreview;
+    pendingPreview = null;
+    if (state.probe === probe) usePreview(remux);
+  }
+}
+
+// Move the original to the Recycle Bin; the clip then points at the exported file.
+async function recycleOriginal(c, out) {
+  const i = state.clips.indexOf(c), isCur = i === state.cur;
+  const orig = c.path;
+  if (isCur) {
+    video.pause();
+    video.removeAttribute("src"); // let go of the file before moving it
+    video.load();
+  }
+  try {
+    await invoke("recycle_file", { path: orig });
+  } catch (e) {
+    if (isCur && state.probe?.path === orig) {
+      video.src = convertFileSrc(orig);
+      video.load();
+    }
+    return ` · original kept (${e})`;
+  }
+  try {
+    const status = c.status, result = c.result;
+    const p = await invoke("probe", { path: out.path });
+    const nc = { ...c, path: out.path, probe: p, cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
+    state.clips[i] = nc;
+    if (runClip === c) runClip = nc;
+    if (isCur) applyClip(nc);
+  } catch (e) {
+    /* the exported file will show up as soon as it's opened */
+  }
+  return " · original in Recycle Bin";
+}
+
+function summarize(outs, failed, cancelled, single) {
+  const total = outs.length + failed.length;
+  const segs = state.clips.length > 1 && total > 1 ? [...outs.map(() => ({ s: "ok" })), ...failed.map(() => ({ s: "err" }))] : null;
+  if (cancelled) {
+    setStatus("idle");
+    $("stage").textContent = outs.length ? `Cancelled · ${outs.length} clip${outs.length === 1 ? "" : "s"} already exported` : "Cancelled";
+    return;
+  }
+  if (!total) return setStatus("idle");
+  if (failed.length) {
+    const first = failed[0].err.split("\n").filter(Boolean).pop() || failed[0].err;
+    setStatus("error", {
+      stage: single ? `✕ Failed: ${first}` : `✕ ${failed.length} of ${total} failed: ${fileName(failed[0].path)} · ${first}`,
+      fill: single ? 0.04 : 0, segs, count: single ? null : `${outs.length} of ${total}`,
+      link: "Details",
+      onLink: (ev) => { ev.stopPropagation(); $("details").hidden = !$("details").hidden; },
+    });
+    $("details").textContent = failed.map((c) => (single ? "" : `${fileName(c.path)}\n`) + c.err).join("\n\n");
+    return;
+  }
+  if (total === 1) return showDone(outs[0].path, outs[0].size, outs[0].note);
+  const mb = outs.reduce((t, o) => t + o.size, 0) / 1e6;
+  setStatus("ok", {
+    stage: `All ${total} clips exported · ${fmtMb(mb)} total`, fill: 1, segs, count: `${total} of ${total}`,
+    link: "Show in folder", onLink: () => revealItemInDir(outs[outs.length - 1].path),
+    link2: $("copy").checked ? "Copy all files" : "",
+    onLink2: async () => {
+      try { await invoke("copy_files_to_clipboard", { paths: outs.map((o) => o.path) }); $("status-link2").textContent = "Copied"; } catch (e) { $("status-link2").textContent = "Couldn't copy"; }
+    },
+  });
+  $("stage").title = outs.map((o) => o.path).join("\n");
 }
 
 document.addEventListener("click", (e) => {
@@ -902,7 +1134,7 @@ function renameDone(path, size, note) {
           video.load(); // let go of the file so Windows allows the rename
         }
         np = await invoke("rename_file", { path, name });
-        if (wasOpen) await load(np);
+        if (wasOpen) await addClip(np, { replace: state.cur });
       } catch (e) {
         if (state.probe?.path === path && !video.getAttribute("src")) {
           video.src = convertFileSrc(path);
@@ -947,7 +1179,7 @@ async function takeSnapshot() {
 }
 $("snap-btn").onclick = takeSnapshot;
 
-$("export-btn").onclick = () => (state.busy ? invoke("cancel") : doExport());
+$("export-btn").onclick = () => (state.exporting ? invoke("cancel") : doExport());
 $("open-btn").onclick = pickFile;
 function setInfoHidden(h) {
   $("player-wrap").classList.toggle("info-hidden", h);
@@ -957,18 +1189,145 @@ setInfoHidden(!!localStorage.getItem("infoHidden"));
 $("info-hide").onclick = () => setInfoHidden(true);
 $("info-btn").onclick = () => setInfoHidden(false);
 
-$("close-btn").onclick = () => {
-  if (state.busy) return;
-  video.pause();
-  video.removeAttribute("src");
-  video.load();
-  $("play-btn").textContent = "▶";
-  state.probe = null;
-  setNormNote(null);
-  setStatus("idle");
-  app.classList.add("empty");
+$("close-btn").onclick = () => removeClip(state.cur);
+
+// ------------------------------------------------------------ clip list
+const clipsEl = $("clips");
+function setRail(r) {
+  clipsEl.classList.toggle("rail", r);
+  localStorage.setItem("clipsRail", r ? "1" : "");
+}
+const toggleRail = () => setRail(!clipsEl.classList.contains("rail"));
+setRail(!!localStorage.getItem("clipsRail"));
+$("clips-collapse").onclick = toggleRail;
+$("clips-expand").onclick = toggleRail;
+
+const STATUS_TEXT = { ready: "Ready", running: "Exporting", done: "", error: "Failed" };
+function clipStatus(c) {
+  if (c.status === "running") return `Exporting ${Math.floor((c.prog || 0) * 100)}%`;
+  if (c.status === "done") return `✓ ${fmtMb(c.result.size / 1e6)}`;
+  if (c.status === "ready" && state.exporting) return "Waiting";
+  return STATUS_TEXT[c.status];
+}
+
+function renderClipList() {
+  const list = $("clip-list");
+  list.innerHTML = "";
+  state.clips.forEach((c, i) => {
+    const d = c.probe.duration || 1;
+    const el = document.createElement("div");
+    el.className = `it ${c.status}${c.status === "ready" && state.exporting ? " waiting" : ""}${i === state.cur ? " sel" : ""}`;
+    el.dataset.id = c.id;
+    el.title = c.path;
+    const n = c.cuts.length;
+    el.innerHTML = `<div class="th"><img alt="" /><span class="d num">${fmtShort(c.probe.duration)}</span>
+        <div class="cuts">${c.cuts.map((x) => `<i style="left:${(x.a / d) * 100}%;width:${((x.b - x.a) / d) * 100}%"></i>`).join("")}</div>
+        <div class="mini"><i style="width:${(c.prog || 0) * 100}%"></i></div></div>
+      <div class="tx"><div class="nm">${escapeHtml(fileName(c.path))}</div>
+        <div class="mt"><span>${n} cut${n === 1 ? "" : "s"}</span><span class="num">${c.targetMb === "" ? "Original" : `${c.targetMb} MB`}</span></div>
+        <div><span class="st">${clipStatus(c)}</span></div></div>
+      <button class="rm" title="Remove from the list">✕</button>`;
+    const img = el.querySelector("img");
+    const setThumb = (u) => { img.onload = () => img.classList.add("ok"); img.src = u; };
+    if (c.thumb) setThumb(c.thumb);
+    else if (c.thumb === null) {
+      c.thumb = "";
+      invoke("thumbnail", { path: c.path }).then((t) => {
+        if (!t.path) return;
+        c.thumb = convertFileSrc(t.path);
+        const live = document.querySelector(`.it[data-id="${c.id}"] img`);
+        if (live) { live.onload = () => live.classList.add("ok"); live.src = c.thumb; }
+      }).catch(() => {});
+    }
+    el.onclick = (ev) => { if (!ev.target.closest(".rm")) switchTo(state.clips.indexOf(c)); };
+    el.querySelector(".rm").onclick = (ev) => { ev.stopPropagation(); removeClip(state.clips.indexOf(c)); };
+    el.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      const idx = state.clips.indexOf(c);
+      showCtx(ev.clientX, ev.clientY, [
+        { label: "Export only this clip", off: state.exporting, run: () => { switchTo(idx); doExport(idx); } },
+        { label: "Export it again", off: c.status !== "done", run: () => { c.status = "ready"; renderClipList(); renderExportBtn(); } },
+        "sep",
+        { label: "Show in folder", run: () => revealItemInDir(c.path) },
+        { label: "Remove from list", off: c.status === "running", run: () => removeClip(idx) },
+      ]);
+    };
+    list.appendChild(el);
+  });
+  $("clips-n").textContent = state.clips.length;
+  const cc = state.clips[state.cur];
+  $("close-btn").style.visibility = cc?.status === "running" ? "hidden" : "";
+  $("close-btn").title = state.clips.length > 1 ? "Remove this clip from the list" : "Close file";
+  renderClipFoot();
+}
+
+function renderClipFoot() {
+  const n = state.clips.length;
+  const done = state.clips.filter((c) => c.status === "done");
+  const mb = done.reduce((t, c) => t + c.result.size, 0) / 1e6;
+  $("clips-sum").innerHTML = state.exporting
+    ? `<span><b>${state.clips.filter((c) => c.status === "done").length}</b> of ${n} done</span>`
+    : `<span><b>${n}</b> clip${n === 1 ? "" : "s"}</span>${done.length ? `<span class="num">${fmtMb(mb)} exported</span>` : ""}`;
+  $("clips-hint").hidden = !state.exporting;
+}
+
+// "+" in the list: pick more clips from the library (or a file dialog when no library folder is set).
+function enterAdd() {
+  if (!lib.root) return pickFile();
+  saveCurrent();
+  app.classList.add("empty", "adding");
   refreshLibrary();
+}
+function leaveAdd() {
+  if (!state.probe) return;
+  app.classList.remove("empty", "adding");
+}
+$("clips-add").onclick = enterAdd;
+$("clips-add2").onclick = enterAdd;
+$("clips-pick").onclick = pickFile;
+$("back-btn").onclick = leaveAdd;
+$("apply-all").onclick = () => {
+  saveCurrent();
+  for (const c of state.clips) {
+    if (c.targetMb === state.targetMb) continue;
+    c.targetMb = state.targetMb;
+    if (c.status === "done") c.status = "ready";
+  }
+  renderClipList();
+  renderExportBtn();
 };
+
+function removeClip(i) {
+  const c = state.clips[i];
+  if (!c || c.status === "running") return;
+  const wasCur = i === state.cur;
+  state.clips.splice(i, 1);
+  if (!state.clips.length) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    $("play-btn").textContent = "▶";
+    state.probe = null;
+    state.cur = -1;
+    setNormNote(null);
+    setStatus("idle");
+    app.classList.add("empty");
+    app.classList.remove("adding");
+    renderClipList();
+    renderExportBtn();
+    refreshLibrary();
+    return;
+  }
+  if (wasCur) {
+    state.cur = -1;
+    state.probe = null;
+    switchTo(Math.min(i, state.clips.length - 1));
+  } else {
+    if (i < state.cur) state.cur--;
+    renderClipList();
+    renderExportBtn();
+  }
+}
 
 // ------------------------------------------------------------ keyboard
 document.addEventListener("keydown", (e) => {
@@ -978,7 +1337,9 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !$("ctx").hidden) return hideCtx();
   if (e.ctrlKey && e.key.toLowerCase() === "o") return e.preventDefault(), pickFile();
-  if (!state.probe) return;
+  if (e.ctrlKey && e.key.toLowerCase() === "b") return e.preventDefault(), toggleRail();
+  if (e.key === "Escape" && app.classList.contains("adding")) return leaveAdd();
+  if (!state.probe || app.classList.contains("empty")) return;
   const step = e.shiftKey ? 1 : frame();
   switch (e.key) {
     case " ": e.preventDefault(); togglePlay(); break;
@@ -998,7 +1359,7 @@ document.addEventListener("keydown", (e) => {
     case "z": case "Z": if (e.ctrlKey) { e.preventDefault(); undo(); } break;
     case "F2": e.preventDefault(); $("out-name").focus(); $("out-name").select(); break;
     case "Enter": if (e.ctrlKey) doExport(); break;
-    case "Escape": if (state.busy) invoke("cancel"); break;
+    case "Escape": if (state.exporting) invoke("cancel"); break;
   }
 });
 
@@ -1007,13 +1368,12 @@ getCurrentWebview().onDragDropEvent((ev) => {
   const t = ev.payload.type;
   if (t === "enter" || t === "over") app.classList.add("dragover");
   else app.classList.remove("dragover");
-  if (t === "drop" && ev.payload.paths?.length) load(ev.payload.paths[0]);
+  if (t === "drop" && ev.payload.paths?.length) addClips(ev.payload.paths);
 });
 
 // ------------------------------------------------------------ open from Explorer
 listen("open-file", ({ payload }) => {
-  if (state.busy) return;
-  load(payload);
+  addClip(payload);
 });
 invoke("initial_file").then((p) => p && load(p));
 
