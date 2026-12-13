@@ -86,6 +86,31 @@ fn set_context_menu(enable: bool) -> Result<shell::MenuStatus, String> {
     Ok(shell::status())
 }
 
+/// Name of the usable GPU encoder vendor, if any (e.g. "NVIDIA").
+#[tauri::command]
+async fn detect_gpu() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| ffmpeg::detect_gpu().map(|g| g.label().to_string()))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Put the file on the clipboard so it can be pasted into a chat or folder.
+#[tauri::command]
+fn copy_file_to_clipboard(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use clipboard_win::{formats::FileList, Clipboard, Setter};
+        let _clip = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
+        FileList.write_clipboard(&[path][..]).map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Only available on Windows.".into())
+    }
+}
+
 #[tauri::command]
 fn cancel(runner: State<'_, Runner>) {
     runner.cancel();
@@ -106,7 +131,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::default())
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard])
         .run(tauri::generate_context!())
         .expect("error while running Clip Trimmer");
 }

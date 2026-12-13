@@ -1,11 +1,12 @@
 {
   "name": "clip-trimmer",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build --no-bundle",
+    "ffmpeg": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg.ps1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

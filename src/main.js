@@ -14,19 +14,29 @@ const state = {
   targetMb: localStorage.getItem("targetMb") ?? "20", // "" = original
   busy: false,
   usingPreview: false,
+  gpuName: null,
 };
 
 // ------------------------------------------------------------ helpers
 function fmt(t) {
-  if (!isFinite(t)) t = 0;
+  if (!isFinite(t) || t < 0) t = 0;
   const m = Math.floor(t / 60), s = t - m * 60;
   const h = Math.floor(m / 60);
   const ss = s.toFixed(2).padStart(5, "0");
   return h ? `${h}:${String(m % 60).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
+function fmtShort(t) {
+  t = Math.max(0, Math.round(t));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+function fmtMb(mb) {
+  return mb >= 100 ? `${mb.toFixed(0)} MB` : mb >= 10 ? `${mb.toFixed(1)} MB` : `${mb.toFixed(2)} MB`;
+}
 const dur = () => state.probe?.duration || 0;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const frame = () => 1 / (state.probe?.fps || 30);
+const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const fileName = (p) => p.split(/[\\/]/).pop();
 
 // ------------------------------------------------------------ loading
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
@@ -39,32 +49,30 @@ async function pickFile() {
 
 async function load(path) {
   if (state.busy) return;
-  setResult("");
   try {
     const p = await invoke("probe", { path });
     state.probe = p;
     state.inPt = 0;
     state.outPt = p.duration;
     state.usingPreview = false;
-    $("file-name").textContent = path.split(/[\\/]/).pop();
+    $("file-name").textContent = fileName(path);
     $("file-name").title = path;
+    const fps = Math.round(p.fps * 100) / 100;
+    $("file-meta").innerHTML = `${p.width}×${p.height} · ${fps} fps · ${fmtShort(p.duration)} · <b>${fmtMb(p.size_bytes / 1e6)}</b>`;
+    $("t-dur").textContent = fmt(p.duration);
     $("preview-note").hidden = true;
     app.classList.remove("empty");
+    setStatus("idle");
     video.src = convertFileSrc(path);
     video.load();
     renderTimeline();
     updatePlan();
   } catch (e) {
     app.classList.add("empty");
-    alertInline(String(e));
+    const t = document.querySelector(".drop-title");
+    t.textContent = String(e);
+    setTimeout(() => (t.textContent = "Drop a video here"), 4000);
   }
-}
-
-function alertInline(msg) {
-  // Shown on the drop screen when a file can't be read.
-  const t = document.querySelector(".drop-title");
-  t.textContent = msg;
-  setTimeout(() => (t.textContent = "Drop a video here"), 4000);
 }
 
 // If the built-in player can't decode it (HEVC, some MKV/AVI), build a small preview copy.
@@ -73,17 +81,17 @@ video.addEventListener("error", async () => {
   state.usingPreview = true;
   $("preview-note").hidden = false;
   $("preview-note").textContent = "Preparing preview…";
-  setBusy(true);
+  setBusy(true, false);
   try {
     const prev = await invoke("make_preview", { probe: state.probe });
     video.src = convertFileSrc(prev);
     video.load();
-    $("preview-note").textContent = "Low-res preview. Export uses the original file.";
+    $("preview-note").textContent = "Low-res preview · export uses the original";
   } catch (e) {
-    $("preview-note").textContent = "Preview unavailable. You can still type in/out with the handles.";
+    $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
   } finally {
-    setBusy(false);
-    hideProgress();
+    setBusy(false, false);
+    setStatus("idle");
   }
 });
 
@@ -96,9 +104,10 @@ function renderTimeline() {
   $("sel").style.left = pct(state.inPt);
   $("sel").style.width = `${((state.outPt - state.inPt) / d) * 100}%`;
   $("playhead").style.left = pct(video.currentTime || 0);
-  $("time").textContent = `${fmt(video.currentTime)} / ${fmt(dur())}`;
-  $("sel-info").textContent =
-    `Start ${fmt(state.inPt)}   ·   End ${fmt(state.outPt)}   ·   Length ${fmt(state.outPt - state.inPt)}`;
+  $("t-now").textContent = fmt(video.currentTime);
+  $("sel-len").textContent = fmt(state.outPt - state.inPt);
+  // Hide the length label when the selection is too narrow to hold it.
+  $("sel-len").style.visibility = $("sel").offsetWidth > $("sel-len").offsetWidth + 16 ? "visible" : "hidden";
 }
 
 function timeAt(clientX) {
@@ -138,11 +147,13 @@ function onDrag(e) {
 }
 
 function setIn() {
+  if (!state.probe) return;
   state.inPt = Math.min(video.currentTime, state.outPt - 0.1);
   renderTimeline();
   updatePlan();
 }
 function setOut() {
+  if (!state.probe) return;
   state.outPt = Math.max(video.currentTime, state.inPt + 0.1);
   renderTimeline();
   updatePlan();
@@ -160,6 +171,7 @@ video.addEventListener("timeupdate", () => {
 });
 video.addEventListener("play", () => ($("play-btn").textContent = "❚❚"));
 video.addEventListener("pause", () => ($("play-btn").textContent = "▶"));
+window.addEventListener("resize", renderTimeline);
 
 // Smooth playhead while playing.
 (function tick() {
@@ -176,37 +188,45 @@ function togglePlay() {
   } else video.pause();
 }
 
-// ------------------------------------------------------------ preview volume
-const volEl = $("volume");
-video.volume = Number(localStorage.getItem("volume") ?? 0.5);
-video.muted = localStorage.getItem("muted") === "1";
-function renderVolume() {
-  volEl.value = video.muted ? 0 : video.volume;
-  $("vol-btn").textContent = video.muted || video.volume === 0 ? "🔇" : video.volume < 0.5 ? "🔉" : "🔊";
-}
-volEl.addEventListener("input", () => {
-  video.volume = Number(volEl.value);
-  video.muted = video.volume === 0;
-  localStorage.setItem("volume", video.volume);
-  localStorage.setItem("muted", video.muted ? "1" : "0");
-  renderVolume();
-});
-function toggleMute() {
-  if (video.volume === 0) video.volume = 0.5;
-  video.muted = !video.muted;
-  localStorage.setItem("volume", video.volume);
-  localStorage.setItem("muted", video.muted ? "1" : "0");
-  renderVolume();
-}
-$("vol-btn").onclick = toggleMute;
-renderVolume();
-
 $("play-btn").onclick = togglePlay;
 $("in-btn").onclick = setIn;
 $("out-btn").onclick = setOut;
 video.onclick = togglePlay;
 
-// ------------------------------------------------------------ settings
+// ------------------------------------------------------------ preview volume
+const volEl = $("volume");
+video.volume = Number(localStorage.getItem("volume") ?? 0.5);
+video.muted = localStorage.getItem("muted") === "1";
+function saveVolume() {
+  localStorage.setItem("volume", video.volume);
+  localStorage.setItem("muted", video.muted ? "1" : "0");
+  renderVolume();
+}
+function renderVolume() {
+  const v = video.muted ? 0 : video.volume;
+  volEl.value = v;
+  $("vol-pct").textContent = `${Math.round(v * 100)}%`;
+  $("vol-btn").textContent = v === 0 ? "🔇" : v < 0.5 ? "🔉" : "🔊";
+}
+volEl.addEventListener("input", () => {
+  video.volume = Number(volEl.value);
+  video.muted = video.volume === 0;
+  saveVolume();
+});
+function toggleMute() {
+  if (video.volume === 0) video.volume = 0.5;
+  video.muted = !video.muted;
+  saveVolume();
+}
+function nudgeVolume(d) {
+  video.muted = false;
+  video.volume = clamp(Math.round((video.volume + d) * 100) / 100, 0, 1);
+  saveVolume();
+}
+$("vol-btn").onclick = toggleMute;
+renderVolume();
+
+// ------------------------------------------------------------ size + options
 function renderPresets() {
   let matched = false;
   document.querySelectorAll("#presets button").forEach((b) => {
@@ -214,9 +234,8 @@ function renderPresets() {
     matched ||= on;
     b.classList.toggle("active", on);
   });
-  const custom = $("custom-mb");
-  custom.classList.toggle("active", !matched);
-  if (!matched) custom.value = state.targetMb;
+  $("custom").classList.toggle("active", !matched);
+  if (!matched && document.activeElement !== $("custom-mb")) $("custom-mb").value = state.targetMb;
 }
 
 document.querySelectorAll("#presets button").forEach((b) => {
@@ -233,41 +252,32 @@ $("custom-mb").addEventListener("input", (e) => {
     saveAndPlan();
   }
 });
-$("exact").onchange = updatePlan;
-$("mute").onchange = updatePlan;
 
 function saveAndPlan() {
   localStorage.setItem("targetMb", state.targetMb);
-  // ------------------------------------------------------------ open from Explorer
-listen("open-file", ({ payload }) => {
-  if (state.busy) return setResult("Finish or cancel the current export first.", "error");
-  load(payload);
-});
-invoke("initial_file").then((p) => p && load(p));
-
-// ------------------------------------------------------------ right-click menu toggle
-async function renderCtxMenu(st) {
-  st ??= await invoke("context_menu_status");
-  $("ctx-menu").hidden = !st.supported;
-  $("ctx-toggle").checked = st.enabled;
-  $("ctx-note").textContent = st.stale
-    ? "The menu entry points to an old location of this app. Tick the box to update it."
-    : st.enabled
-      ? "On Windows 11 it's under “Show more options”. If you move this app, tick it again."
-      : "";
-}
-$("ctx-toggle").onchange = async (e) => {
-  try {
-    renderCtxMenu(await invoke("set_context_menu", { enable: e.target.checked }));
-  } catch (err) {
-    $("ctx-note").textContent = String(err);
-  }
-};
-renderCtxMenu();
-
-renderPresets();
+  renderPresets();
   updatePlan();
 }
+
+// Remembered toggles.
+for (const id of ["gpu", "copy"]) {
+  $(id).checked = localStorage.getItem(id) !== "0";
+  $(id).addEventListener("change", () => localStorage.setItem(id, $(id).checked ? "1" : "0"));
+}
+$("exact").onchange = updatePlan;
+$("mute").onchange = updatePlan;
+$("gpu").addEventListener("change", updatePlan);
+
+invoke("detect_gpu").then((name) => {
+  state.gpuName = name;
+  $("gpu-tag").textContent = name ? `${name} · faster` : "no supported GPU";
+  $("gpu").disabled = !name;
+  $("gpu-label").classList.toggle("disabled", !name);
+  if (!name) $("gpu").checked = false;
+  updatePlan();
+});
+
+const useGpu = () => $("gpu").checked && !!state.gpuName;
 
 function job() {
   return {
@@ -276,79 +286,145 @@ function job() {
     target_mb: state.targetMb === "" ? null : Number(state.targetMb),
     exact: $("exact").checked,
     mute: $("mute").checked,
+    gpu: useGpu(),
   };
 }
 
 let planOk = false;
 async function updatePlan() {
   if (!state.probe) return;
-  const el = $("plan");
   try {
     const p = await invoke("plan", { job: job(), probe: state.probe });
-    el.textContent = p.summary;
-    el.classList.remove("error");
+    const codec = `H.264${useGpu() ? ` · ${state.gpuName} GPU` : ""}`;
+    $("est-src").textContent = fmtMb(p.src_est_mb);
+    if (p.mode === "copy") {
+      $("est-out").textContent = `~${fmtMb(p.est_mb)}`;
+      $("est-spec").innerHTML = `original quality<br>no re-encode`;
+    } else if (p.mode === "reencode") {
+      $("est-out").textContent = "varies";
+      $("est-spec").innerHTML = `${p.width}×${p.height} · ${Math.round(p.fps)} fps<br>high quality · ${codec}`;
+    } else {
+      $("est-out").textContent = `≤ ${Number(state.targetMb)} MB`;
+      $("est-spec").innerHTML = `${p.width}×${p.height} · ${Math.round(p.fps)} fps<br>${p.video_kbps.toLocaleString("en-US")} kbps · ${codec}`;
+    }
+    $("est").title = p.summary;
+    $("est").hidden = false;
+    $("plan-err").hidden = true;
     planOk = true;
   } catch (e) {
-    el.textContent = String(e);
-    el.classList.add("error");
+    $("est").hidden = true;
+    $("plan-err").hidden = false;
+    $("plan-err").textContent = String(e);
     planOk = false;
   }
-  $("export-btn").disabled = state.busy || !planOk;
+  renderExportBtn();
 }
 
-// ------------------------------------------------------------ export
-function setBusy(b) {
-  state.busy = b;
-  $("export-btn").disabled = b || !planOk;
-  $("cancel-btn").hidden = !b;
-  $("close-btn").disabled = b;
+// ------------------------------------------------------------ status + export
+let exportStart = 0;
+
+function setStatus(kind, opts = {}) {
+  const st = $("status");
+  st.className = `panel ${kind}`;
+  $("stage").textContent = opts.stage ?? "";
+  $("eta").textContent = opts.eta ?? "";
+  $("pct").textContent = opts.pct != null ? `${Math.floor(opts.pct * 100)}%` : "";
+  $("pfill").style.width = `${(opts.fill ?? 0) * 100}%`;
+  const link = $("status-link");
+  link.textContent = opts.link ?? "";
+  link.onclick = opts.onLink ?? null;
+  $("details").hidden = true;
+  if (kind === "idle") {
+    $("stage").textContent = state.probe ? "Ready" : "";
+    $("eta").textContent = state.probe ? "saves next to the original" : "";
+    $("eta").style.marginLeft = "auto";
+  } else {
+    $("eta").style.marginLeft = "";
+  }
 }
-function hideProgress() {
-  $("progress").hidden = true;
-  $("bar-fill").style.width = "0";
+
+function renderExportBtn() {
+  const b = $("export-btn");
+  if (state.busy) {
+    b.classList.add("cancel");
+    b.innerHTML = "Cancel";
+    b.disabled = false;
+  } else {
+    b.classList.remove("cancel");
+    b.innerHTML = "Export<small>Ctrl+Enter</small>";
+    b.disabled = !planOk || !state.probe;
+  }
+}
+
+function setBusy(b, exporting = true) {
+  state.busy = b;
+  $("close-btn").style.visibility = b ? "hidden" : "";
+  if (exporting) renderExportBtn();
+  else $("export-btn").disabled = b || !planOk;
 }
 
 listen("progress", ({ payload }) => {
-  $("progress").hidden = false;
-  $("bar-fill").style.width = `${payload.pct * 100}%`;
-  $("progress-text").textContent = `${payload.stage} · ${Math.floor(payload.pct * 100)}%`;
+  if (!state.busy) return;
+  const pct = payload.pct;
+  let eta = "";
+  const elapsed = (Date.now() - exportStart) / 1000;
+  if (pct > 0.03 && elapsed > 2) eta = `~${fmtShort((elapsed / pct) * (1 - pct))} left`;
+  setStatus("busy", { stage: payload.stage, eta, pct, fill: pct });
 });
 
-function setResult(html, cls = "") {
-  const r = $("result");
-  r.className = cls;
-  r.innerHTML = html;
-}
-
 async function doExport() {
-  if (state.busy || !state.probe || !planOk) return;
+  if (state.busy) return;
+  if (!state.probe || !planOk) return;
   video.pause();
+  exportStart = Date.now();
   setBusy(true);
-  setResult("");
-  $("progress").hidden = false;
-  $("progress-text").textContent = "Starting…";
+  setStatus("busy", { stage: "Starting…", pct: 0, fill: 0 });
   try {
     const out = await invoke("export", { job: job(), probe: state.probe });
-    hideProgress();
-    const name = out.path.split(/[\\/]/).pop();
-    const mb = (out.size_bytes / 1e6).toFixed(out.size_bytes < 1e7 ? 2 : 1);
-    setResult(`✓ Saved ${escapeHtml(name)} (${mb} MB) <a id="reveal">Show in folder</a>`, "ok");
-    $("reveal").onclick = () => revealItemInDir(out.path);
+    let note = "";
+    if ($("copy").checked) {
+      try {
+        await invoke("copy_file_to_clipboard", { path: out.path });
+        note = " · copied";
+      } catch (e) {
+        note = " · couldn't copy";
+      }
+    }
+    setStatus("ok", {
+      stage: `✓ Saved ${fileName(out.path)} · ${fmtMb(out.size_bytes / 1e6)}${note}`,
+      fill: 1,
+      link: "Show in folder",
+      onLink: () => revealItemInDir(out.path),
+    });
+    $("stage").title = out.path;
   } catch (e) {
-    hideProgress();
     const msg = String(e);
-    setResult(msg === "Cancelled" ? "Cancelled." : escapeHtml(msg), msg === "Cancelled" ? "" : "error");
+    if (msg === "Cancelled") {
+      setStatus("idle");
+      $("stage").textContent = "Cancelled";
+    } else {
+      const first = msg.split("\n").filter(Boolean).pop() || msg;
+      setStatus("error", {
+        stage: `✕ Failed: ${first}`,
+        fill: Math.max(0.04, parseFloat($("pfill").style.width) / 100 || 0.04),
+        link: "Details",
+        onLink: (ev) => {
+          ev.stopPropagation();
+          $("details").hidden = !$("details").hidden;
+        },
+      });
+      $("details").textContent = msg;
+    }
   } finally {
     setBusy(false);
   }
 }
 
-function escapeHtml(s) {
-  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-}
+document.addEventListener("click", (e) => {
+  if (!$("details").hidden && !$("details").contains(e.target)) $("details").hidden = true;
+});
 
-$("export-btn").onclick = doExport;
-$("cancel-btn").onclick = () => invoke("cancel");
+$("export-btn").onclick = () => (state.busy ? invoke("cancel") : doExport());
 $("open-btn").onclick = pickFile;
 $("close-btn").onclick = () => {
   if (state.busy) return;
@@ -356,7 +432,7 @@ $("close-btn").onclick = () => {
   video.removeAttribute("src");
   video.load();
   state.probe = null;
-  setResult("");
+  setStatus("idle");
   app.classList.add("empty");
 };
 
@@ -376,11 +452,12 @@ document.addEventListener("keydown", (e) => {
     case "ArrowLeft": e.preventDefault(); video.pause(); seek(video.currentTime - step); break;
     case "ArrowRight": e.preventDefault(); video.pause(); seek(video.currentTime + step); break;
     case "m": case "M": toggleMute(); break;
-    case "ArrowUp": e.preventDefault(); video.muted = false; video.volume = clamp(video.volume + 0.05, 0, 1); localStorage.setItem("volume", video.volume); renderVolume(); break;
-    case "ArrowDown": e.preventDefault(); video.volume = clamp(video.volume - 0.05, 0, 1); localStorage.setItem("volume", video.volume); renderVolume(); break;
+    case "ArrowUp": e.preventDefault(); nudgeVolume(0.05); break;
+    case "ArrowDown": e.preventDefault(); nudgeVolume(-0.05); break;
     case "Home": seek(state.inPt); break;
     case "End": seek(state.outPt); break;
     case "Enter": if (e.ctrlKey) doExport(); break;
+    case "Escape": if (state.busy) invoke("cancel"); break;
   }
 });
 
@@ -394,7 +471,7 @@ getCurrentWebview().onDragDropEvent((ev) => {
 
 // ------------------------------------------------------------ open from Explorer
 listen("open-file", ({ payload }) => {
-  if (state.busy) return setResult("Finish or cancel the current export first.", "error");
+  if (state.busy) return;
   load(payload);
 });
 invoke("initial_file").then((p) => p && load(p));
@@ -420,3 +497,5 @@ $("ctx-toggle").onchange = async (e) => {
 renderCtxMenu();
 
 renderPresets();
+setStatus("idle");
+renderExportBtn();

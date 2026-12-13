@@ -24,6 +24,8 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 - **Target size:** two-pass H.264 encode at the bitrate that fits the size, with a ~4% safety margin. When the bitrate is low it lowers resolution (1080p → 720p → 480p → 360p) and caps 60 fps to 30 fps so it still looks clean. If the result overshoots, it re-runs once at a lower bitrate.
 - Files the built-in player can't preview (HEVC, some MKV/AVI) get a quick low-res preview copy. Exports always use the original.
 - Output is H.264 + AAC MP4, which plays inline on Discord.
+- **GPU encoding** (NVIDIA NVENC, AMD AMF or Intel QuickSync, detected automatically) is much faster; target-size encodes then run single-pass with an overshoot retry.
+- **Copy file when done** puts the exported file on the clipboard, ready to paste into a chat or folder.
 
 ## Download
 
@@ -33,16 +35,28 @@ Grab the latest zip from **Releases**. Every version bump in `src-tauri/tauri.co
 
 Tick the checkbox on the start screen. It adds the entry for common video types under your user account (no admin), pointing at wherever the exe is right now. If you move the folder, tick it again. On Windows 11 it's under "Show more options". You can also drag a video onto the exe.
 
-## Develop
+## Develop (Windows)
 
-Needs Node 22+, Rust, and an `ffmpeg` binary placed at `src-tauri/binaries/ffmpeg-<target-triple>[.exe]` (for example `ffmpeg-x86_64-pc-windows-msvc.exe`).
+One-time setup in PowerShell:
 
 ```
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install Rustlang.Rustup
+winget install OpenJS.NodeJS.LTS
+winget install Git.Git
+```
+
+Then (in a new PowerShell window):
+
+```
+git clone https://github.com/Dacciox/clip-trimmer
+cd clip-trimmer
 npm install
-npm run dev       # run with hot reload
-npm run build     # release build
-cd src-tauri && cargo test                  # unit tests
-cd src-tauri && cargo test -- --ignored     # end-to-end with real ffmpeg on PATH
+npm run ffmpeg    # downloads FFmpeg to src-tauri/binaries/
+npm run dev       # runs the app; HTML/CSS/JS changes reload instantly
+npm run build     # portable exe in src-tauri/target/release/
 ```
 
-Built with [Tauri 2](https://tauri.app) and a plain HTML/JS front end. Bundles a GPL build of [FFmpeg](https://ffmpeg.org) from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds).
+Tests: `cd src-tauri && cargo test` (add `-- --include-ignored` for end-to-end runs with a real `ffmpeg` on PATH).
+
+Built with [Tauri 2](https://tauri.app) and a plain HTML/JS front end. Fonts: Monda and Azeret Mono (SIL Open Font License, see `src/fonts/`). Bundles a GPL build of [FFmpeg](https://ffmpeg.org) from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds).

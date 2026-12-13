@@ -11,7 +11,7 @@
       <div class="drop-inner">
         <div class="drop-title">Drop a video here</div>
         <button id="open-btn">Open file…</button>
-        <div class="hint">or press Ctrl+O</div>
+        <div class="hint">or press <span class="num">Ctrl+O</span></div>
         <label id="ctx-menu" class="check" hidden>
           <input type="checkbox" id="ctx-toggle" />
           <span>Add “Open with Clip Trimmer” to the right-click menu for videos</span>
@@ -23,62 +23,74 @@
     <section id="editor">
       <div id="player-wrap">
         <video id="video" preload="auto"></video>
+        <div id="file-info"><b id="file-name"></b><span id="file-meta" class="num"></span><span id="close-btn" title="Close file">✕</span></div>
+        <div id="ptime" class="num"><span id="t-now">0:00.00</span> <span class="dim">/ <span id="t-dur">0:00.00</span></span></div>
         <div id="preview-note" hidden></div>
       </div>
 
-      <div id="transport">
-        <button id="play-btn" title="Play/pause (Space)">▶</button>
-        <span id="time">0:00.00 / 0:00.00</span>
+      <div id="vol" class="panel">
+        <span id="vol-pct" class="num">50%</span>
+        <input id="volume" type="range" min="0" max="1" step="0.01" title="Preview volume (↑/↓)" />
         <button id="vol-btn" title="Mute preview (M)">🔊</button>
-        <input id="volume" type="range" min="0" max="1" step="0.01" title="Preview volume" />
-        <span class="spacer"></span>
-        <button id="in-btn" title="Set start at playhead (I)">[ Set start</button>
-        <button id="out-btn" title="Set end at playhead (O)">Set end ]</button>
       </div>
 
-      <div id="timeline">
-        <div id="track"></div>
-        <div id="sel"></div>
-        <div id="h-in" class="handle"></div>
-        <div id="h-out" class="handle"></div>
-        <div id="playhead"></div>
-      </div>
-      <div id="sel-info"></div>
-
-      <div id="controls">
-        <div class="row">
-          <span class="label">Max size</span>
-          <div id="presets" class="chips">
-            <button data-mb="">Original</button>
-            <button data-mb="10">10 MB</button>
-            <button data-mb="20">20 MB</button>
-            <button data-mb="50">50 MB</button>
-            <button data-mb="500">500 MB</button>
-            <label class="custom">
-              <input id="custom-mb" type="number" min="1" step="1" placeholder="Custom" /> MB
-            </label>
-          </div>
+      <div id="transport" class="panel">
+        <button id="play-btn" class="sq" title="Play/pause (Space)">▶</button>
+        <div id="timeline">
+          <div id="track"></div>
+          <div id="sel"><span id="sel-len" class="num"></span></div>
+          <div id="h-in" class="handle"></div>
+          <div id="h-out" class="handle"></div>
+          <div id="playhead"></div>
         </div>
-        <div class="row">
-          <label class="check" title="Re-encodes so the cut lands on the exact frame instead of the nearest keyframe">
+        <button id="in-btn" class="sq" title="Set start at playhead (I)">⇤</button>
+        <button id="out-btn" class="sq" title="Set end at playhead (O)">⇥</button>
+      </div>
+
+      <div id="size-panel" class="panel">
+        <h4>Max size</h4>
+        <div id="presets" class="chips">
+          <button data-mb="">Original</button>
+          <button data-mb="10">10 MB</button>
+          <button data-mb="20">20 MB</button>
+          <button data-mb="50">50 MB</button>
+          <button data-mb="500">500 MB</button>
+          <label id="custom" title="Any size in MB">
+            <input id="custom-mb" type="number" min="1" step="1" placeholder="Custom" /><span>MB</span>
+          </label>
+        </div>
+        <div id="est">
+          <div class="estbox"><span>Selection as-is</span><b id="est-src" class="num">–</b></div>
+          <span class="estarrow">→</span>
+          <div class="estbox out"><span>After export</span><b id="est-out" class="num">–</b></div>
+          <div id="est-spec" class="num"></div>
+        </div>
+        <div id="plan-err" hidden></div>
+      </div>
+
+      <div id="opts" class="panel">
+        <h4>Options</h4>
+        <div id="optgrid">
+          <label class="check" title="Re-encode so the cut lands on the exact frame instead of the nearest keyframe">
             <input type="checkbox" id="exact" /> Exact cut
           </label>
+          <label class="check" id="gpu-label" title="Use your graphics card's video encoder. Several times faster.">
+            <input type="checkbox" id="gpu" /> GPU encoding <span id="gpu-tag" class="tag">checking…</span>
+          </label>
           <label class="check"><input type="checkbox" id="mute" /> Remove audio</label>
-          <span class="spacer"></span>
-          <span id="file-name"></span>
-          <button id="close-btn" title="Open another file">✕</button>
+          <label class="check" title="Puts the exported file on the clipboard so you can paste it anywhere">
+            <input type="checkbox" id="copy" /> Copy file when done <span class="tag">paste with <span class="num">Ctrl+V</span></span>
+          </label>
         </div>
-        <div id="plan"></div>
-        <div class="row export-row">
-          <div id="progress" hidden>
-            <div id="bar"><div id="bar-fill"></div></div>
-            <span id="progress-text"></span>
-          </div>
-          <span id="result"></span>
-          <span class="spacer"></span>
-          <button id="cancel-btn" hidden>Cancel</button>
-          <button id="export-btn" class="primary">Export</button>
-        </div>
+      </div>
+
+      <div id="export-row">
+      <div id="status" class="panel idle">
+        <div id="ptop"><span id="stage">Ready</span><span id="eta"></span><span class="spacer"></span><span id="pct" class="num"></span><a id="status-link"></a></div>
+        <div id="pbar"><div id="pfill"></div></div>
+        <div id="details" hidden></div>
+      </div>
+      <button id="export-btn" class="primary">Export<small>Ctrl+Enter</small></button>
       </div>
     </section>
   </main>

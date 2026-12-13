@@ -139,6 +139,80 @@ pub struct Job {
     /// Re-encode so the cut is frame-accurate instead of snapping to keyframes.
     pub exact: bool,
     pub mute: bool,
+    /// Use the graphics card's H.264 encoder when one is available.
+    #[serde(default)]
+    pub gpu: bool,
+}
+
+// ---------------------------------------------------------------- GPU
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Gpu {
+    Nvenc,
+    Amf,
+    Qsv,
+}
+
+impl Gpu {
+    fn encoder(self) -> &'static str {
+        match self {
+            Gpu::Nvenc => "h264_nvenc",
+            Gpu::Amf => "h264_amf",
+            Gpu::Qsv => "h264_qsv",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Gpu::Nvenc => "NVIDIA",
+            Gpu::Amf => "AMD",
+            Gpu::Qsv => "Intel",
+        }
+    }
+    fn pix_fmt(self) -> &'static str {
+        if self == Gpu::Qsv { "nv12" } else { "yuv420p" }
+    }
+    /// Constant-quality settings for "no size target" re-encodes.
+    fn quality_args(self) -> Vec<String> {
+        let v: &[&str] = match self {
+            Gpu::Nvenc => &["-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"],
+            Gpu::Amf => &["-quality", "quality", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"],
+            Gpu::Qsv => &["-preset", "slower", "-global_quality", "21"],
+        };
+        v.iter().map(|x| x.to_string()).collect()
+    }
+    /// Bitrate-targeted settings (single pass; GPU encoders don't do x264-style 2-pass).
+    fn bitrate_args(self, kbps: u32) -> Vec<String> {
+        let mut v: Vec<String> = match self {
+            Gpu::Nvenc => ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-multipass", "fullres"].map(String::from).to_vec(),
+            Gpu::Amf => ["-quality", "quality", "-rc", "vbr_peak"].map(String::from).to_vec(),
+            Gpu::Qsv => ["-preset", "slower"].map(String::from).to_vec(),
+        };
+        v.extend([
+            "-b:v".into(), format!("{kbps}k"),
+            "-maxrate".into(), format!("{}k", kbps * 3 / 2),
+            "-bufsize".into(), format!("{}k", kbps * 2),
+        ]);
+        v
+    }
+}
+
+/// First hardware H.264 encoder that actually works on this machine
+/// (FFmpeg lists them even without the hardware, so test-encode a few frames).
+pub fn detect_gpu() -> Option<Gpu> {
+    static CACHE: std::sync::OnceLock<Option<Gpu>> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| {
+        [Gpu::Nvenc, Gpu::Amf, Gpu::Qsv].into_iter().find(|g| {
+            command()
+                .args(["-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:d=0.2",
+                       "-frames:v", "5", "-pix_fmt", g.pix_fmt(), "-c:v", g.encoder(), "-f", "null", "-"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        })
+    })
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -164,6 +238,8 @@ pub struct Plan {
     pub fps: f64,
     pub fps_capped: bool,
     pub est_mb: Option<f64>,
+    /// Size of the selection if cut without re-encoding.
+    pub src_est_mb: f64,
     pub summary: String,
 }
 
@@ -186,6 +262,7 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
         fps: p.fps,
         fps_capped: false,
         est_mb: Some(copy_est_mb),
+        src_est_mb: copy_est_mb,
         summary: String::new(),
     };
 
@@ -408,6 +485,7 @@ pub type Progress<'a> = &'a mut dyn FnMut(&str, f64);
 pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
     runner.cancelled.store(false, Ordering::SeqCst);
     let pl = plan(job, p)?;
+    let gpu = if job.gpu { detect_gpu() } else { None };
     let input = Path::new(&p.path);
     let dur = pl.duration;
 
@@ -437,14 +515,20 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
         Mode::Reencode => {
             let out = output_path(input, "mp4");
             let mut a = input_args;
-            a.extend([s("-c:v"), s("libx264"), s("-preset"), s("medium"), s("-crf"), s("18"), s("-pix_fmt"), s("yuv420p")]);
+            match gpu {
+                Some(g) => {
+                    a.extend([s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
+                    a.extend(g.quality_args());
+                }
+                None => a.extend([s("-c:v"), s("libx264"), s("-preset"), s("medium"), s("-crf"), s("18"), s("-pix_fmt"), s("yuv420p")]),
+            }
             if p.has_audio && !job.mute {
                 a.extend([s("-c:a"), s("aac"), s("-b:a"), s("192k")]);
             } else {
                 a.push(s("-an"));
             }
             a.extend([s("-movflags"), s("+faststart"), out.to_string_lossy().into()]);
-            runner.run(&a, dur, &mut |f| progress("Encoding", f))?;
+            runner.run(&a, dur, &mut |f| progress(if gpu.is_some() { "Encoding · GPU" } else { "Encoding" }, f))?;
             Ok(out)
         }
         Mode::Target => {
@@ -461,6 +545,14 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 vf.push(s("fps=30"));
             }
             let video_args = |kbps: u32, pass: u8| {
+                if let Some(g) = gpu {
+                    let mut v = vec![s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())];
+                    v.extend(g.bitrate_args(kbps));
+                    if !vf.is_empty() {
+                        v.extend([s("-vf"), vf.join(",")]);
+                    }
+                    return v;
+                }
                 let mut v = vec![
                     s("-c:v"), s("libx264"), s("-preset"), s("medium"),
                     s("-b:v"), format!("{kbps}k"),
@@ -475,11 +567,14 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 v
             };
 
-            // Pass 1: analysis only.
-            let mut a1 = input_args.clone();
-            a1.extend(video_args(pl.video_kbps, 1));
-            a1.extend([s("-an"), s("-f"), s("null"), s("-")]);
-            runner.run(&a1, dur, &mut |f| progress("Analyzing (pass 1/2)", f * 0.4))?;
+            // Pass 1: analysis only (CPU / x264). GPU encodes are a single pass.
+            let (p2_start, p2_span) = if gpu.is_some() { (0.0, 1.0) } else { (0.4, 0.6) };
+            if gpu.is_none() {
+                let mut a1 = input_args.clone();
+                a1.extend(video_args(pl.video_kbps, 1));
+                a1.extend([s("-an"), s("-f"), s("null"), s("-")]);
+                runner.run(&a1, dur, &mut |f| progress("Analyzing · pass 1 of 2", f * 0.4))?;
+            }
 
             // Pass 2, retrying once with a lower bitrate if it overshot.
             let mut kbps = pl.video_kbps;
@@ -493,8 +588,12 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                         a2.push(s("-an"));
                     }
                     a2.extend([s("-movflags"), s("+faststart"), out.to_string_lossy().into()]);
-                    let label = if attempt == 0 { "Encoding (pass 2/2)" } else { "Re-encoding smaller" };
-                    runner.run(&a2, dur, &mut |f| progress(label, 0.4 + f * 0.6))?;
+                    let label = match (attempt, gpu.is_some()) {
+                        (0, false) => "Encoding · pass 2 of 2",
+                        (0, true) => "Encoding · GPU",
+                        _ => "Re-encoding a bit smaller",
+                    };
+                    runner.run(&a2, dur, &mut |f| progress(label, p2_start + f * p2_span))?;
 
                     let size = std::fs::metadata(&out).map(|m| m.len() as f64).unwrap_or(0.0);
                     if size <= target_bytes || attempt == 1 {
@@ -580,7 +679,7 @@ mod tests {
     }
 
     fn job(start: f64, end: f64, target: Option<f64>) -> Job {
-        Job { start, end, target_mb: target, exact: false, mute: false }
+        Job { start, end, target_mb: target, exact: false, mute: false, gpu: false }
     }
 
     #[test]
