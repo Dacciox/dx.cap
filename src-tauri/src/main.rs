@@ -160,6 +160,22 @@ fn copy_file_to_clipboard(path: String) -> Result<(), String> {
     }
 }
 
+/// Same, for several files at once (a finished export queue).
+#[tauri::command]
+fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use clipboard_win::{formats::FileList, Clipboard, Setter};
+        let _clip = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
+        FileList.write_clipboard(&paths[..]).map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = paths;
+        Err("Only available on Windows.".into())
+    }
+}
+
 #[tauri::command]
 fn cancel(runner: State<'_, Runner>) {
     runner.cancel();
@@ -180,7 +196,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::default())
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness])
         .run(tauri::generate_context!())
         .expect("error while running Clip Trimmer");
 }
