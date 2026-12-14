@@ -3,16 +3,15 @@
 <link rel="stylesheet" href="styles.css" />
 <style>
   html, body { overflow: hidden; background: #1c1c1e; }
-  #t { display: flex; gap: 11px; height: 100%; padding: 10px; border-left: 3px solid var(--accent); cursor: pointer; align-items: center; position: relative; }
-  #t.err { border-left-color: var(--danger); cursor: default; }
-  #th { width: 108px; aspect-ratio: 16 / 9; background: #000; border-radius: 3px; flex: none; object-fit: cover; }
-  b { display: block; font-size: 13.5px; }
-  small { color: var(--muted); font-size: 11.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
-  .go { color: var(--accent); }
-  #bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); width: 100%; transition: width 6s linear; }
+  #t { display: flex; gap: 9px; height: 100%; padding: 7px; border: 1px solid var(--line); cursor: pointer; align-items: center; }
+  #t.err { cursor: default; }
+  #th { width: 66px; aspect-ratio: 16 / 9; background: #000; border-radius: 3px; flex: none; object-fit: cover; }
+  #t > div { min-width: 0; }
+  b { display: block; font-size: 12.5px; font-weight: 500; }
+  small { color: var(--muted); font-size: 11px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style></head>
 <body>
-<div id="t"><img id="th" alt="" hidden /><div><b id="h"></b><small id="s"></small><small id="g" class="go"></small></div><span id="bar"></span></div>
+<div id="t"><img id="th" alt="" hidden /><div><b id="h"></b><small id="s"></small></div></div>
 <script>
   const q = new URLSearchParams(location.search);
   const t = document.getElementById("t");
@@ -20,14 +19,12 @@
     t.classList.add("err");
     document.getElementById("h").textContent = "Couldn't save replay";
     document.getElementById("s").textContent = q.get("error");
-    document.getElementById("s").style.whiteSpace = "normal";
   } else {
     document.getElementById("h").textContent = "Replay saved";
-    document.getElementById("s").textContent = `${q.get("name")} · ${q.get("mb")} MB`;
-    document.getElementById("g").textContent = "Click to trim";
+    document.getElementById("s").textContent = q.get("target") || "Desktop"; // what was recorded
     const th = q.get("thumb");
     if (th) { const i = document.getElementById("th"); i.src = window.__TAURI__.core.convertFileSrc(th); i.hidden = false; }
+    // Clicking anywhere on the toast opens the clip in the trimmer.
     t.onclick = () => window.__TAURI__.core.invoke("open_clip", { path: q.get("path") });
   }
-  requestAnimationFrame(() => requestAnimationFrame(() => (document.getElementById("bar").style.width = "0")));
 </script></body></html>
