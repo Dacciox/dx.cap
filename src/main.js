@@ -52,7 +52,12 @@ const totalLen = () => state.cuts.reduce((t, c) => t + (c.b - c.a), 0);
 // ------------------------------------------------------------ loading
 const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "bmp"];
 const IMAGE_RE = new RegExp(`\\.(${IMAGE_EXT.join("|")})$`, "i");
-const PLAIN_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff|txt|md|log|srt|csv|json)$/i;
+const PLAIN_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff|txt|md|log|srt|csv|json|canvas|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|epub)$/i;
+const TEXTY_RE = /\.(txt|md|log|srt|csv|json)$/i; // documents we can show the first lines of
+const extOf = (p) => (p.match(/\.([^.\\/]+)$/)?.[1] || "").toUpperCase();
+// Open with whatever Windows uses for the file (media player, PDF reader, Obsidian, ...).
+const openDefault = (paths) => paths.forEach((p) => invoke("open_path", { path: p }));
+const editable = (e) => e && (e.kind === "video" || e.kind === "image");
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
 // The file dialogs start in the library's folder (or the sub-folder picked in its filter).
@@ -1617,7 +1622,7 @@ function renderFolderSelect() {
   sel.value = subs.includes(cur) ? cur : "*";
 }
 
-const lib_kind_noun = () => ({ image: "screenshot", video: "video", audio: "audio file", text: "text file" })[lib.kind] || "item";
+const lib_kind_noun = () => ({ image: "screenshot", video: "video", audio: "audio file", doc: "document" })[lib.kind] || "item";
 function countLabel() {
   const total = lib.all.length;
   const n = lib.shown.length;
@@ -1671,9 +1676,9 @@ function renderMoreClips() {
     c.dataset.path = e.path;
     c.dataset.key = `${e.path}|${e.mtime}`;
     c.dataset.kind = e.kind;
-    const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : e.kind === "text" ? '<pre class="tx"></pre>' : "";
+    const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : (e.kind === "doc" && TEXTY_RE.test(e.path)) ? '<pre class="tx"></pre>' : e.kind === "doc" ? `<div class="ph doc"><b>${escapeHtml(extOf(e.path))}</b>${ICON_DOC}</div>` : "";
     const tag = e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : e.name.startsWith("Region ") ? '<span class="rp-tag">REGION</span>'
-      : isShot ? '<span class="rp-tag shot">SHOT</span>' : e.kind === "audio" ? '<span class="rp-tag shot">AUDIO</span>' : e.kind === "text" ? '<span class="rp-tag shot">TEXT</span>' : "";
+      : isShot ? '<span class="rp-tag shot">SHOT</span>' : e.kind === "audio" ? '<span class="rp-tag shot">AUDIO</span>' : e.kind === "doc" ? `<span class="rp-tag shot">${escapeHtml(extOf(e.path))}</span>` : "";
     c.innerHTML = `<div class="th">${ph}<img alt="" /><span class="d num"></span>${tag}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
@@ -1684,13 +1689,23 @@ function renderMoreClips() {
       ev.stopPropagation();
       selectClip(c, ev);
     };
-    c.ondblclick = (ev) => { if (!ev.target.closest("input")) openMany(openTargets(c.dataset.path)); };
+    c.ondblclick = (ev) => { if (!ev.target.closest("input")) openDefault(openTargets(c.dataset.path)); };
+    if (editable(e)) {
+      const eb = document.createElement("button");
+      eb.className = "edit-btn";
+      eb.title = "Open in the dx.cap editor (E)";
+      eb.innerHTML = ICON_EDIT + "Edit";
+      eb.onclick = (ev) => { ev.stopPropagation(); openMany([c.dataset.path]); };
+      eb.ondblclick = (ev) => ev.stopPropagation();
+      c.querySelector(".th").appendChild(eb);
+    }
     c.oncontextmenu = (ev) => {
       ev.preventDefault();
       if (!lib.sel.has(c.dataset.path)) selectClip(c, {});
       const n = lib.sel.size;
       showCtx(ev.clientX, ev.clientY, [
-        { label: n > 1 ? `Open ${n} items` : "Open", run: () => openMany(openTargets(c.dataset.path)) },
+        { label: n > 1 ? `Open ${n} items` : "Open", run: () => openDefault(openTargets(c.dataset.path)) },
+        ...(editable(e) ? [{ label: "Edit in dx.cap", key: "E", run: () => openMany(openTargets(c.dataset.path).filter((p) => !PLAIN_RE.test(p))) }] : []),
         { label: "Rename", key: "F2", run: () => renameClip(c) },
         { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
         "sep",
@@ -1820,7 +1835,10 @@ document.addEventListener("keydown", (e) => {
     lib.sel = new Set(lib.shown.map((x) => x.path));
     paintSel();
   } else if (e.key === "Enter" && lib.sel.size) {
-    openMany(selectedPaths());
+    openDefault(selectedPaths());
+  } else if ((e.key === "e" || e.key === "E") && !e.ctrlKey && !e.altKey && lib.sel.size) {
+    const ps = selectedPaths().filter((p) => !PLAIN_RE.test(p));
+    if (ps.length) openMany(ps);
   }
 });
 
@@ -1882,13 +1900,16 @@ function queueThumb(card) {
   pumpThumbs();
 }
 
+const ICON_DOC = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 15.5h6M9 8.5h2"/></svg>';
+const ICON_EDIT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5l.7-3L11 2.7a1.4 1.4 0 012 2L5.5 12.8z"/><path d="M9.8 4l2.2 2.2"/></svg>';
 const ICON_AUDIO = '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>';
 function pumpThumbs() {
   while (lib.running < 3 && lib.queue.length) {
     const card = lib.queue.shift();
     if (!card.isConnected) continue;
     lib.running++;
-    if (card.dataset.kind === "text") {
+    if (card.dataset.kind === "doc") {
+      if (!card.querySelector(".tx")) { lib.running--; continue; } // PDF and friends: icon only
       invoke("text_preview", { path: card.dataset.path })
         .then((text) => {
           card.querySelector(".tx").textContent = text;

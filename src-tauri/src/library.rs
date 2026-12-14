@@ -11,7 +11,9 @@ use std::time::UNIX_EPOCH;
 pub const VIDEO_EXT: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
 pub const AUDIO_EXT: &[&str] = &["mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff"];
-pub const TEXT_EXT: &[&str] = &["txt", "md", "log", "srt", "csv", "json"];
+pub const DOC_EXT: &[&str] = &[
+    "txt", "md", "log", "srt", "csv", "json", "canvas", "pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "epub",
+];
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 3000;
 
@@ -21,7 +23,7 @@ pub struct Entry {
     pub name: String,
     /// Subfolder relative to the library root ("" for the root itself).
     pub folder: String,
-    /// "video", "image", "audio" or "text".
+    /// "video", "image", "audio" or "doc".
     pub kind: &'static str,
     pub size_bytes: u64,
     /// Modified time, ms since the epoch.
@@ -61,8 +63,8 @@ fn kind_of(p: &Path) -> Option<&'static str> {
         Some("image")
     } else if is_audio(p) {
         Some("audio")
-    } else if has_ext(p, TEXT_EXT) {
-        Some("text")
+    } else if has_ext(p, DOC_EXT) {
+        Some("doc")
     } else {
         None
     }
@@ -204,7 +206,7 @@ mod tests {
         let mut names: Vec<_> = l.iter().map(|e| e.name.as_str()).collect();
         names.sort();
         assert_eq!(names, ["new.MKV", "notes.txt", "old.mp4", "shot.PNG"]);
-        assert_eq!(l.iter().find(|e| e.name == "notes.txt").unwrap().kind, "text");
+        assert_eq!(l.iter().find(|e| e.name == "notes.txt").unwrap().kind, "doc");
         assert_eq!(l.iter().find(|e| e.name == "shot.PNG").unwrap().kind, "image");
         assert_eq!(l.iter().find(|e| e.name == "new.MKV").unwrap().folder, "Game A");
         assert_eq!(l.iter().find(|e| e.name == "old.mp4").unwrap().folder, "");

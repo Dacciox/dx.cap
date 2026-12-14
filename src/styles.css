@@ -269,6 +269,13 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 .panel .kseg button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
 .clip .th .ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #5c6b69;
   background: linear-gradient(160deg, #1d2524, #141616); }
+.clip .th .ph.doc { flex-direction: column; gap: 4px; color: #6f7f7d; }
+.clip .th .ph.doc b { font-size: 11px; letter-spacing: .08em; color: #8fa5a2; order: 2; }
+#library .clip .edit-btn { position: absolute; right: 6px; top: 6px; display: none; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 7px;
+  background: rgba(12,36,34,.9); color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; font-size: 12px; cursor: pointer; z-index: 3; }
+#library .clip .edit-btn svg { width: 12px; height: 12px; }
+#library .clip:hover .edit-btn { display: flex; }
+#library .clip .edit-btn:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 .clip .th .tx { position: absolute; inset: 0; margin: 0; padding: 26px 10px 8px; background: #161618; color: #aeb0b5; font: 10px/1.45 "Azeret Mono", Consolas, monospace;
   letter-spacing: -.03em; overflow: hidden; white-space: pre; }
 .clip .th .tx:empty::before { content: "(empty)"; color: #5c5c61; }
