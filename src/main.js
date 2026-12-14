@@ -316,22 +316,39 @@ function hitCut(clientX) {
   return best;
 }
 
+// A press only becomes a drag after the pointer moved a few pixels, so a plain
+// click on a handle or on the selection never nudges it.
+const DRAG_PX = 4;
+let press = null; // { x, t0, grab, a, b, kind: "in" | "out" | "move" }
+
 timeline.addEventListener("pointerdown", (e) => {
   if (!state.probe || e.button !== 0) return;
   hideCtx();
   scrubSound = video.paused;
-  drag = e.target.id === "h-in" ? "in" : e.target.id === "h-out" ? "out" : "seek";
-  if (drag === "seek") {
+  press = null;
+  drag = null;
+  const c = cur();
+  const t0 = timeAt(e.clientX);
+  let kind = e.target.id === "h-in" ? "in" : e.target.id === "h-out" ? "out" : null;
+  if (!kind) {
     const h = hitCut(e.clientX);
     if (h) {
       setActive(h.i);
-      if (h.edge) drag = h.edge; // grab its edge straight away
-    }
+      if (h.edge) kind = h.edge; // grab its edge straight away
+      else drag = "seek";
+    } else if (t0 > c.a && t0 < c.b) kind = "move";
+    else drag = "seek";
   }
+  const cc = cur();
+  if (kind) press = { x: e.clientX, t0, kind, a: cc.a, b: cc.b };
   timeline.setPointerCapture(e.pointerId);
-  onDrag(e);
+  if (drag === "seek") onDrag(e);
 });
 timeline.addEventListener("pointermove", (e) => {
+  if (press && !drag) {
+    if (Math.abs(e.clientX - press.x) < DRAG_PX) return;
+    drag = press.kind;
+  }
   if (drag) return onDrag(e);
   const h = hitCut(e.clientX);
   const hv = h ? h.i : -1;
@@ -340,13 +357,21 @@ timeline.addEventListener("pointermove", (e) => {
     renderTimeline();
   }
   timeline.classList.toggle("edge", !!h?.edge);
+  const t = timeAt(e.clientX), c = cur();
+  timeline.classList.toggle("grab", !h && t > c.a && t < c.b && e.target.id !== "h-in" && e.target.id !== "h-out");
 });
 timeline.addEventListener("pointerleave", () => {
   if (hoverCut !== -1) (hoverCut = -1), renderTimeline();
   timeline.classList.remove("edge");
 });
-timeline.addEventListener("pointerup", () => {
-  if (drag === "in" || drag === "out") edited();
+timeline.addEventListener("pointerup", (e) => {
+  if (drag === "in" || drag === "out" || drag === "move") edited();
+  else if (press && !drag) {
+    // A click: put the playhead on the handle, or where the selection was clicked.
+    const c = cur();
+    seek(press.kind === "in" ? c.a : press.kind === "out" ? c.b : press.t0);
+  }
+  press = null;
   drag = null;
   if (scrubSound) {
     clearTimeout(scrubTimer);
@@ -372,11 +397,18 @@ function limits() {
 function onDrag(e) {
   const t = timeAt(e.clientX), c = cur(), { lo, hi } = limits();
   if (drag === "in") {
-    c.a = clamp(t, lo, c.b - minGap());
+    c.a = clamp(press.a + (t - press.t0), lo, c.b - minGap());
     seek(c.a);
   } else if (drag === "out") {
-    c.b = clamp(t, c.a + minGap(), hi);
+    c.b = clamp(press.b + (t - press.t0), c.a + minGap(), hi);
     seek(c.b);
+  } else if (drag === "move") {
+    // Slide the whole cut, keeping its length, up to its neighbours.
+    const len = press.b - press.a;
+    const a = clamp(press.a + (t - press.t0), lo, hi - len);
+    c.a = a;
+    c.b = a + len;
+    seek(c.a);
   } else {
     seek(t);
   }
@@ -815,7 +847,7 @@ function syncNameInput() {
 }
 function fitNameInput() {
   const i = $("out-name");
-  i.style.width = `${clamp(i.value.length * 7 + 14, 60, 420)}px`;
+  i.style.width = ""; // fixed width from the stylesheet, so the field never jumps while typing
 }
 function showOutName(p) {
   const w = $("outname");

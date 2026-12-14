@@ -153,6 +153,7 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 .seg span { font-size: 11px; color: #9fd9d2; }
 #sel-len i { font-style: normal; color: var(--accent); margin-right: 6px; }
 #timeline.edge { cursor: ew-resize; }
+#timeline.grab { cursor: grab; }
 #add-btn { display: flex; align-items: center; justify-content: center; }
 #add-btn svg { color: var(--accent); }
 #playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 3; }
@@ -214,7 +215,7 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 #status:not(.idle) #outname { display: none; }
 #outbox { display: flex; align-items: baseline; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 0 6px 0 8px; height: 20px; align-self: center; }
 #outbox:focus-within { border-color: var(--accent); }
-#out-name { background: none; border: none; outline: none; color: var(--text); font: inherit; font-size: 12px; min-width: 40px; width: 240px; max-width: 46vw; padding: 0; height: 18px; user-select: text; }
+#out-name { background: none; border: none; outline: none; color: var(--text); font: inherit; font-size: 12px; min-width: 40px; width: 240px; max-width: 46vw; flex: none; padding: 0; height: 18px; user-select: text; }
 #out-ext { color: var(--muted); font-size: 11px; }
 #outname.taken #outbox { border-color: #c9962f; }
 #out-taken { color: #d9a93f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
