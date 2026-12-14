@@ -108,38 +108,87 @@
     for (const o of S.objs) drawObj(c, o);
     if (S.drag?.obj) drawObj(c, S.drag.obj);
   }
-  // ---- zoom: Ctrl+wheel zooms at the pointer, wheel scrolls up/down, Alt+wheel scrolls sideways
+  // ---- viewport, like an image editor: the canvas is placed by (px, py) inside the stage at scale S.scale.
+  // Ctrl+wheel zooms under the pointer, wheel pans up/down, Alt+wheel sideways, Space+drag or middle-drag pans,
+  // Ctrl+0 fits, Ctrl+1 is 100%. A picture smaller than the view stays centred; a larger one can't be dragged out of sight.
   const stage = $("se-stage");
+  const STEPS = [0.05, 0.0625, 0.0833, 0.125, 0.1667, 0.25, 0.3333, 0.5, 0.6667, 1, 1.5, 2, 3, 4, 6, 8, 12, 16];
+  const MIN_SCALE = 0.02, MAX_SCALE = 32, KEEP = 80; // KEEP: px of picture that must stay in view
+  const view = () => ({ w: stage.clientWidth, h: stage.clientHeight });
   function fitScale() {
-    const sw = stage.clientWidth - 24, sh = stage.clientHeight - 24;
-    return Math.max(0.02, Math.min(sw / S.base.width, sh / S.base.height, 1));
+    const v = view();
+    return Math.max(MIN_SCALE, Math.min((v.w - 32) / S.base.width, (v.h - 32) / S.base.height, 1));
+  }
+  function clampPan() {
+    const v = view(), iw = S.base.width * S.scale, ih = S.base.height * S.scale;
+    S.px = iw <= v.w ? (v.w - iw) / 2 : Math.min(v.w - KEEP, Math.max(KEEP - iw, S.px));
+    S.py = ih <= v.h ? (v.h - ih) / 2 : Math.min(v.h - KEEP, Math.max(KEEP - ih, S.py));
   }
   function applyZoom() {
     if (!S) return;
-    if (S.fit) S.scale = fitScale();
-    cv.style.width = Math.round(S.base.width * S.scale) + "px";
-    cv.style.height = Math.round(S.base.height * S.scale) + "px";
+    if (S.fit) { S.scale = fitScale(); S.px = S.py = 0; }
+    clampPan();
+    Object.assign(cv.style, {
+      left: S.px + "px", top: S.py + "px",
+      width: S.base.width * S.scale + "px", height: S.base.height * S.scale + "px",
+      imageRendering: S.scale >= 2 ? "pixelated" : "auto", // crisp pixels when zoomed in
+    });
     $("se-zoom").textContent = `${Math.round(S.scale * 100)}%`;
   }
+  // Zoom to `scale`, keeping the picture point under stage position (cx, cy) where it is.
+  function zoomTo(scale, cx, cy) {
+    const v = view();
+    cx ??= v.w / 2; cy ??= v.h / 2;
+    scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+    if (S.fit) { S.fit = false; S.px = (v.w - S.base.width * S.scale) / 2; S.py = (v.h - S.base.height * S.scale) / 2; }
+    const ix = (cx - S.px) / S.scale, iy = (cy - S.py) / S.scale;
+    S.scale = scale;
+    S.px = cx - ix * scale; S.py = cy - iy * scale;
+    applyZoom();
+  }
+  const stepScale = (dir) => dir > 0 ? STEPS.find((x) => x > S.scale * 1.001) ?? MAX_SCALE : [...STEPS].reverse().find((x) => x < S.scale / 1.001) ?? MIN_SCALE;
+  const stagePt = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - stage.clientLeft, e.clientY - r.top - stage.clientTop]; };
   stage.addEventListener("wheel", (e) => {
     if (!S) return;
+    e.preventDefault();
+    const [cx, cy] = stagePt(e);
     if (e.ctrlKey) {
-      e.preventDefault();
-      const r = cv.getBoundingClientRect(), st = stage.getBoundingClientRect();
-      const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height; // point under the pointer, 0..1
-      const next = Math.max(0.05, Math.min(16, S.scale * Math.pow(1.0015, -e.deltaY)));
-      if (next === S.scale) return;
-      S.scale = next; S.fit = false;
-      applyZoom();
-      const r2 = cv.getBoundingClientRect();
-      stage.scrollLeft += r2.left + fx * r2.width - e.clientX;
-      stage.scrollTop += r2.top + fy * r2.height - e.clientY;
-    } else if (e.altKey) {
-      e.preventDefault();
-      stage.scrollLeft += e.deltaY || e.deltaX;
+      // a mouse wheel notch jumps to the next zoom step, a trackpad pinch/scroll zooms smoothly
+      if (Math.abs(e.deltaY) >= 50) zoomTo(stepScale(e.deltaY < 0 ? 1 : -1), cx, cy);
+      else zoomTo(S.scale * Math.exp(-e.deltaY * 0.01), cx, cy);
+      return;
     }
-    // plain wheel: the stage scrolls vertically by itself when the picture is taller than the view
+    if (S.fit) return; // nothing to pan until zoomed
+    if (e.altKey) S.px -= e.deltaY || e.deltaX;
+    else { S.py -= e.deltaY; S.px -= e.deltaX; }
+    applyZoom();
   }, { passive: false });
+
+  // pan: Space+drag or middle button
+  let space = false, pan = null;
+  stage.addEventListener("pointerdown", (e) => {
+    if (!S || !(e.button === 1 || (e.button === 0 && space))) return;
+    e.preventDefault(); e.stopPropagation();
+    if (S.fit) zoomTo(S.scale, view().w / 2, view().h / 2); // leave fit mode where it is
+    pan = { x: e.clientX, y: e.clientY, px: S.px, py: S.py };
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add("panning");
+  }, true);
+  stage.addEventListener("pointermove", (e) => {
+    if (!pan) return;
+    S.px = pan.px + e.clientX - pan.x; S.py = pan.py + e.clientY - pan.y;
+    applyZoom();
+  });
+  const endPan = () => { pan = null; stage.classList.remove("panning"); };
+  stage.addEventListener("pointerup", endPan);
+  stage.addEventListener("pointercancel", endPan);
+  window.addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || !S || root.hidden || e.target.closest?.("input, textarea")) return;
+    e.preventDefault();
+    space = true; stage.classList.add("spacepan");
+  }, true);
+  window.addEventListener("keyup", (e) => { if (e.code === "Space") { space = false; stage.classList.remove("spacepan"); } });
+  window.addEventListener("blur", () => { space = false; stage.classList.remove("spacepan"); endPan(); });
 
   function draw() {
     if (!S) return;
@@ -355,7 +404,7 @@
       await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej("Couldn't read this image"); img.src = url; });
       const base = newCanvas(img.naturalWidth, img.naturalHeight);
       base.getContext("2d").drawImage(img, 0, 0);
-      const t = { uid: "s" + ++seq, path, base, objs: [], undo: [], redo: [], tool: "crop", color: S?.color || COLORS[0], width: S?.width || 4, drag: null, crop: null, dirty: false, fit: true, scale: 1 };
+      const t = { uid: "s" + ++seq, path, base, objs: [], undo: [], redo: [], tool: "crop", color: S?.color || COLORS[0], width: S?.width || 4, drag: null, crop: null, dirty: false, fit: true, scale: 1, px: 0, py: 0 };
       tabs.push(t);
       emit("shot-opened", t);
       if (show) activate(t);
@@ -386,6 +435,7 @@
   document.addEventListener("keydown", (e) => {
     if (!S || root.hidden) return;
     e.stopPropagation();
+    if (e.code === "Space") return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && e.key === "Tab") { e.preventDefault(); emit("tab-cycle", e.shiftKey ? -1 : 1); }
     else if (e.key === "Escape") { if (S.crop) { S.crop = null; $("se-cropbar").hidden = true; draw(); } else emit("shot-library"); }
@@ -393,6 +443,9 @@
     else if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); redo(); }
     else if ((e.ctrlKey || e.metaKey) && k === "0") { e.preventDefault(); S.fit = true; applyZoom(); }
+    else if ((e.ctrlKey || e.metaKey) && k === "1") { e.preventDefault(); zoomTo(1); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=")) { e.preventDefault(); zoomTo(stepScale(1)); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === "-" || e.key === "_")) { e.preventDefault(); zoomTo(stepScale(-1)); }
     else if ((e.ctrlKey || e.metaKey) && k === "c") { e.preventDefault(); copy(); }
     else if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); save(e.shiftKey); }
     else if (!e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -402,6 +455,7 @@
   }, true);
   window.addEventListener("resize", () => { applyZoom(); draw(); });
   $("se-zoom").onclick = () => { if (S) { S.fit = true; applyZoom(); } };
+  $("se-zoom").ondblclick = () => { if (S) zoomTo(1); };
   window.shotEd = { open, activate, hide, close: closeTab, thumb: tabThumb, hidden: () => root.hidden, get active() { return S; } };
   window.openShot = (p) => open(p);
 })();

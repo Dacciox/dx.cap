@@ -342,8 +342,8 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #se-cols { display: flex; gap: 7px; align-items: center; }
 #se-cols i { width: 20px; height: 20px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); border: 2px solid var(--panel); cursor: pointer; }
 #se-cols i.on { box-shadow: 0 0 0 2px var(--text); }
-#se-stage { position: relative; min-height: 0; min-width: 0; background: #121214 repeating-conic-gradient(#18181a 0 25%, transparent 0 50%) 0 0 / 16px 16px; border: 1px solid var(--line); border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: auto; }
-#se-cv { flex: none; margin: auto; box-shadow: 0 8px 30px rgba(0,0,0,.6); cursor: crosshair; touch-action: none; }
+#se-stage { position: relative; min-height: 0; min-width: 0; background: #121214 repeating-conic-gradient(#18181a 0 25%, transparent 0 50%) 0 0 / 16px 16px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+#se-cv { position: absolute; left: 0; top: 0; box-shadow: 0 8px 30px rgba(0,0,0,.6); cursor: crosshair; touch-action: none; }
 #se-tip { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.65); color: var(--muted); font-size: 12px; padding: 3px 9px; border-radius: 4px; pointer-events: none; }
 #se-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 #se-top .kseg button { height: 30px; }
@@ -359,3 +359,5 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #gen-settings { display: flex; align-items: center; padding: 0 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .dlg .sect { margin: 12px 0 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
 .dlg .sect:first-child { margin-top: 4px; }
+#se-stage.spacepan #se-cv, #se-stage.spacepan { cursor: grab !important; }
+#se-stage.panning, #se-stage.panning #se-cv { cursor: grabbing !important; }
