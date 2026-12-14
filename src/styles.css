@@ -355,6 +355,6 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 #pseg .s.err i { background: linear-gradient(90deg, #a62d30, #ed4245 70%, #ff7a7c); }
 #pseg .s.run i { background: linear-gradient(90deg, #24887e, #3dbfb2 55%, #8ef0e4); box-shadow: 0 0 14px rgba(61,191,178,.55); }
 #export-btn small { font-size: 10px; letter-spacing: 0; text-transform: none; font-weight: 400; opacity: .75; }
-#rp-custom { width: 70px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 4px 8px; height: 30px; outline: none; }
-#rp-custom:focus, #rp-monitor:focus { border-color: var(--accent); }
+.rp-len-in { width: 62px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 4px 8px; height: 30px; outline: none; }
+.rp-len-in:focus, #rp-monitor:focus { border-color: var(--accent); }
 #rp-monitor { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 4px 8px; height: 30px; outline: none; max-width: 240px; }

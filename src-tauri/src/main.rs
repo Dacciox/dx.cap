@@ -322,18 +322,6 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        let app = app.clone();
-                        std::thread::spawn(move || {
-                            let _ = replay::save(&app, None);
-                        });
-                    }
-                })
-                .build(),
-        )
         .manage(Runner::default())
         .manage(replay::Replay::default())
         .setup(|app| {
