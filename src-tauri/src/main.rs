@@ -295,8 +295,9 @@ async fn replay_save(app: AppHandle) -> Result<replay::Saved, String> {
 }
 
 /// Clicked in the "replay saved" toast: bring the editor forward with that clip open.
+/// async on purpose: building the editor window from a sync command deadlocks on Windows (white, frozen window).
 #[tauri::command]
-fn open_clip(app: AppHandle, path: String) {
+async fn open_clip(app: AppHandle, path: String) {
     open_in_main(&app, path);
     if let Some(t) = app.get_webview_window("toast") {
         let _ = t.close();
