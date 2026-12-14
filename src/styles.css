@@ -267,6 +267,11 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 .kseg button:first-child { border-radius: 3px 0 0 3px; margin: 0; }
 .kseg button:last-child { border-radius: 0 3px 3px 0; }
 .panel .kseg button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.clip .th .ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #5c6b69;
+  background: linear-gradient(160deg, #1d2524, #141616); }
+.clip .th .tx { position: absolute; inset: 0; margin: 0; padding: 26px 10px 8px; background: #161618; color: #aeb0b5; font: 10px/1.45 "Azeret Mono", Consolas, monospace;
+  letter-spacing: -.03em; overflow: hidden; white-space: pre; }
+.clip .th .tx:empty::before { content: "(empty)"; color: #5c5c61; }
 .clip .rp-tag.shot { background: #e8e8ea; color: #1c1c1e; }
 .clip .rp-tag { position: absolute; left: 5px; top: 5px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 3px; letter-spacing: .04em; }
 .clip.rp { border-color: #2e6a64; }

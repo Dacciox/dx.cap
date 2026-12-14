@@ -10,6 +10,8 @@ use std::time::UNIX_EPOCH;
 
 pub const VIDEO_EXT: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
+pub const AUDIO_EXT: &[&str] = &["mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff"];
+pub const TEXT_EXT: &[&str] = &["txt", "md", "log", "srt", "csv", "json"];
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 3000;
 
@@ -19,7 +21,7 @@ pub struct Entry {
     pub name: String,
     /// Subfolder relative to the library root ("" for the root itself).
     pub folder: String,
-    /// "video" or "image".
+    /// "video", "image", "audio" or "text".
     pub kind: &'static str,
     pub size_bytes: u64,
     /// Modified time, ms since the epoch.
@@ -41,11 +43,29 @@ pub fn is_image(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn is_video(p: &Path) -> bool {
+fn has_ext(p: &Path, list: &[&str]) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
-        .map(|e| VIDEO_EXT.contains(&e.to_ascii_lowercase().as_str()))
+        .map(|e| list.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
+}
+
+pub fn is_audio(p: &Path) -> bool {
+    has_ext(p, AUDIO_EXT)
+}
+
+fn kind_of(p: &Path) -> Option<&'static str> {
+    if has_ext(p, VIDEO_EXT) {
+        Some("video")
+    } else if is_image(p) {
+        Some("image")
+    } else if is_audio(p) {
+        Some("audio")
+    } else if has_ext(p, TEXT_EXT) {
+        Some("text")
+    } else {
+        None
+    }
 }
 
 /// All videos under `root` (subfolders included), newest first.
@@ -66,14 +86,14 @@ pub fn list(root: &str) -> Result<Vec<Entry>, String> {
                 if depth < MAX_DEPTH && !name.starts_with('.') && !name.starts_with('$') {
                     stack.push((p, depth + 1));
                 }
-            } else if ft.is_file() && (is_video(&p) || is_image(&p)) && !name.contains("cliptrim-") {
+            } else if ft.is_file() && kind_of(&p).is_some() && !name.contains("cliptrim-") {
                 let Ok(md) = e.metadata() else { continue };
                 let folder = p
                     .parent()
                     .and_then(|d| d.strip_prefix(&root).ok())
                     .map(|d| d.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                out.push(Entry { path: p.to_string_lossy().into_owned(), name, folder, kind: if is_image(&p) { "image" } else { "video" }, size_bytes: md.len(), mtime: mtime_ms(&md) });
+                out.push(Entry { path: p.to_string_lossy().into_owned(), name, folder, kind: kind_of(&p).unwrap_or("video"), size_bytes: md.len(), mtime: mtime_ms(&md) });
             }
         }
     }
@@ -129,7 +149,7 @@ pub fn thumbnail(path: &str) -> Result<Thumb, String> {
         return Ok(Thumb { path: jpg.exists().then(|| jpg.to_string_lossy().into_owned()), duration });
     }
     let mut duration = None;
-    let starts: &[&str] = if is_image(Path::new(path)) { &["0"] } else { &["1", "0"] };
+    let starts: &[&str] = if is_image(Path::new(path)) || is_audio(Path::new(path)) { &["0"] } else { &["1", "0"] };
     for &ss in starts {
         let out = command()
             .args(["-y", "-v", "info", "-ss", ss, "-i", path, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "5"])
@@ -146,6 +166,23 @@ pub fn thumbnail(path: &str) -> Result<Thumb, String> {
     }
     let _ = std::fs::write(&info, duration.map(|d| d.to_string()).unwrap_or_default());
     Ok(Thumb { path: jpg.exists().then(|| jpg.to_string_lossy().into_owned()), duration })
+}
+
+/// The first few lines of a text file, for the card preview.
+pub fn text_preview(path: &str) -> Result<String, String> {
+    use std::io::Read;
+    let mut buf = vec![0u8; 4096];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).map_err(|e| e.to_string())?;
+    buf.truncate(n);
+    let text = String::from_utf8_lossy(&buf);
+    let text = text.trim_start_matches('\u{feff}');
+    Ok(text
+        .lines()
+        .map(|l| l.trim_end().chars().take(48).collect::<String>())
+        .filter(|l| !l.is_empty())
+        .take(9)
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 #[cfg(test)]
@@ -166,7 +203,8 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         let mut names: Vec<_> = l.iter().map(|e| e.name.as_str()).collect();
         names.sort();
-        assert_eq!(names, ["new.MKV", "old.mp4", "shot.PNG"]);
+        assert_eq!(names, ["new.MKV", "notes.txt", "old.mp4", "shot.PNG"]);
+        assert_eq!(l.iter().find(|e| e.name == "notes.txt").unwrap().kind, "text");
         assert_eq!(l.iter().find(|e| e.name == "shot.PNG").unwrap().kind, "image");
         assert_eq!(l.iter().find(|e| e.name == "new.MKV").unwrap().folder, "Game A");
         assert_eq!(l.iter().find(|e| e.name == "old.mp4").unwrap().folder, "");
@@ -184,6 +222,14 @@ mod tests {
         let t2 = thumbnail(src.to_str().unwrap()).unwrap(); // cached
         assert_eq!(t.path, t2.path);
         println!("{:?}", t2);
+    }
+
+    #[test]
+    fn text_preview_lines() {
+        let p = std::env::temp_dir().join("cliptrim-txtprev.txt");
+        std::fs::write(&p, "\u{feff}hello\n\n  world  \n").unwrap();
+        assert_eq!(text_preview(p.to_str().unwrap()).unwrap(), "hello\n  world");
+        std::fs::remove_file(&p).unwrap();
     }
 
     #[test]

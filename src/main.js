@@ -52,6 +52,7 @@ const totalLen = () => state.cuts.reduce((t, c) => t + (c.b - c.a), 0);
 // ------------------------------------------------------------ loading
 const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "bmp"];
 const IMAGE_RE = new RegExp(`\\.(${IMAGE_EXT.join("|")})$`, "i");
+const PLAIN_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff|txt|md|log|srt|csv|json)$/i;
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
 // The file dialogs start in the library's folder (or the sub-folder picked in its filter).
@@ -78,6 +79,10 @@ async function openMany(paths) {
   let first = null;
   for (const p of paths) {
     let e;
+    if (PLAIN_RE.test(p)) {
+      invoke("open_path", { path: p }); // audio and text: the default app for the file
+      continue;
+    }
     if (IMAGE_RE.test(p)) {
       const t = await window.shotEd.open(p, { show: false });
       e = t && entryOfShot(t);
@@ -1612,7 +1617,7 @@ function renderFolderSelect() {
   sel.value = subs.includes(cur) ? cur : "*";
 }
 
-const lib_kind_noun = () => (lib.kind === "image" ? "screenshot" : lib.kind === "video" ? "video" : "item");
+const lib_kind_noun = () => ({ image: "screenshot", video: "video", audio: "audio file", text: "text file" })[lib.kind] || "item";
 function countLabel() {
   const total = lib.all.length;
   const n = lib.shown.length;
@@ -1623,11 +1628,15 @@ function countLabel() {
 function filterLibrary() {
   const q = $("lib-search").value.trim().toLowerCase();
   const sub = $("lib-folder").hidden ? "*" : $("lib-folder").value;
-  const hasImages = lib.all.some((e) => e.kind === "image");
-  $("lib-kind").hidden = !hasImages;
-  if (!hasImages) lib.kind = "all";
-  for (const b of $("lib-kind").children) b.classList.toggle("active", b.dataset.k === lib.kind);
-  lib.shown = lib.all.filter((e) => (lib.kind === "all" || e.kind === (lib.kind === "video" ? "video" : "image")) && (sub === "*" || e.folder === sub) && (!q || e.name.toLowerCase().includes(q)));
+  // Tabs only for the kinds that are in the folder; none at all when it's just videos.
+  const kinds = new Set(lib.all.map((e) => e.kind));
+  $("lib-kind").hidden = kinds.size < 2;
+  if (kinds.size < 2 || (lib.kind !== "all" && !kinds.has(lib.kind))) lib.kind = "all";
+  for (const b of $("lib-kind").children) {
+    b.hidden = b.dataset.k !== "all" && !kinds.has(b.dataset.k);
+    b.classList.toggle("active", b.dataset.k === lib.kind);
+  }
+  lib.shown = lib.all.filter((e) => (lib.kind === "all" || e.kind === lib.kind) && (sub === "*" || e.folder === sub) && (!q || e.name.toLowerCase().includes(q)));
   $("lib-count").textContent = countLabel();
   const grid = $("lib-grid");
   grid.innerHTML = "";
@@ -1661,7 +1670,11 @@ function renderMoreClips() {
     c.title = e.path;
     c.dataset.path = e.path;
     c.dataset.key = `${e.path}|${e.mtime}`;
-    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span>${e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : e.name.startsWith("Region ") ? '<span class="rp-tag">REGION</span>' : isShot ? '<span class="rp-tag shot">SHOT</span>' : ""}</div>
+    c.dataset.kind = e.kind;
+    const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : e.kind === "text" ? '<pre class="tx"></pre>' : "";
+    const tag = e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : e.name.startsWith("Region ") ? '<span class="rp-tag">REGION</span>'
+      : isShot ? '<span class="rp-tag shot">SHOT</span>' : e.kind === "audio" ? '<span class="rp-tag shot">AUDIO</span>' : e.kind === "text" ? '<span class="rp-tag shot">TEXT</span>' : "";
+    c.innerHTML = `<div class="th">${ph}<img alt="" /><span class="d num"></span>${tag}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
         e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
@@ -1690,6 +1703,7 @@ function renderMoreClips() {
     const cached = lib.thumbs.get(c.dataset.key);
     if (cached) {
       if (cached.duration) c.querySelector(".d").textContent = fmtShort(cached.duration);
+      if (cached.text != null) c.querySelector(".tx").textContent = cached.text;
       if (cached.url) {
         const img = c.querySelector("img");
         img.classList.add("ok");
@@ -1868,11 +1882,22 @@ function queueThumb(card) {
   pumpThumbs();
 }
 
+const ICON_AUDIO = '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>';
 function pumpThumbs() {
   while (lib.running < 3 && lib.queue.length) {
     const card = lib.queue.shift();
     if (!card.isConnected) continue;
     lib.running++;
+    if (card.dataset.kind === "text") {
+      invoke("text_preview", { path: card.dataset.path })
+        .then((text) => {
+          card.querySelector(".tx").textContent = text;
+          if (card.dataset.key) lib.thumbs.set(card.dataset.key, { url: "", text });
+        })
+        .catch(() => {})
+        .finally(() => { lib.running--; pumpThumbs(); });
+      continue;
+    }
     invoke("thumbnail", { path: card.dataset.path })
       .then((t) => {
         if (card.dataset.key) lib.thumbs.set(card.dataset.key, { url: t.path ? convertFileSrc(t.path) : "", duration: t.duration });
