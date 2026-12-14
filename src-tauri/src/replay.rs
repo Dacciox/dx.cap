@@ -791,7 +791,7 @@ mod hook {
     use super::*;
     use std::sync::OnceLock;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MapVirtualKeyW};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     /// A key is matched by what it is, not by the character it types, so it works on any
@@ -991,6 +991,7 @@ mod hook {
             match HOOK_STATE.load(Ordering::SeqCst) {
                 1 => {
                     CAPTURE.store(true, Ordering::SeqCst);
+                    poll_capture();
                     return true;
                 }
                 2 => return false,
@@ -999,6 +1000,65 @@ mod hook {
         }
         false
     }
+    fn vk_name(vk: u32) -> String {
+        let oem = match vk {
+            0xBA => "OEM_1", 0xBB => "OEM_PLUS", 0xBC => "OEM_COMMA", 0xBD => "OEM_MINUS", 0xBE => "OEM_PERIOD",
+            0xBF => "OEM_2", 0xC0 => "OEM_3", 0xDB => "OEM_4", 0xDC => "OEM_5", 0xDD => "OEM_6", 0xDE => "OEM_7",
+            0xDF => "OEM_8", 0xE2 => "OEM_102",
+            0x20 => "Space", 0x09 => "Tab", 0x0D => "Enter", 0x2D => "Insert", 0x2E => "Delete", 0x24 => "Home",
+            0x23 => "End", 0x21 => "PageUp", 0x22 => "PageDown", 0x26 => "ArrowUp", 0x28 => "ArrowDown",
+            0x25 => "ArrowLeft", 0x27 => "ArrowRight", 0x6B => "NumpadAdd", 0x6D => "NumpadSubtract",
+            0x6A => "NumpadMultiply", 0x6F => "NumpadDivide", 0x6E => "NumpadDecimal",
+            _ => "",
+        };
+        if !oem.is_empty() {
+            return oem.to_string();
+        }
+        match vk {
+            0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
+            0x60..=0x69 => format!("Numpad{}", vk - 0x60),
+            0x70..=0x87 => format!("F{}", vk - 0x6F),
+            _ => format!("VK:0x{:X}", vk),
+        }
+    }
+
+    /// Second capture path, independent of hook callbacks and of the page: poll which key is
+    /// physically down. Some keys (dead keys) never reach the page, and this still sees them.
+    fn poll_capture() {
+        let Some(app) = APP.get().cloned() else { return };
+        std::thread::spawn(move || unsafe {
+            let started = Instant::now();
+            let any_down = || (0x08u32..=0xFE).any(|v| !matches!(v, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) && held(v as i32));
+            while any_down() && started.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(20)); // wait for the click on "Change" to settle
+            }
+            while CAPTURE.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(30) {
+                for vk in 0x08u32..=0xFE {
+                    if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) || !held(vk as i32) {
+                        continue;
+                    }
+                    if !CAPTURE.swap(false, Ordering::SeqCst) {
+                        return; // the hook got there first
+                    }
+                    let mut parts: Vec<String> = Vec::new();
+                    if held(0x11) { parts.push("Ctrl".into()); }
+                    if held(0x12) { parts.push("Alt".into()); }
+                    if held(0x10) { parts.push("Shift".into()); }
+                    let hotkey = if vk == 0x1B {
+                        String::new()
+                    } else {
+                        parts.push(vk_name(vk));
+                        parts.join("+")
+                    };
+                    let scan = MapVirtualKeyW(vk, 0);
+                    let _ = app.emit("replay-key", serde_json::json!({ "hotkey": hotkey, "vk": vk, "scan": scan, "ext": false }));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+    }
+
     pub fn cancel_capture() {
         CAPTURE.store(false, Ordering::SeqCst);
     }
