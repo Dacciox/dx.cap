@@ -468,28 +468,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "clip-trimmer"
-version = "0.6.3"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "clipboard-win",
- "png 0.17.16",
- "regex",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "wasapi",
- "windows",
- "windows-sys 0.61.2",
- "winreg",
-]
-
-[[package]]
 name = "clipboard-win"
 version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -841,6 +819,28 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "dxcap"
+version = "0.6.4"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "clipboard-win",
+ "png 0.17.16",
+ "regex",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "wasapi",
+ "windows",
+ "windows-sys 0.61.2",
+ "winreg",
+]
 
 [[package]]
 name = "dyn-clone"

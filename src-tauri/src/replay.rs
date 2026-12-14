@@ -699,7 +699,7 @@ fn show_toast(app: &AppHandle, q: String) {
         y = pos.y + 24.0;
     }
     let win = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App(format!("toast.html{q}").into()))
-        .title("Clip Trimmer")
+        .title("dx.cap")
         .inner_size(w, h)
         .position(x, y)
         .decorations(false)
@@ -731,7 +731,7 @@ mod win {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     const IGNORED_EXE: &[&str] = &[
-        "explorer", "clip-trimmer", "applicationframehost", "searchhost", "startmenuexperiencehost", "shellexperiencehost",
+        "explorer", "clip-trimmer", "dxcap", "applicationframehost", "searchhost", "startmenuexperiencehost", "shellexperiencehost",
         "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpv", "discord", "spotify", "obs64", "obs32", "taskmgr", "lockapp",
     ];
 

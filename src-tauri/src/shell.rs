@@ -1,4 +1,4 @@
-//! "Open with Clip Trimmer" in Explorer's right-click menu.
+//! "Open with dx.cap" in Explorer's right-click menu.
 //! Written under HKCU (no admin) and pointing at wherever the exe lives now,
 //! so it works for the portable build. Re-enable after moving the exe.
 
@@ -58,7 +58,7 @@ mod imp {
             let path = key_path(ext);
             if enable {
                 let (k, _) = hkcu.create_subkey(&path).map_err(|e| e.to_string())?;
-                k.set_value("", &"Open with Clip Trimmer").map_err(|e| e.to_string())?;
+                k.set_value("", &"Open with dx.cap").map_err(|e| e.to_string())?;
                 k.set_value("Icon", &format!("\"{exe}\",0")).map_err(|e| e.to_string())?;
                 let (c, _) = k.create_subkey("command").map_err(|e| e.to_string())?;
                 c.set_value("", &command_for(&exe)).map_err(|e| e.to_string())?;

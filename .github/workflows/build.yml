@@ -55,15 +55,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory portable | Out-Null
-          Copy-Item src-tauri/target/release/clip-trimmer.exe "portable/Clip Trimmer.exe"
+          Copy-Item src-tauri/target/release/dxcap.exe portable/dxcap.exe
           Copy-Item src-tauri/target/release/ffmpeg.exe portable/
           if (Test-Path FFMPEG-LICENSE.txt) { Copy-Item FFMPEG-LICENSE.txt portable/ }
-          Compress-Archive portable/* ClipTrimmer-v${{ steps.ver.outputs.version }}-portable-win64.zip
+          Compress-Archive portable/* dxcap-v${{ steps.ver.outputs.version }}-portable-win64.zip
 
       # The artifact download is already a zip, so upload the folder itself.
       - uses: actions/upload-artifact@v4
         with:
-          name: ClipTrimmer-portable-win64
+          name: dxcap-portable-win64
           path: portable/
 
       # Each new version in tauri.conf.json becomes a GitHub Release (tag vX.Y.Z).
@@ -73,8 +73,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          name: Clip Trimmer v${{ steps.ver.outputs.version }}
+          name: dx.cap v${{ steps.ver.outputs.version }}
           target_commitish: ${{ github.sha }}
           body: |
-            Portable build. Unzip anywhere and run `Clip Trimmer.exe` (keep `ffmpeg.exe` next to it).
-          files: ClipTrimmer-v${{ steps.ver.outputs.version }}-portable-win64.zip
+            Portable build. Unzip anywhere and run `dxcap.exe` (keep `ffmpeg.exe` next to it).
+          files: dxcap-v${{ steps.ver.outputs.version }}-portable-win64.zip

@@ -346,7 +346,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let save = MenuItem::with_id(app, "save", "Save last 2 min", false, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Turn instant replay on", true, None::<&str>)?;
     let folder = MenuItem::with_id(app, "folder", "Open clips folder", true, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Open Clip Trimmer", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open dx.cap", true, None::<&str>)?;
     let shot = MenuItem::with_id(app, "shot", "Screenshot region        Print Screen", true, None::<&str>)?;
     let rec = MenuItem::with_id(app, "rec", "Record region          Shift+Print Screen", true, None::<&str>)?;
     let shot_full = MenuItem::with_id(app, "shotfull", "Screenshot all screens   Ctrl+Print Screen", true, None::<&str>)?;
@@ -357,7 +357,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let sep3 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&shot, &shot_full, &rec, &sep0, &status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
     let mut tray = TrayIconBuilder::new()
-        .tooltip("Clip Trimmer")
+        .tooltip("dx.cap")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -436,7 +436,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, read_image, save_image, capture::snip_finish, capture::snip_cancel])
         .build(tauri::generate_context!())
-        .expect("error while building Clip Trimmer");
+        .expect("error while building dx.cap");
     app.run(|app, event| match event {
         // Closing the window with instant replay on keeps the app alive in the tray, with no editor loaded.
         tauri::RunEvent::ExitRequested { code: None, api, .. } => {

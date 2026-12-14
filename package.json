@@ -1,7 +1,7 @@
 {
-  "name": "clip-trimmer",
+  "name": "dxcap",
   "private": true,
-  "version": "0.6.3",
+  "version": "0.6.4",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

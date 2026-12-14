@@ -1,4 +1,4 @@
-# Clip Trimmer
+# dx.cap
 
 A small Windows app for two jobs: **cut a clip** and **shrink it to a target size** (Discord's 10/20/50/500 MB limits, or any custom size).
 
@@ -40,9 +40,9 @@ Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-
 
 ## Download
 
-Grab the latest zip from **Releases**. Every version bump in `src-tauri/tauri.conf.json` pushed to `main` publishes a new release automatically (other pushes still leave a test build under **Actions**). Unzip it anywhere and run `Clip Trimmer.exe` (keep `ffmpeg.exe` next to it).
+Grab the latest zip from **Releases**. Every version bump in `src-tauri/tauri.conf.json` pushed to `main` publishes a new release automatically (other pushes still leave a test build under **Actions**). Unzip it anywhere and run `dxcap.exe` (keep `ffmpeg.exe` next to it).
 
-### Right-click "Open with Clip Trimmer"
+### Right-click "Open with dx.cap"
 
 Tick the checkbox on the start screen. It adds the entry for common video types under your user account (no admin), pointing at wherever the exe is right now. If you move the folder, tick it again. On Windows 11 it's under "Show more options". You can also drag a video onto the exe.
 

@@ -1,5 +1,5 @@
 @echo off
-title Clip Trimmer (dev)
+title dx.cap (dev)
 cd /d "%~dp0"
 echo Getting the latest changes...
 git pull --ff-only
