@@ -54,9 +54,17 @@ const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "bmp"];
 const IMAGE_RE = new RegExp(`\\.(${IMAGE_EXT.join("|")})$`, "i");
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
+// The file dialogs start in the library's folder (or the sub-folder picked in its filter).
+function libStartDir() {
+  if (!lib.root) return undefined;
+  const sub = $("lib-folder").hidden ? "*" : $("lib-folder").value;
+  if (!sub || sub === "*") return lib.root;
+  return lib.root.replace(/[\\/]+$/, "") + (lib.root.includes("\\") ? "\\" : "/") + sub;
+}
+
 async function pickFile() {
   if (state.busy) return;
-  const sel = await open({ multiple: true, filters: [
+  const sel = await open({ multiple: true, defaultPath: libStartDir(), filters: [
     { name: "Videos and images", extensions: [...VIDEO_EXT, ...IMAGE_EXT] },
     { name: "Videos", extensions: VIDEO_EXT },
     { name: "Images", extensions: IMAGE_EXT },
