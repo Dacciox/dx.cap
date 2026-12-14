@@ -1282,9 +1282,7 @@ function leaveAdd() {
   if (!state.probe) return;
   app.classList.remove("empty", "adding");
 }
-$("clips-add").onclick = enterAdd;
-$("clips-add2").onclick = enterAdd;
-$("clips-pick").onclick = pickFile;
+$("clips-pick").onclick = enterAdd;
 $("back-btn").onclick = leaveAdd;
 $("apply-all").onclick = () => {
   saveCurrent();
