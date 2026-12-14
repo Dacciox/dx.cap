@@ -1793,8 +1793,8 @@ function renderMoreClips() {
     c.dataset.key = `${e.path}|${e.mtime}`;
     c.dataset.kind = e.kind;
     const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : (e.kind === "doc" && TEXTY_RE.test(e.path)) ? '<pre class="tx"></pre>' : e.kind === "doc" ? `<div class="ph doc"><b>${escapeHtml(extOf(e.path))}</b>${ICON_DOC}</div>` : "";
-    const special = e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : "";
-    // Every card says what it is: VIDEO (white, like SHOT), with the REPLAY / REGION marker next to it for recordings.
+    const special = e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : ""; // CLIP: exported from the editor (default name "<name>_clip")
+    // Every card says what it is: VIDEO (white, like SHOT), with the REPLAY / REGION / CLIP marker next to it for recordings.
     const tag = e.kind === "video"
       ? `<span class="rp-tags"><span class="rp-tag shot">VIDEO</span>${special ? `<span class="rp-tag">${special}</span>` : ""}</span>`
       : isShot ? '<span class="rp-tag shot">SHOT</span>' : e.kind === "audio" ? '<span class="rp-tag shot">AUDIO</span>' : e.kind === "doc" ? `<span class="rp-tag shot">${escapeHtml(extOf(e.path))}</span>` : "";
