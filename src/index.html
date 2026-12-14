@@ -168,6 +168,8 @@
             <input id="rp-len-min" class="rp-len-in" type="number" min="0" max="15" step="1" /> <span class="dim">min</span> <input id="rp-len-sec" class="rp-len-in" type="number" min="0" max="59" step="1" /> <span class="dim">sec</span></div>
           <div class="row"><div class="l">Save hotkey<small>Works while a game is focused, and any key can be used, including dead keys like ´</small></div>
             <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
+          <div class="row"><div class="l">Or type a key<small id="rp-hk-diag">A key name like Equal, OEM_6, or a raw code: VK:0xDD or SC:0x0D. Add Ctrl+, Alt+ or Shift+ in front</small></div>
+            <input id="rp-hk-manual" class="rp-len-in" style="width:150px" placeholder="e.g. OEM_6" /></div>
           <div class="row"><div class="l">Hide the hotkey from the game<small>Stops the key reaching the game and other apps, so it can't type a dead-key accent. Turn off if another app (like NVIDIA) should still get it</small></div>
             <label class="rp-sw"><input type="checkbox" id="rp-block" /><span></span></label></div>
           <div class="row"><div class="l">Quality<small>Uses your GPU encoder when there is one</small></div>

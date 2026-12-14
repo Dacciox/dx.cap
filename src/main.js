@@ -1900,14 +1900,27 @@ function finishKey(hotkey) {
   $("rp-hotkey").classList.remove("listening");
   syncDialog();
 }
+$("rp-hk-manual").onchange = async (e) => {
+  const t = e.target.value.trim();
+  if (!t) return;
+  const ok = await invoke("replay_hotkey_valid", { text: t.split("+").pop() }).catch(() => false);
+  $("rp-hk-diag").textContent = ok ? "Set." : "Not a key name I know. Try OEM_6, VK:0xDD or SC:0x0D.";
+  if (ok) { rp.draft.hotkey = t; e.target.value = ""; syncDialog(); }
+};
 $("rp-hk-change").onclick = () => {
+  $("rp-hk-diag").textContent = "";
   rp.listening = true;
   $("rp-hotkey").textContent = "Press a key…";
   $("rp-hotkey").classList.add("listening");
   // The system-wide hook can read any key, even dead keys. The page's own key events below are the fallback.
   invoke("replay_capture_key", { on: true }).catch(() => {});
 };
-listen("replay-key", ({ payload }) => { if (rp.listening) finishKey(payload); });
+listen("replay-key", ({ payload }) => {
+  if (!rp.listening) return;
+  const hex = (n) => "0x" + n.toString(16).toUpperCase().padStart(2, "0");
+  $("rp-hk-diag").textContent = `Last key seen: vk ${hex(payload.vk)} · scan ${hex(payload.scan)}${payload.ext ? " (extended)" : ""}`;
+  finishKey(payload.hotkey);
+});
 window.addEventListener("keydown", (e) => {
   if (!rp.listening) return;
   e.preventDefault();
