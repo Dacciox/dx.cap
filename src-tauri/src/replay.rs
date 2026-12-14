@@ -254,15 +254,39 @@ pub(crate) fn encoder_args(kbps: u32) -> Vec<String> {
     v
 }
 
+static USE_GDI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn ffmpeg_log() -> PathBuf {
+    std::env::temp_dir().join("cliptrimmer-replay-ffmpeg.log")
+}
+
+/// The last line FFmpeg printed before it died (empty if none).
+fn ffmpeg_error() -> String {
+    let t = std::fs::read_to_string(ffmpeg_log()).unwrap_or_default();
+    t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(160).collect()
+}
+
 fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u16) -> Result<Child, String> {
     let (max_h, fps, kbps) = scale_for(&cfg.quality);
     let mut c = ffmpeg::command();
     // Desktop Duplication (ddagrab) instead of gdigrab: no cursor flicker, and it sees fullscreen games.
+    let gdi = USE_GDI.load(std::sync::atomic::Ordering::SeqCst);
     let idx = output_index(cfg, target);
-    c.args(["-loglevel", "error", "-f", "lavfi", "-i", &format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse=0")]);
+    if gdi {
+        // Fallback when Desktop Duplication is busy (another app holds it): classic GDI capture of that monitor.
+        let (l, t, r, b) = output_rect(cfg, target);
+        c.args(["-loglevel", "error", "-f", "gdigrab", "-framerate", &fps.to_string(), "-draw_mouse", "0"]);
+        if r > l && b > t {
+            c.args(["-offset_x", &l.to_string(), "-offset_y", &t.to_string(), "-video_size", &format!("{}x{}", r - l, b - t)]);
+        }
+        c.args(["-i", "desktop"]);
+    } else {
+        c.args(["-loglevel", "error", "-f", "lavfi", "-i", &format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse=0")]);
+    }
     c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{audio_port}")]);
     // Even dimensions are required by the encoders; cap the height if asked to.
-    let vf = if max_h > 0 { format!("hwdownload,format=bgra,scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { "hwdownload,format=bgra,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12".into() };
+    let dl = if gdi { "format=bgra," } else { "hwdownload,format=bgra," };
+    let vf = if max_h > 0 { format!("{dl}scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { format!("{dl}scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12") };
     c.args(["-map", "0:v", "-map", "1:a", "-vf", &vf, "-af", "aresample=async=1"]);
     c.args(encoder_args(kbps));
     c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &format!("expr:gte(t,n_forced*{SEG_SECS})")]);
@@ -271,7 +295,9 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u
     // Without this the segment being written stays at 0 bytes until it closes, so a save would miss the last <=2 s.
     c.args(["-segment_format_options", "flush_packets=1"]);
     c.arg(dir.join("seg_%05d.ts"));
-    c.stdout(Stdio::null()).stderr(Stdio::null());
+    // FFmpeg's complaints go to a small file so a failed start can say why (see ffmpeg_error).
+    let err = std::fs::File::create(ffmpeg_log()).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+    c.stdout(Stdio::null()).stderr(err);
     c.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))
 }
 
@@ -395,10 +421,16 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 
         if ended_by_exit && started.elapsed() < Duration::from_secs(8) {
             // FFmpeg died right away: capture is probably blocked (anti-cheat, protected window).
+            if ffmpeg_error().to_lowercase().contains("busy") && !USE_GDI.swap(true, Ordering::SeqCst) {
+                log("Desktop Duplication busy: switching replay to GDI capture");
+            }
             fails.push(Instant::now());
             fails.retain(|t| t.elapsed() < Duration::from_secs(60));
             if fails.len() >= 3 {
-                set_status(&app, "blocked", &name, 0, "Capture failed. The game may block screen capture (anti-cheat), or use exclusive fullscreen. Try borderless windowed.");
+                let why = ffmpeg_error();
+                log(&format!("replay capture failed: {why}"));
+                let msg = if why.is_empty() { String::new() } else { format!(" FFmpeg said: {why}") };
+                set_status(&app, "blocked", &name, 0, &format!("Capture failed. The game may block screen capture (anti-cheat), or use exclusive fullscreen. Try borderless windowed.{msg}"));
                 sleep_until_ok = Instant::now() + Duration::from_secs(15);
                 fails.clear();
             } else {
@@ -556,6 +588,20 @@ fn output_index(cfg: &Config, target: Option<&Target>) -> u32 {
         }
     }
     list.iter().find(|m| m.primary).map(|m| m.idx).unwrap_or(0)
+}
+
+/// Desktop rectangle of the monitor being recorded (same choice as `output_index`).
+fn output_rect(cfg: &Config, target: Option<&Target>) -> (i32, i32, i32, i32) {
+    if let Some(t) = target {
+        return t.monitor;
+    }
+    let list = monitors();
+    if !cfg.monitor.is_empty() {
+        if let Some(m) = list.iter().find(|m| m.id == cfg.monitor) {
+            return m.rect;
+        }
+    }
+    list.iter().find(|m| m.primary).map(|m| m.rect).unwrap_or((0, 0, 0, 0))
 }
 
 // ---------------------------------------------------------------- saving

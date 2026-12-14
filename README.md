@@ -42,9 +42,18 @@ Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-
 
 Grab the latest zip from **Releases**. Every version bump in `src-tauri/tauri.conf.json` pushed to `main` publishes a new release automatically (other pushes still leave a test build under **Actions**). Unzip it anywhere and run `dxcap.exe` (keep `ffmpeg.exe` next to it).
 
+## Viewers (image, audio, video)
+
+Three small built-in viewers in one window, for the files you just want to look at or listen to. Double-click (or Enter) a library card, drop files on the app, or use Explorer. They run on their own too: `dxcap.exe --view <file>` opens only the viewer, without the editor.
+
+- **Images** (png, jpg, webp, bmp, gif, avif): ← / → through the other images in the folder, scroll wheel zooms toward the cursor, drag pans, Space or double-click toggles fit / 100%, **R** / **L** rotate (view only), Ctrl+C copies the file, **F** shows the image fullscreen with no controls.
+- **Audio** (mp3, flac, wav, ogg, opus, m4a, ...): one file plays alone with a visualizer and a waveform you can click to seek. The list button (or dropping a folder or several files) turns it into a playlist: click selects, double-click plays, **Del** or right-click removes entries from the list (never from the disk, and never the playing one). When one entry is left it goes back to single mode.
+- **Video**: Space plays and pauses, ← / → jump 5 s (Shift: 1 s), ↑ / ↓ volume, **M** mute, **S** snapshot (full-res PNG, same as the editor), **F** fullscreen. Files the built-in player can't decode (HEVC, some MKV/AVI) offer to open in the editor instead.
+- The flat app icon at the right end of the bar opens the file in the editor.
+
 ### Right-click "Open with dx.cap"
 
-Tick the checkbox on the start screen. It adds the entry for common video types under your user account (no admin), pointing at wherever the exe is right now. If you move the folder, tick it again. On Windows 11 it's under "Show more options". You can also drag a video onto the exe.
+Tick the checkbox on the start screen. It adds entries under your user account (no admin), pointing at wherever the exe is right now: "Open with dx.cap" (editor) for videos, "Play with dx.cap" / "View with dx.cap" (viewers) for videos, audio and images, and dx.cap in the **Open with** list for those types so you can also make it the default app. If you move the folder, tick it again. On Windows 11 the right-click entries are under "Show more options". You can also drag a video onto the exe.
 
 ## Develop (Windows)
 

@@ -7,6 +7,7 @@ mod library;
 mod record;
 mod replay;
 mod shell;
+mod viewer;
 
 use ffmpeg::{Job, Plan, Probe, Runner};
 use serde::Serialize;
@@ -206,6 +207,41 @@ fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
 #[tauri::command]
 fn cancel(runner: State<'_, Runner>) {
     runner.cancel();
+}
+
+// ---------------------------------------------------------------- viewers
+
+/// Open the built-in viewer (image, audio or video, by extension). Several audio files become a playlist.
+/// Must be async: building a window from a synchronous command runs on the main thread and deadlocks on Windows.
+#[tauri::command]
+async fn open_viewer(app: AppHandle, paths: Vec<String>) {
+    viewer::open(&app, paths);
+}
+
+/// What the viewer window was opened with.
+#[tauri::command]
+fn viewer_initial(window: tauri::WebviewWindow) -> Option<Vec<String>> {
+    viewer::take_pending(window.label())
+}
+
+#[tauri::command]
+async fn list_siblings(path: String) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || viewer::siblings(&path)).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn expand_audio(paths: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || viewer::expand_audio(paths)).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn audio_info(path: String) -> Result<viewer::AudioInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || viewer::audio_info(&path)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn audio_analyze(path: String) -> Result<viewer::Analysis, String> {
+    tauri::async_runtime::spawn_blocking(move || viewer::audio_analyze(&path)).await.map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------- instant replay
@@ -418,6 +454,10 @@ fn main() {
     let app = tauri::Builder::default()
         // Opening another clip from Explorer while the app is open reuses this window.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(path) = shell::view_arg(&args) {
+                viewer::open(app, vec![path]);
+                return;
+            }
             match shell::file_arg(&args) {
                 Some(path) => open_in_main(app, path),
                 None => show_main(app),
@@ -433,20 +473,39 @@ fn main() {
             let cfg = replay::load_config(&handle);
             replay::apply(&handle, cfg);
             capture::init(&handle);
+            // Started straight into a viewer ("Open with"): the editor window stays out of the way.
+            if let Some(path) = shell::view_arg(&std::env::args().collect::<Vec<_>>()) {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+                viewer::open(&handle, vec![path]);
+            }
             Ok(())
         })
         // Closing the editor quits unless replay is staying in the tray (a toast window could otherwise keep the app alive).
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
-                if window.label() == "main" {
-                    let cfg = window.app_handle().state::<replay::Replay>().config();
-                    if !(cfg.enabled && cfg.keep_in_tray) {
-                        window.app_handle().exit(0);
+                let app = window.app_handle();
+                let cfg = app.state::<replay::Replay>().config();
+                let stays = cfg.enabled && cfg.keep_in_tray;
+                match window.label() {
+                    "main" => {
+                        if !stays && !viewer::any_open(app, None) {
+                            app.exit(0);
+                        }
                     }
+                    // Closing a viewer that was opened on its own (no editor on screen) ends the app.
+                    l if viewer::is_viewer(l) => {
+                        let editor_shown = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+                        if !stays && !editor_shown && !viewer::any_open(app, Some(l)) {
+                            app.exit(0);
+                        }
+                    }
+                    _ => {}
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {
