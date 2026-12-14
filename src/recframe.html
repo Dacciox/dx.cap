@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>Recording</title>
+<link rel="stylesheet" href="styles.css" />
+<style>
+  html, body { background: transparent !important; overflow: hidden; margin: 0; height: 100%; }
+  #f { position: fixed; border: 3px dashed var(--danger); border-radius: 2px; box-sizing: border-box; }
+  #chip { position: fixed; left: 0; display: flex; align-items: center; gap: 8px; background: rgba(28,28,30,.96); border: 1px solid var(--line); border-radius: 5px; padding: 3px 10px; font-size: 12px; white-space: nowrap; }
+  #chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); animation: b 1.2s infinite; }
+  @keyframes b { 50% { opacity: .35; } }
+</style></head>
+<body><div id="f"></div><div id="chip"><i></i><span id="t" class="num">00:00</span><span class="dim">Shift+Print Screen to stop</span></div>
+<script>
+  const d = window.devicePixelRatio || 1;
+  const strip = 34 / d, bw = 3 / d;
+  const f = document.getElementById("f");
+  f.style.cssText += `left:0;top:0;right:0;bottom:${strip}px;border-width:${bw}px`;
+  const c = document.getElementById("chip");
+  c.style.top = (innerHeight - strip + 5 / d) + "px";
+  c.style.transform = `scale(${1 / d})`; c.style.transformOrigin = "0 0";
+  c.style.left = (4 / d) + "px";
+  const t0 = Date.now();
+  setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); document.getElementById("t").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }, 500);
+</script></body></html>

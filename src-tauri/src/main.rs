@@ -4,6 +4,7 @@
 mod capture;
 mod ffmpeg;
 mod library;
+mod record;
 mod replay;
 mod shell;
 
@@ -347,13 +348,14 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let folder = MenuItem::with_id(app, "folder", "Open clips folder", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Clip Trimmer", true, None::<&str>)?;
     let shot = MenuItem::with_id(app, "shot", "Screenshot region        Print Screen", true, None::<&str>)?;
+    let rec = MenuItem::with_id(app, "rec", "Record region          Shift+Print Screen", true, None::<&str>)?;
     let shot_full = MenuItem::with_id(app, "shotfull", "Screenshot all screens   Ctrl+Print Screen", true, None::<&str>)?;
     let sep0 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit (stops recording)", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&shot, &shot_full, &sep0, &status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
+    let menu = Menu::with_items(app, &[&shot, &shot_full, &rec, &sep0, &status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
     let mut tray = TrayIconBuilder::new()
         .tooltip("Clip Trimmer")
         .menu(&menu)
@@ -382,8 +384,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
             "open" => show_main(app),
-            "shot" | "shotfull" => {
-                let (app, act) = (app.clone(), if event.id().as_ref() == "shot" { capture::ACT_REGION } else { capture::ACT_FULL });
+            "shot" | "shotfull" | "rec" => {
+                let (app, act) = (app.clone(), match event.id().as_ref() { "shot" => capture::ACT_REGION, "rec" => capture::ACT_RECORD, _ => capture::ACT_FULL });
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(250)); // let the menu disappear first
                     capture::trigger(&app, act);
@@ -443,7 +445,10 @@ fn main() {
                 api.prevent_exit();
             }
         }
-        tauri::RunEvent::Exit => replay::stop(app),
+        tauri::RunEvent::Exit => {
+            record::stop(app);
+            replay::stop(app)
+        }
         _ => {}
     });
 }

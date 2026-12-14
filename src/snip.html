@@ -21,14 +21,16 @@
 <div id="chip" class="num"></div>
 <div id="bar">
   <button class="primary" id="b-save">Screenshot <span class="kbd num">Enter</span></button>
+  <button id="b-rec"><span style="color:var(--danger)">●</span> Record <span class="kbd num">R</span></button>
   <button id="b-copy">Copy <span class="kbd num">Ctrl+C</span></button>
   <button id="b-x" title="Cancel (Esc)">✕</button>
 </div>
-<div id="hint"><span><b>Drag</b> a region</span><span><b>Arrows</b> nudge 1 px</span><span><b>Enter</b> save</span><span><b>Esc</b> cancel</span></div>
+<div id="hint"><span><b>Drag</b> a region</span><span><b>Arrows</b> nudge 1 px</span><span><b>Enter</b> save</span><span><b>R</b> record it</span><span><b>Esc</b> cancel</span></div>
 <script>
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
+const REC = q.get("rec") === "1";
 const IMG_W = +q.get("w"), IMG_H = +q.get("h");
 $("bg").src = convertFileSrc(q.get("img"));
 
@@ -102,18 +104,20 @@ addEventListener("pointerup", () => {
 addEventListener("dblclick", (e) => { if (sel && e.target.id === "box") finish(false); });
 addEventListener("contextmenu", (e) => { e.preventDefault(); cancel(); });
 
-function finish(copyOnly) {
+function finish(copyOnly, record = false) {
   if (!sel) return;
   const p = px();
-  invoke("snip_finish", { x: p.x, y: p.y, w: p.w, h: p.h, copyOnly });
+  invoke("snip_finish", { x: p.x, y: p.y, w: p.w, h: p.h, copyOnly, record: record || (REC && !copyOnly) });
 }
 const cancel = () => invoke("snip_cancel");
 $("b-save").onclick = () => finish(false);
+$("b-rec").onclick = () => finish(false, true);
 $("b-copy").onclick = () => finish(true);
 $("b-x").onclick = cancel;
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") return cancel();
   if (e.key === "Enter") return finish(false);
+  if (e.key.toLowerCase() === "r" && !e.ctrlKey) return finish(false, true);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") return finish(true);
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (d && sel) {
@@ -124,5 +128,10 @@ addEventListener("keydown", (e) => {
     clampSel(); paint();
   }
 });
+if (REC) {
+  $("b-save").innerHTML = '<span style="color:#ed4245">●</span> Record <span class="kbd num">Enter</span>';
+  $("b-rec").style.display = "none";
+  $("hint").innerHTML = '<span><b>Drag</b> the area to record</span><span><b>Enter</b> start</span><span><b>Esc</b> cancel</span>';
+}
 paint();
 </script></body></html>

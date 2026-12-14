@@ -11,8 +11,9 @@ use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, Webv
 /// What a hotkey does.
 pub const ACT_REGION: u8 = 0;
 pub const ACT_FULL: u8 = 1;
+pub const ACT_RECORD: u8 = 2;
 /// Default bindings (Print Screen is swallowed so the Windows Snipping Tool stays out of the way).
-pub const BINDINGS: &[(u8, &str)] = &[(ACT_REGION, "PrintScreen"), (ACT_FULL, "Ctrl+PrintScreen")];
+pub const BINDINGS: &[(u8, &str)] = &[(ACT_REGION, "PrintScreen"), (ACT_FULL, "Ctrl+PrintScreen"), (ACT_RECORD, "Shift+PrintScreen")];
 
 /// The whole virtual desktop (all monitors), top-down BGRA.
 struct Frame {
@@ -39,7 +40,14 @@ pub fn init(app: &AppHandle) {
 /// Called from the keyboard hook thread.
 pub fn trigger(app: &AppHandle, action: u8) {
     match action {
-        ACT_REGION => start_region(app),
+        ACT_REGION => start_region(app, false),
+        ACT_RECORD => {
+            if crate::record::is_recording() {
+                crate::record::stop(app);
+            } else {
+                start_region(app, true);
+            }
+        }
         ACT_FULL => {
             if let Err(e) = full_screen(app) {
                 replay::toast_message(app, "Couldn't take screenshot", &e, None, None);
@@ -209,7 +217,7 @@ fn full_screen(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Freeze the screen and open the overlay.
-fn start_region(app: &AppHandle) {
+fn start_region(app: &AppHandle, record: bool) {
     if let Some(w) = app.get_webview_window("snip") {
         let _ = w.close(); // pressing the key again cancels
         *FRAME.lock().unwrap() = None;
@@ -228,7 +236,7 @@ fn start_region(app: &AppHandle) {
         std::fs::write(&path, bmp).map_err(|e| e.to_string())?;
         let (x, y, w, h) = (f.x, f.y, f.w, f.h);
         *FRAME.lock().unwrap() = Some(f);
-        let url = format!("snip.html?img={}&w={w}&h={h}", replay::enc(&path.to_string_lossy()));
+        let url = format!("snip.html?img={}&w={w}&h={h}{}", replay::enc(&path.to_string_lossy()), if record { "&rec=1" } else { "" });
         let win = WebviewWindowBuilder::new(app, "snip", WebviewUrl::App(url.into()))
             .title("Screenshot")
             .decorations(false)
@@ -265,11 +273,18 @@ fn close_overlay(app: &AppHandle) {
 
 /// The overlay's choice, in pixels of the frozen frame.
 #[tauri::command]
-pub fn snip_finish(app: AppHandle, x: u32, y: u32, w: u32, h: u32, copy_only: bool) {
+pub fn snip_finish(app: AppHandle, x: u32, y: u32, w: u32, h: u32, copy_only: bool, record: Option<bool>) {
     close_overlay(&app);
     let frame = FRAME.lock().unwrap().take();
     std::thread::spawn(move || {
         let Some(f) = frame else { return };
+        if record == Some(true) {
+            std::thread::sleep(std::time::Duration::from_millis(150)); // let the overlay disappear
+            if let Err(e) = crate::record::start(&app, f.x + x as i32, f.y + y as i32, w, h) {
+                replay::toast_message(&app, "Couldn't record", &e, None, None);
+            }
+            return;
+        }
         if let Err(e) = finish(&app, &f, x, y, w, h, copy_only) {
             replay::toast_message(&app, "Couldn't take screenshot", &e, None, None);
         }

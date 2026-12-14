@@ -1549,7 +1549,7 @@ function renderMoreClips() {
     c.className = e.name.startsWith("Replay ") ? "clip rp" : "clip";
     c.title = e.path;
     c.dataset.path = e.path;
-    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span>${e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : isShot ? '<span class="rp-tag shot">SHOT</span>' : ""}</div>
+    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span>${e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : e.name.startsWith("Region ") ? '<span class="rp-tag">REGION</span>' : isShot ? '<span class="rp-tag shot">SHOT</span>' : ""}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
         e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
