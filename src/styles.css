@@ -398,3 +398,9 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 #se-zoom { font-size: 12px; color: var(--muted); }
 .cap-ch { min-width: 76px; }
 .kbd.listening { border-color: var(--accent); color: var(--accent); }
+
+#rp-row { display: flex; gap: 8px; align-items: stretch; }
+#rp-row #replay { flex: 1; min-width: 0; }
+#gen-settings { display: flex; align-items: center; padding: 0 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.dlg .sect { margin: 12px 0 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+.dlg .sect:first-child { margin-top: 4px; }

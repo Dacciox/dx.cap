@@ -25,7 +25,6 @@
           <select id="lib-folder" hidden></select>
           <input id="lib-search" type="search" placeholder="Search" hidden />
           <button id="lib-refresh" title="Refresh" hidden><svg viewBox="0 0 16 16" width="13" height="13"><path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5v3.2h-3.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-          <button id="cap-open" title="Screenshot and recording keys">⌨ Capture keys</button>
           <button id="lib-pick">Choose folder…</button>
         </div>
         <div id="lib-grid"></div>
@@ -35,6 +34,7 @@
         </div>
       </div>
 
+      <div id="rp-row">
       <div id="replay" class="off">
         <span class="rp-dot"></span>
         <div class="rp-main">
@@ -45,8 +45,9 @@
         <span id="rp-target" class="rp-chip" hidden></span>
         <span class="hint rp-hk-wrap" hidden>Save last <span id="rp-len"></span> with <span id="rp-hk" class="kbd"></span></span>
         <button id="rp-save" disabled>Save now</button>
-        <button id="rp-settings">⚙ Settings</button>
         <label class="rp-sw" title="Instant replay on/off"><input type="checkbox" id="rp-toggle" /><span></span></label>
+      </div>
+      <div id="gen-settings"><button id="rp-settings" title="Keybinds and instant replay settings">⚙ Settings</button></div>
       </div>
 
       <div id="start-foot">
@@ -160,36 +161,32 @@
       </div>
     </section>
 
-    <div id="cap-dlg" class="scrim" hidden>
+    <div id="rp-dlg" class="scrim" hidden>
       <div class="dlg">
-        <header>Screenshot and recording keys <span class="grow"></span><button id="cap-x" class="ov-x">✕</button></header>
+        <header>Settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
         <div class="body">
+          <div class="sect">Keybinds</div>
+          <div class="row"><div class="l">Save instant replay<small>Works while a game is focused, and any key can be used, including dead keys like ´</small></div>
+            <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
+          <div class="row"><div class="l">Or type a key<small id="rp-hk-diag">A key name like Equal, OEM_6, or a raw code: VK:0xDD or SC:0x0D. Add Ctrl+, Alt+ or Shift+ in front</small></div>
+            <input id="rp-hk-manual" class="rp-len-in" style="width:150px" placeholder="e.g. OEM_6" /></div>
+          <div class="row"><div class="l">Hide the replay key from the game<small>Stops the key reaching the game and other apps, so it can't type a dead-key accent. Turn off if another app (like NVIDIA) should still get it</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-block" /><span></span></label></div>
           <div class="row"><div class="l">Screenshot of this monitor<small>The monitor the mouse is on, saved at once</small></div>
             <span class="kbd" id="cap-full"></span><button data-k="full_key" class="cap-ch">Change</button></div>
           <div class="row"><div class="l">Screenshot of a region<small>Drag an area, or click a window. Saved when you let go</small></div>
             <span class="kbd" id="cap-region"></span><button data-k="region_key" class="cap-ch">Change</button></div>
           <div class="row"><div class="l">Record a region<small>Same selection, then records it. Press again to stop</small></div>
             <span class="kbd" id="cap-record"></span><button data-k="record_key" class="cap-ch">Change</button></div>
-          <div class="row"><div class="l"><small id="cap-diag">Click Change, then press the keys you want. Esc keeps the old one</small></div></div>
-        </div>
-        <footer><button id="cap-reset">Reset</button><span class="grow"></span><button id="cap-cancel">Cancel</button><button id="cap-ok" class="primary">Save</button></footer>
-      </div>
-    </div>
-
-    <div id="rp-dlg" class="scrim" hidden>
-      <div class="dlg">
-        <header>Instant replay settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
-        <div class="body">
+          <div class="row"><div class="l"><small id="cap-diag">Click Change, then press the keys you want. Esc keeps the old one</small></div><button id="cap-reset">Reset capture keys</button></div>
+          <div class="sect">Sound</div>
+          <div class="row"><div class="l">Soft camera sound<small>A quiet click and ding when a screenshot is taken or a replay is saved</small></div>
+            <label class="rp-sw"><input type="checkbox" id="cap-sound" /><span></span></label></div>
+          <div class="sect">Instant replay</div>
           <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
             <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span><span data-v="custom">Custom</span></div></div>
           <div class="row" id="rp-custom-row"><div class="l">Custom length<small>Between 10 seconds and 15 minutes. Longer buffers use more disk space while recording</small></div>
             <input id="rp-len-min" class="rp-len-in" type="number" min="0" max="15" step="1" /> <span class="dim">min</span> <input id="rp-len-sec" class="rp-len-in" type="number" min="0" max="59" step="1" /> <span class="dim">sec</span></div>
-          <div class="row"><div class="l">Save hotkey<small>Works while a game is focused, and any key can be used, including dead keys like ´</small></div>
-            <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
-          <div class="row"><div class="l">Or type a key<small id="rp-hk-diag">A key name like Equal, OEM_6, or a raw code: VK:0xDD or SC:0x0D. Add Ctrl+, Alt+ or Shift+ in front</small></div>
-            <input id="rp-hk-manual" class="rp-len-in" style="width:150px" placeholder="e.g. OEM_6" /></div>
-          <div class="row"><div class="l">Hide the hotkey from the game<small>Stops the key reaching the game and other apps, so it can't type a dead-key accent. Turn off if another app (like NVIDIA) should still get it</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rp-block" /><span></span></label></div>
           <div class="row"><div class="l">Quality<small>Uses your GPU encoder when there is one</small></div>
             <div class="rseg" data-key="quality"><span data-v="720p30">720p30</span><span data-v="1080p60">1080p60</span><span data-v="native">Native</span></div></div>
           <div class="row"><div class="l">Record only the game I am playing<small>Captures the focused fullscreen (or borderless) game and just its audio, so Discord and music stay out</small></div>
