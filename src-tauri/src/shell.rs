@@ -100,7 +100,7 @@ mod imp {
             let path = view_key_path(ext);
             if enable {
                 let (k, _) = hkcu.create_subkey(&path).map_err(|e| e.to_string())?;
-                k.set_value("", *label).map_err(|e| e.to_string())?;
+                k.set_value("", label).map_err(|e| e.to_string())?;
                 k.set_value("Icon", &format!("\"{exe}\",0")).map_err(|e| e.to_string())?;
                 let (c, _) = k.create_subkey("command").map_err(|e| e.to_string())?;
                 c.set_value("", &view_cmd).map_err(|e| e.to_string())?;
