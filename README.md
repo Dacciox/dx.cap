@@ -90,3 +90,10 @@ Works whenever the app runs (editor open or in the tray).
 - Both go to the clipboard and into `Screenshots` inside your clip folder (`Screenshot <date>.png`), then a toast appears; click it to open the image. Tray menu has the same two actions.
 - Screenshots show up in the clip library with a SHOT tag and an All / Videos / Shots switch. Double-click opens the image editor: crop, rectangle, circle, arrow, line, pen, numbered steps and pixelate, in four colours and three widths, with undo/redo. Ctrl+C copies the result, **Save** overwrites a PNG (other formats are saved as a new PNG), **Save copy** writes `<name> edited.png`.
 - Print Screen is swallowed while the app runs so the Snipping Tool doesn't open as well. Games in exclusive fullscreen and protected windows may capture black.
+
+## Region recording
+
+**Shift+Print Screen** opens the same overlay: drag the area and press **Enter** (or press **R** after Print Screen). Recording starts at once with desktop audio, 30 fps on the GPU encoder, into `Captures\Region <date>.mp4` in your clip folder. A dashed red frame with a timer sits just outside the area (not in the video). Press **Shift+Print Screen** again, or use the tray menu, to stop; a toast opens the clip. It shows in the library with a REGION tag.
+
+- One monitor at a time: the area is limited to the monitor under its centre.
+- Games with anti-cheat or exclusive fullscreen may not be capturable.

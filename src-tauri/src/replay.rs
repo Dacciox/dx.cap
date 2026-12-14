@@ -236,7 +236,7 @@ fn scale_for(quality: &str) -> (u32, u32, u32) {
     }
 }
 
-fn encoder_args(kbps: u32) -> Vec<String> {
+pub(crate) fn encoder_args(kbps: u32) -> Vec<String> {
     let k = |v: &str| v.to_string();
     let mut v: Vec<String> = match ffmpeg::detect_gpu() {
         Some(g) => {
@@ -409,7 +409,7 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 
 /// Capture audio (one process, or the default output device) and stream raw
 /// 48 kHz stereo f32 to FFmpeg. Silence is padded in so the stream tracks real time.
-fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<AtomicBool>) {
+pub(crate) fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<AtomicBool>) {
     let _ = listener.set_nonblocking(true);
     let mut stream: Option<TcpStream> = None;
     for _ in 0..200 {
