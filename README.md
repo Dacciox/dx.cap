@@ -53,7 +53,7 @@ Three small built-in viewers in one window, for the files you just want to look 
 
 ### Right-click "Open with dx.cap"
 
-Tick the checkbox on the start screen. It adds entries under your user account (no admin), pointing at wherever the exe is right now: "Open with dx.cap" (editor) for videos, "Play with dx.cap" / "View with dx.cap" (viewers) for videos, audio and images, and dx.cap in the **Open with** list for those types so you can also make it the default app. If you move the folder, tick it again. On Windows 11 the right-click entries are under "Show more options". You can also drag a video onto the exe.
+Tick the checkbox on the start screen. It adds entries under your user account (no admin), pointing at wherever the exe is right now: **Open with dx.cap** (the built-in viewer) for images, audio and video, and **Edit with dx.cap** (the editor) for videos, just below it. dx.cap also appears in the **Open with** list and in Windows **Settings > Apps > Default apps**, so you can make it the default app for those file types (Windows only lets you pick the default yourself, e.g. right-click a file > Open with > Choose another app > dx.cap > Always). If you move the folder, or after updating from an older version, tick it again (untick and tick if it already looks ticked). On Windows 11 the right-click entries are under "Show more options". You can also drag a video onto the exe.
 
 ## Develop (Windows)
 

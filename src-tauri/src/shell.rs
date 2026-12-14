@@ -1,4 +1,4 @@
-//! "Open with dx.cap" in Explorer's right-click menu.
+//! "Open with dx.cap" / "Edit with dx.cap" in Explorer's right-click menu, plus the Open with / Default apps registration.
 //! Written under HKCU (no admin) and pointing at wherever the exe lives now,
 //! so it works for the portable build. Re-enable after moving the exe.
 
@@ -26,9 +26,14 @@ mod imp {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
 
-    const VERB: &str = "ClipTrimmer";
-    /// The built-in viewers: "Play with dx.cap" / "View with dx.cap" (`--view`), next to the editor's entry for videos.
-    const VIEW_VERB: &str = "ClipTrimmerView";
+    /// "Edit with dx.cap" (videos): opens the editor. Verbs are listed in key-name order, hence the numbers.
+    const VERB: &str = "ClipTrimmer2Edit";
+    /// "Open with dx.cap" (images, audio, video): the built-in viewers (`--view`), listed above the editor entry.
+    const VIEW_VERB: &str = "ClipTrimmer1Open";
+    /// Names used by versions before 0.8.3: removed whenever the entries are written or cleared.
+    const OLD_VERBS: [&str; 2] = ["ClipTrimmer", "ClipTrimmerView"];
+    const PROGID: &str = "dxcap.media";
+    const CAPS: &str = r"Software\dxcap\Capabilities";
 
     fn key_path(ext: &str) -> String {
         format!(r"Software\Classes\SystemFileAssociations\.{ext}\shell\{VERB}")
@@ -70,12 +75,17 @@ mod imp {
     pub fn set(enable: bool) -> Result<(), String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let exe = exe()?;
+        for ext in VIDEO_EXT.iter().chain(IMAGE_EXT).chain(AUDIO_EXT) {
+            for v in OLD_VERBS {
+                let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\SystemFileAssociations\.{ext}\shell\{v}"));
+            }
+        }
         set_viewers(&hkcu, &exe, enable)?;
         for ext in VIDEO_EXT {
             let path = key_path(ext);
             if enable {
                 let (k, _) = hkcu.create_subkey(&path).map_err(|e| e.to_string())?;
-                k.set_value("", &"Open with dx.cap").map_err(|e| e.to_string())?;
+                k.set_value("", &"Edit with dx.cap").map_err(|e| e.to_string())?;
                 k.set_value("Icon", &format!("\"{exe}\",0")).map_err(|e| e.to_string())?;
                 let (c, _) = k.create_subkey("command").map_err(|e| e.to_string())?;
                 c.set_value("", &command_for(&exe)).map_err(|e| e.to_string())?;
@@ -92,9 +102,9 @@ mod imp {
         let view_cmd = format!("\"{exe}\" --view \"%1\"");
         let exts: Vec<(&str, &str)> = IMAGE_EXT
             .iter()
-            .map(|e| (*e, "View with dx.cap"))
-            .chain(AUDIO_EXT.iter().map(|e| (*e, "Play with dx.cap")))
-            .chain(VIDEO_EXT.iter().map(|e| (*e, "Play with dx.cap")))
+            .map(|e| (*e, "Open with dx.cap"))
+            .chain(AUDIO_EXT.iter().map(|e| (*e, "Open with dx.cap")))
+            .chain(VIDEO_EXT.iter().map(|e| (*e, "Open with dx.cap")))
             .collect();
         for (ext, label) in &exts {
             let path = view_key_path(ext);
@@ -120,6 +130,54 @@ mod imp {
             }
         } else {
             let _ = hkcu.delete_subkey_all(&app_path);
+        }
+        register_default_apps(hkcu, exe, &view_cmd, &exts, enable)?;
+        Ok(())
+    }
+
+    /// Lets dx.cap appear in Windows' "Default apps" and in each file type's "Open with" list. Windows
+    /// does not let a program make itself the default: the user picks it there (or via "Always use this app").
+    fn register_default_apps(hkcu: &RegKey, exe: &str, view_cmd: &str, exts: &[(&str, &str)], enable: bool) -> Result<(), String> {
+        let e = |x: std::io::Error| x.to_string();
+        let progid_path = format!(r"Software\Classes\{PROGID}");
+        if enable {
+            let (p, _) = hkcu.create_subkey(&progid_path).map_err(e)?;
+            p.set_value("", &"dx.cap media").map_err(e)?;
+            let (i, _) = p.create_subkey("DefaultIcon").map_err(e)?;
+            i.set_value("", &format!("\"{exe}\",0")).map_err(e)?;
+            let (c, _) = p.create_subkey(r"shell\open\command").map_err(e)?;
+            c.set_value("", &view_cmd).map_err(e)?;
+            let (caps, _) = hkcu.create_subkey(CAPS).map_err(e)?;
+            caps.set_value("ApplicationName", &"dx.cap").map_err(e)?;
+            caps.set_value("ApplicationDescription", &"Lightweight viewer and clip trimmer for images, audio and video").map_err(e)?;
+            let (fa, _) = caps.create_subkey("FileAssociations").map_err(e)?;
+            for (ext, _) in exts {
+                fa.set_value(format!(".{ext}"), &PROGID).map_err(e)?;
+                let (w, _) = hkcu.create_subkey(format!(r"Software\Classes\.{ext}\OpenWithProgids")).map_err(e)?;
+                w.set_value(PROGID, &"").map_err(e)?;
+            }
+            let (ra, _) = hkcu.create_subkey(r"Software\RegisteredApplications").map_err(e)?;
+            ra.set_value("dx.cap", &CAPS).map_err(e)?;
+        } else {
+            let _ = hkcu.delete_subkey_all(&progid_path);
+            let _ = hkcu.delete_subkey_all(r"Software\dxcap");
+            if let Ok(ra) = hkcu.open_subkey_with_flags(r"Software\RegisteredApplications", winreg::enums::KEY_SET_VALUE) {
+                let _ = ra.delete_value("dx.cap");
+            }
+            for (ext, _) in exts {
+                if let Ok(w) = hkcu.open_subkey_with_flags(format!(r"Software\Classes\.{ext}\OpenWithProgids"), winreg::enums::KEY_SET_VALUE) {
+                    let _ = w.delete_value(PROGID);
+                }
+            }
+        }
+        // Tell Explorer the associations changed so the lists refresh without signing out.
+        unsafe {
+            windows_sys::Win32::UI::Shell::SHChangeNotify(
+                windows_sys::Win32::UI::Shell::SHCNE_ASSOCCHANGED as i32,
+                windows_sys::Win32::UI::Shell::SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
         }
         Ok(())
     }
