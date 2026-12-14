@@ -94,9 +94,9 @@ async function addClip(path, { show = true, replace = -1 } = {}) {
   } catch (e) {
     if (state.clips.length) return setStatus("error", { stage: `✕ ${fileName(path)}: ${e}`, fill: 0.04 });
     app.classList.add("empty");
-    const t = document.querySelector(".drop-title");
-    t.textContent = String(e);
-    setTimeout(() => (t.textContent = "Drop a video here"), 4000);
+    const note = $("lib-count"), before = note.textContent;
+    note.textContent = String(e);
+    setTimeout(() => (note.textContent = before), 4000);
     return;
   }
   const clip = {
@@ -1226,7 +1226,7 @@ async function takeSnapshot() {
 $("snap-btn").onclick = takeSnapshot;
 
 $("export-btn").onclick = () => (state.exporting ? invoke("cancel") : doExport());
-$("open-btn").onclick = pickFile;
+$("tab-open").onclick = pickFile;
 function setInfoHidden(h) {
   $("player-wrap").classList.toggle("info-hidden", h);
   localStorage.setItem("infoHidden", h ? "1" : "");
@@ -1297,7 +1297,7 @@ function clipTip(c) {
 const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 
 function renderTabs() {
-  app.classList.toggle("notabs", !state.order.length);
+  $("tab-open").hidden = state.order.length > 0;
   const act = activeUid();
   $("tab-lib").classList.toggle("sel", act === null);
   const list = $("tab-list");
@@ -2104,3 +2104,4 @@ listen("replay-key", ({ payload }) => {
   capPaint();
 });
 $("cap-reset").onclick = () => { capStop(); cap.draft = { ...cap.draft, full_key: "PrintScreen", region_key: "Ctrl+PrintScreen", record_key: "Shift+PrintScreen" }; capPaint(); };
+renderTabs();

@@ -36,17 +36,13 @@ button.primary { background: var(--accent); border-color: var(--accent); font-we
 main { height: 100%; }
 main { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 main.empty #editor, main:not(.empty) #drop { display: none; }
-main.notabs #tabs { display: none; }
 #tabs { grid-row: 1; }
 #drop, #editor { grid-row: 2; min-height: 0; min-width: 0; }
 main:not(.empty) > #editor { padding-top: 10px; }
 
 /* ---------------------------------------------------------------- start screen */
-#drop { height: 100%; padding: 14px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 12px; }
-.drop-inner { height: 96px; border: 2px dashed var(--line); border-radius: 8px; display: flex;
-  align-items: center; justify-content: center; gap: 18px; transition: .15s; }
-main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--accent); background: rgba(61,191,178,.08); }
-.drop-title { font-size: 20px; font-weight: 700; }
+#drop { height: 100%; padding: 14px; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 12px; }
+main.dragover #library, main.dragover #player-wrap { border-color: var(--accent); background: rgba(61,191,178,.08); }
 .hint { color: var(--muted); font-size: 12px; }
 #start-foot { display: flex; align-items: center; gap: 14px; min-height: 18px; color: var(--muted); font-size: 12px; }
 #ctx-note:empty { display: none; }
@@ -300,6 +296,7 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 .tab .pg { position: absolute; left: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, #24887e, #8ef0e4); }
 .tab.lib { flex: none; min-width: 0; padding: 0 12px; margin-right: 6px; gap: 7px; }
 .tab.lib svg { color: var(--accent); }
+.tab-plus { width: 28px; height: 28px; padding: 0; margin-bottom: 3px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--accent); }
 .tab .nm .ic { color: var(--accent); margin-right: 5px; vertical-align: -1px; }
 .tab.drag { z-index: 5; opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.5); cursor: grabbing; }
 #tabs .hint { margin-bottom: 11px; white-space: nowrap; }
