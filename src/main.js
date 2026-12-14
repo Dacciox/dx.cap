@@ -1542,6 +1542,7 @@ renderCtxMenu();
 
 // ------------------------------------------------------------ clip library (start screen)
 const lib = {
+  thumbs: new Map(), // "path|mtime" -> { url, duration }
   root: localStorage.getItem("libFolder") || "",
   kind: localStorage.getItem("libKind") || "all", // all | video | image
   all: [],
@@ -1659,6 +1660,7 @@ function renderMoreClips() {
     c.className = e.name.startsWith("Replay ") ? "clip rp" : "clip";
     c.title = e.path;
     c.dataset.path = e.path;
+    c.dataset.key = `${e.path}|${e.mtime}`;
     c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span>${e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : e.name.startsWith("Region ") ? '<span class="rp-tag">REGION</span>' : isShot ? '<span class="rp-tag shot">SHOT</span>' : ""}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
@@ -1684,8 +1686,18 @@ function renderMoreClips() {
     };
     c.onmouseenter = () => (hoverClip = c);
     c.onmouseleave = () => hoverClip === c && (hoverClip = null);
+    // Thumbnails seen before are put back at once (no fade, no black flash when a filter changes).
+    const cached = lib.thumbs.get(c.dataset.key);
+    if (cached) {
+      if (cached.duration) c.querySelector(".d").textContent = fmtShort(cached.duration);
+      if (cached.url) {
+        const img = c.querySelector("img");
+        img.classList.add("ok");
+        img.src = cached.url;
+      }
+    }
     frag.appendChild(c);
-    thumbObserver.observe(c);
+    if (!cached) thumbObserver.observe(c);
   }
   lib.rendered += LIB_PAGE;
   grid.appendChild(frag);
@@ -1863,6 +1875,7 @@ function pumpThumbs() {
     lib.running++;
     invoke("thumbnail", { path: card.dataset.path })
       .then((t) => {
+        if (card.dataset.key) lib.thumbs.set(card.dataset.key, { url: t.path ? convertFileSrc(t.path) : "", duration: t.duration });
         if (t.duration) card.querySelector(".d").textContent = fmtShort(t.duration);
         if (t.path) {
           const img = card.querySelector("img");
@@ -1884,7 +1897,7 @@ $("lib-refresh").onclick = refreshLibrary;
 $("lib-search").oninput = filterLibrary;
 $("lib-kind").onclick = (e) => {
   const k = e.target.dataset?.k;
-  if (!k) return;
+  if (!k || k === lib.kind) return; // already on it: nothing to redo
   lib.kind = k;
   localStorage.setItem("libKind", k);
   filterLibrary();
