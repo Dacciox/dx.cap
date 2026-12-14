@@ -70,8 +70,13 @@ pub fn av_offset(path: &str) -> Option<f64> {
 fn parse_av_offset(text: &str) -> Option<f64> {
     let mut tb: [f64; 2] = [0.0; 2];
     let mut first: [Option<f64>; 2] = [None; 2];
+    let (mut aac, mut rate) = (false, 0.0f64);
     for line in text.lines() {
-        if let Some(r) = line.strip_prefix("#tb ") {
+        if let Some(r) = line.strip_prefix("#codec_id 1:") {
+            aac = r.trim() == "aac";
+        } else if let Some(r) = line.strip_prefix("#sample_rate 1:") {
+            rate = r.trim().parse().unwrap_or(0.0);
+        } else if let Some(r) = line.strip_prefix("#tb ") {
             let (i, v) = r.split_once(':')?;
             let (n, d) = v.trim().split_once('/')?;
             if let Ok(i) = i.trim().parse::<usize>() {
@@ -92,7 +97,13 @@ fn parse_av_offset(text: &str) -> Option<f64> {
             }
         }
     }
-    Some(first[1]? - first[0]?)
+    let mut off = first[1]? - first[0]?;
+    // Every AAC stream starts with 1024 samples of encoder delay, so its first packet sits
+    // ~21 ms before the real sound. That isn't a sync error: take it out.
+    if aac && rate > 0.0 {
+        off += 1024.0 / rate;
+    }
+    Some(off)
 }
 
 pub fn probe(path: &str) -> Result<Probe, String> {
@@ -997,6 +1008,9 @@ mod tests {
         let t = "#format: frame checksums\n#tb 0: 1/90000\n#media_type 0: video\n#tb 1: 1/48000\n#media_type 1: audio\n0, 8100, 9000, 1500, 10, 0x1\n0, 9600, 12000, 1500, 10, 0x1\n1, 7200, 7200, 1024, 10, 0x1\n";
         // video shows at 0.1 s, audio at 0.15 s
         assert!((parse_av_offset(t).unwrap() - 0.05).abs() < 1e-9);
+        // an AAC track's first packet is 1024 samples ahead of the sound, which is not an offset
+        let a = t.replace("#media_type 1: audio", "#media_type 1: audio\n#codec_id 1: aac\n#sample_rate 1: 48000");
+        assert!((parse_av_offset(&a).unwrap() - (0.05 + 1024.0 / 48000.0)).abs() < 1e-9);
     }
 
     fn probe_fixture(w: u32, h: u32, fps: f64, dur: f64, size_mb: f64) -> Probe {

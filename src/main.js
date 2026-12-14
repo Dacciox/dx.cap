@@ -1502,6 +1502,14 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !$("ctx").hidden) return hideCtx();
   if (e.ctrlKey && e.key.toLowerCase() === "o") return e.preventDefault(), pickFile();
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "w") {
+    // Close the tab on screen (the library has none).
+    e.preventDefault();
+    const en = state.order.find((x) => x.uid === activeUid());
+    const c = en?.kind === "clip" && state.clips.find((x) => x.id === en.key);
+    if (en && !(c && c.status === "running")) closeEntry(en);
+    return;
+  }
   if (e.ctrlKey && e.key === "Tab" && !shotOpen()) return e.preventDefault(), cycleTab(e.shiftKey ? -1 : 1);
   if (shotOpen() || !state.probe || app.classList.contains("empty")) return;
   const step = e.shiftKey ? 1 : frame();
