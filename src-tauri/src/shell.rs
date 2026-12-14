@@ -7,6 +7,11 @@ pub const VIDEO_EXT: &[&str] = &[
     "mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp",
 ];
 
+#[allow(dead_code)] // used on Windows only
+pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"];
+#[allow(dead_code)] // used on Windows only
+pub const AUDIO_EXT: &[&str] = &["mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff"];
+
 #[derive(serde::Serialize)]
 pub struct MenuStatus {
     pub supported: bool,
@@ -22,6 +27,8 @@ mod imp {
     use winreg::RegKey;
 
     const VERB: &str = "ClipTrimmer";
+    /// The built-in viewers: "Play with dx.cap" / "View with dx.cap" (`--view`), next to the editor's entry for videos.
+    const VIEW_VERB: &str = "ClipTrimmerView";
 
     fn key_path(ext: &str) -> String {
         format!(r"Software\Classes\SystemFileAssociations\.{ext}\shell\{VERB}")
@@ -35,6 +42,15 @@ mod imp {
 
     fn command_for(exe: &str) -> String {
         format!("\"{exe}\" \"%1\"")
+    }
+
+    fn view_key_path(ext: &str) -> String {
+        format!(r"Software\Classes\SystemFileAssociations\.{ext}\shell\{VIEW_VERB}")
+    }
+
+    fn app_key_path(exe: &str) -> String {
+        let name = std::path::Path::new(exe).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "dxcap.exe".into());
+        format!(r"Software\Classes\Applications\{name}")
     }
 
     pub fn status() -> MenuStatus {
@@ -54,6 +70,7 @@ mod imp {
     pub fn set(enable: bool) -> Result<(), String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let exe = exe()?;
+        set_viewers(&hkcu, &exe, enable)?;
         for ext in VIDEO_EXT {
             let path = key_path(ext);
             if enable {
@@ -65,6 +82,44 @@ mod imp {
             } else {
                 let _ = hkcu.delete_subkey_all(&path);
             }
+        }
+        Ok(())
+    }
+
+    /// Right-click entries for the viewers, plus an "Applications" entry so dx.cap also shows up in
+    /// Explorer's "Open with" list (and can be picked as the default app) for images, audio and video.
+    fn set_viewers(hkcu: &RegKey, exe: &str, enable: bool) -> Result<(), String> {
+        let view_cmd = format!("\"{exe}\" --view \"%1\"");
+        let exts: Vec<(&str, &str)> = IMAGE_EXT
+            .iter()
+            .map(|e| (*e, "View with dx.cap"))
+            .chain(AUDIO_EXT.iter().map(|e| (*e, "Play with dx.cap")))
+            .chain(VIDEO_EXT.iter().map(|e| (*e, "Play with dx.cap")))
+            .collect();
+        for (ext, label) in &exts {
+            let path = view_key_path(ext);
+            if enable {
+                let (k, _) = hkcu.create_subkey(&path).map_err(|e| e.to_string())?;
+                k.set_value("", *label).map_err(|e| e.to_string())?;
+                k.set_value("Icon", &format!("\"{exe}\",0")).map_err(|e| e.to_string())?;
+                let (c, _) = k.create_subkey("command").map_err(|e| e.to_string())?;
+                c.set_value("", &view_cmd).map_err(|e| e.to_string())?;
+            } else {
+                let _ = hkcu.delete_subkey_all(&path);
+            }
+        }
+        let app_path = app_key_path(exe);
+        if enable {
+            let (k, _) = hkcu.create_subkey(&app_path).map_err(|e| e.to_string())?;
+            k.set_value("FriendlyAppName", &"dx.cap").map_err(|e| e.to_string())?;
+            let (c, _) = k.create_subkey(r"shell\open\command").map_err(|e| e.to_string())?;
+            c.set_value("", &view_cmd).map_err(|e| e.to_string())?;
+            let (t, _) = k.create_subkey("SupportedTypes").map_err(|e| e.to_string())?;
+            for (ext, _) in &exts {
+                t.set_value(format!(".{ext}"), &"").map_err(|e| e.to_string())?;
+            }
+        } else {
+            let _ = hkcu.delete_subkey_all(&app_path);
         }
         Ok(())
     }
@@ -83,8 +138,17 @@ mod imp {
 
 pub use imp::{set, status};
 
+/// The file after `--view` (opened in a built-in viewer instead of the editor).
+pub fn view_arg(args: &[String]) -> Option<String> {
+    let i = args.iter().skip(1).position(|a| a == "--view")? + 1;
+    args.get(i + 1).filter(|a| std::path::Path::new(a.as_str()).is_file()).cloned()
+}
+
 /// First argument that looks like an existing file.
 pub fn file_arg(args: &[String]) -> Option<String> {
+    if view_arg(args).is_some() {
+        return None;
+    }
     args.iter()
         .skip(1)
         .find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file())

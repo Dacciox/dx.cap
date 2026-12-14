@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>dx.cap</title>
+<link rel="stylesheet" href="styles.css" />
+<link rel="stylesheet" href="viewer.css" />
+</head>
+<body>
+<div id="app">
+  <div id="toast" class="chip" hidden></div>
+  <div id="dropov"><div>Drop to open<span>Audio: one file plays alone, several files or a folder become a playlist</span></div></div>
+  <div id="ctxm" hidden></div>
+
+  <!-- IMAGE -->
+  <section class="viewer" id="v-image" hidden>
+    <div id="stage">
+      <img id="pic" alt="" draggable="false" />
+      <div id="imgerr" class="msg" hidden></div>
+      <button class="navb" id="prev" style="left:10px" title="Previous (←)"></button>
+      <button class="navb" id="next" style="right:10px" title="Next (→)"></button>
+      <div id="zoompill" class="chip num"></div>
+    </div>
+    <div class="bar" id="imgbar">
+      <button class="ib" id="ibprev" title="Previous (←)"></button><button class="ib" id="ibnext" title="Next (→)"></button>
+      <span class="name" id="iname"></span><span class="num count" id="icount"></span>
+      <span class="sep"></span>
+      <button class="ib" id="rotl" title="Rotate left (L)"></button><button class="ib" id="rotr" title="Rotate right (R)"></button>
+      <span class="sep"></span>
+      <button class="ib fitbtn" id="zfit" title="Fit / 100% (Space)">100%</button>
+      <button class="ib" id="icopy" title="Copy file (Ctrl+C)"></button>
+      <span class="sep"></span>
+      <button class="ib edit" id="iedit" title="Edit in dx.cap"></button><button class="ib" id="ifull" title="Fullscreen (F)"></button>
+    </div>
+  </section>
+
+  <!-- AUDIO -->
+  <section class="viewer" id="v-audio" hidden>
+    <div id="audtop">
+      <div id="coverside">
+        <div id="cover"><canvas id="viz"></canvas></div>
+        <div><div class="ct" id="atitle"></div><div class="ca" id="aartist"></div></div>
+        <div class="tags" id="atags"></div>
+      </div>
+      <div id="now"><div id="queue"></div></div>
+    </div>
+    <div id="wavewrap"><canvas id="wave"></canvas></div>
+    <div class="bar" id="audbar">
+      <button class="play" id="aplay" title="Play / Pause (Space)"></button>
+      <button class="ib multi" id="aprev" title="Previous"></button>
+      <button class="ib multi" id="anext" title="Next"></button>
+      <button class="ib multi" id="ashuf" title="Shuffle"></button>
+      <button class="ib" id="arep" title="Repeat"></button>
+      <span class="tm num" id="acur">0:00</span><span class="grow"></span><span class="tm num dim" id="adur">0:00</span>
+      <span class="sep"></span>
+      <button class="ib" id="amute" title="Mute (M)"></button>
+      <input type="range" class="slider" id="avol" min="0" max="100" value="70" style="width:100px" />
+      <span class="sep"></span>
+      <button class="ib" id="alist" title="Playlist (loads the other audio files in this folder)"></button>
+    </div>
+  </section>
+
+  <!-- VIDEO -->
+  <section class="viewer" id="v-video" hidden>
+    <div id="vwrap">
+      <div id="vstage">
+        <video id="vid" playsinline></video>
+        <div id="bigplay"></div>
+        <div id="vmsg" class="msg" hidden>
+          <div id="vmsg-t"></div>
+          <div class="row"><button id="vm-edit">Open in the dx.cap editor</button><button id="vm-ext">Open in default app</button></div>
+        </div>
+        <div class="flash" id="flash"></div>
+      </div>
+      <div id="vseek"><span class="tip num" id="vtip">0:00</span><input type="range" class="slider" id="vrange" min="0" max="1000" value="0" step="any" style="width:100%" /></div>
+      <div class="bar" id="vbar">
+        <button class="play" id="vplay" title="Play / Pause (Space)"></button>
+        <button class="ib" id="vback" title="Back 5 s (←)"></button><button class="ib" id="vfwd" title="Forward 5 s (→)"></button>
+        <span class="tm num" id="vtime"></span>
+        <span id="vname"></span>
+        <button class="ib" id="vsnap" title="Snapshot (S)"></button>
+        <button class="ib fitbtn" id="speed" title="Playback speed">1×</button>
+        <button class="ib" id="vmute" title="Mute (M)"></button><input type="range" class="slider" id="vvol" min="0" max="100" value="60" style="width:100px" />
+        <span class="sep"></span><button class="ib edit" id="vedit" title="Edit in dx.cap"></button><button class="ib" id="vfull" title="Fullscreen (F)"></button>
+      </div>
+    </div>
+  </section>
+</div>
+<script src="viewer.js"></script>
+</body></html>

@@ -71,8 +71,18 @@ const IMAGE_RE = new RegExp(`\\.(${IMAGE_EXT.join("|")})$`, "i");
 const PLAIN_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff|txt|md|log|srt|csv|json|canvas|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|epub)$/i;
 const TEXTY_RE = /\.(txt|md|log|srt|csv|json)$/i; // documents we can show the first lines of
 const extOf = (p) => (p.match(/\.([^.\\/]+)$/)?.[1] || "").toUpperCase();
-// Open with whatever Windows uses for the file (media player, PDF reader, Obsidian, ...).
-const openDefault = (paths) => paths.forEach((p) => invoke("open_path", { path: p }));
+// Images, audio and video go to the built-in viewers (several audio files become a playlist); everything else to Windows' default app.
+const AUDIO_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff)$/i;
+const VIEW_RE = /\.(png|jpe?g|webp|bmp|gif|avif|mp4|mov|mkv|webm|avi|m4v|ts|mts|m2ts|flv|wmv|3gp)$/i;
+const openDefault = (paths) => {
+  const audio = paths.filter((p) => AUDIO_RE.test(p));
+  if (audio.length) invoke("open_viewer", { paths: audio });
+  else {
+    const first = paths.find((p) => VIEW_RE.test(p));
+    if (first) invoke("open_viewer", { paths: [first] });
+  }
+  paths.filter((p) => !AUDIO_RE.test(p) && !VIEW_RE.test(p)).forEach((p) => invoke("open_path", { path: p }));
+};
 const editable = (e) => e && (e.kind === "video" || e.kind === "image");
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
@@ -97,11 +107,13 @@ async function pickFile() {
 let clipSeq = 0;
 // Open files as tabs (videos into the clip editor, images into the screenshot editor); the first one is shown.
 async function openMany(paths) {
+  const songs = paths.filter((p) => AUDIO_RE.test(p));
+  if (songs.length) invoke("open_viewer", { paths: songs });
   let first = null;
   for (const p of paths) {
     let e;
     if (PLAIN_RE.test(p)) {
-      invoke("open_path", { path: p }); // audio and text: the default app for the file
+      if (!AUDIO_RE.test(p)) invoke("open_path", { path: p }); // text and documents: the default app for the file
       continue;
     }
     if (IMAGE_RE.test(p)) {
