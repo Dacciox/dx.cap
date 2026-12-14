@@ -1,6 +1,6 @@
 [package]
 name = "dxcap"
-version = "0.6.6"
+version = "0.6.7"
 description = "Lightweight clip trimmer and target-size compressor"
 edition = "2021"
 

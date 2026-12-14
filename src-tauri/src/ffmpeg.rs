@@ -54,6 +54,47 @@ pub struct Probe {
     pub size_bytes: u64,
 }
 
+/// How far the first audio sample is from the first video frame in the file, in seconds
+/// (positive = the sound starts later than the picture). Read from the packet timestamps, so
+/// it shows whether the file itself is out of sync, independent of any player.
+pub fn av_offset(path: &str) -> Option<f64> {
+    let out = command()
+        .args(["-v", "error", "-t", "4", "-i", path, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-f", "framecrc", "-"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    parse_av_offset(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn parse_av_offset(text: &str) -> Option<f64> {
+    let mut tb: [f64; 2] = [0.0; 2];
+    let mut first: [Option<f64>; 2] = [None; 2];
+    for line in text.lines() {
+        if let Some(r) = line.strip_prefix("#tb ") {
+            let (i, v) = r.split_once(':')?;
+            let (n, d) = v.trim().split_once('/')?;
+            if let Ok(i) = i.trim().parse::<usize>() {
+                if i < 2 {
+                    tb[i] = n.trim().parse::<f64>().ok()? / d.trim().parse::<f64>().ok()?;
+                }
+            }
+        } else if !line.starts_with('#') {
+            let f: Vec<&str> = line.split(',').map(|x| x.trim()).collect();
+            if f.len() < 3 {
+                continue;
+            }
+            let (Ok(i), Ok(pts)) = (f[0].parse::<usize>(), f[2].parse::<f64>()) else { continue };
+            if i < 2 && tb[i] > 0.0 {
+                let t = pts * tb[i];
+                // Video comes out in decode order: the first *shown* frame is the lowest pts.
+                first[i] = Some(first[i].map_or(t, |x: f64| if i == 0 { x.min(t) } else { x }));
+            }
+        }
+    }
+    Some(first[1]? - first[0]?)
+}
+
 pub fn probe(path: &str) -> Result<Probe, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("Can't read file: {e}"))?;
     let out = command()
@@ -950,6 +991,13 @@ pub(crate) fn hash(v: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn av_offset_from_framecrc() {
+        let t = "#format: frame checksums\n#tb 0: 1/90000\n#media_type 0: video\n#tb 1: 1/48000\n#media_type 1: audio\n0, 8100, 9000, 1500, 10, 0x1\n0, 9600, 12000, 1500, 10, 0x1\n1, 7200, 7200, 1024, 10, 0x1\n";
+        // video shows at 0.1 s, audio at 0.15 s
+        assert!((parse_av_offset(t).unwrap() - 0.05).abs() < 1e-9);
+    }
 
     fn probe_fixture(w: u32, h: u32, fps: f64, dur: f64, size_mb: f64) -> Probe {
         Probe {

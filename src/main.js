@@ -195,6 +195,17 @@ function applyClip(c) {
   const fps = Math.round(p.fps * 100) / 100;
   $("file-meta").innerHTML = [`${p.width}×${p.height}`, `${fps} fps`, escapeHtml(p.vcodec.toUpperCase()), fmtShort(p.duration), `<b>${fmtMb(p.size_bytes / 1e6)}</b>`]
     .map((x) => `<span>${x}</span>`).join("");
+  if (p.has_audio) {
+    // Is the *file* out of sync? Read from its timestamps, so it's independent of the preview.
+    invoke("av_offset", { path }).then((off) => {
+      if (off == null || state.probe?.path !== path) return;
+      const ms = Math.round(off * 1000);
+      const el = document.createElement("span");
+      el.title = "How far the sound starts from the picture in the file itself. Anything over ~40 ms is noticeable.";
+      el.innerHTML = Math.abs(ms) < 40 ? `A/V in sync` : `<b style="color:#ffb454">A/V ${ms > 0 ? "+" : "−"}${Math.abs(ms)} ms</b>`;
+      if ($("file-name").title === path) $("file-meta").appendChild(el);
+    });
+  }
   $("t-dur").textContent = fmt(p.duration);
   $("preview-note").hidden = true;
   app.classList.remove("empty");
@@ -1588,7 +1599,7 @@ async function chooseLibFolder() {
 async function refreshLibrary() {
   const has = !!lib.root;
   $("library").classList.toggle("has-folder", has);
-  for (const id of ["lib-search", "lib-refresh"]) $(id).hidden = !has;
+  for (const id of ["lib-search", "lib-refresh", "lib-sort", "lib-dir"]) $(id).hidden = !has;
   $("lib-pick").textContent = has ? "Change folder…" : "Choose folder…";
   $("lib-path").textContent = lib.root;
   $("lib-path").title = lib.root;
@@ -1622,6 +1633,40 @@ function renderFolderSelect() {
   sel.value = subs.includes(cur) ? cur : "*";
 }
 
+// ---- sorting (like a file browser): Date / Name / Type / Size / Folder, either way round
+lib.sort = localStorage.getItem("libSort") || "date";
+lib.desc = localStorage.getItem("libDesc") !== "0"; // newest / biggest first by default
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+function sortLibrary() {
+  const dir = lib.desc ? -1 : 1;
+  const typeKey = (e) => `${e.kind}\u0000${extOf(e.path)}`;
+  const cmp = {
+    date: (a, b) => a.mtime - b.mtime,
+    name: (a, b) => collator.compare(a.name, b.name),
+    type: (a, b) => collator.compare(typeKey(a), typeKey(b)),
+    size: (a, b) => a.size_bytes - b.size_bytes,
+    folder: (a, b) => collator.compare(a.folder, b.folder),
+  }[lib.sort] || ((a, b) => a.mtime - b.mtime);
+  // Ties fall back to newest first so the order is stable.
+  lib.shown.sort((a, b) => dir * cmp(a, b) || b.mtime - a.mtime || collator.compare(a.name, b.name));
+  $("lib-sort").value = lib.sort;
+  $("lib-dir").textContent = lib.desc ? "↓" : "↑";
+  $("lib-dir").title = lib.desc ? "Descending (click for ascending)" : "Ascending (click for descending)";
+}
+$("lib-sort").onchange = (e) => {
+  lib.sort = e.target.value;
+  // Name and type read naturally A→Z, the rest biggest/newest first.
+  lib.desc = !["name", "type", "folder"].includes(lib.sort);
+  localStorage.setItem("libSort", lib.sort);
+  localStorage.setItem("libDesc", lib.desc ? "1" : "0");
+  filterLibrary();
+};
+$("lib-dir").onclick = () => {
+  lib.desc = !lib.desc;
+  localStorage.setItem("libDesc", lib.desc ? "1" : "0");
+  filterLibrary();
+};
+
 const lib_kind_noun = () => ({ image: "screenshot", video: "video", audio: "audio file", doc: "document" })[lib.kind] || "item";
 function countLabel() {
   const total = lib.all.length;
@@ -1642,6 +1687,7 @@ function filterLibrary() {
     b.classList.toggle("active", b.dataset.k === lib.kind);
   }
   lib.shown = lib.all.filter((e) => (lib.kind === "all" || e.kind === lib.kind) && (sub === "*" || e.folder === sub) && (!q || e.name.toLowerCase().includes(q)));
+  sortLibrary();
   $("lib-count").textContent = countLabel();
   const grid = $("lib-grid");
   grid.innerHTML = "";
