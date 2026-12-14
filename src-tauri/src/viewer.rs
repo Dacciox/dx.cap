@@ -351,8 +351,7 @@ fn set_aumid(hwnd: isize, id: &str) {
         let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(hwnd as *mut _)) else {
             return;
         };
-        // ManuallyDrop: the string buffer is owned by `w`, so the variant must not free it
-        let pv = PROPVARIANT {
+                let pv = PROPVARIANT {
             Anonymous: PROPVARIANT_0 {
                 Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
                     vt: VT_LPWSTR,
@@ -365,6 +364,9 @@ fn set_aumid(hwnd: isize, id: &str) {
         };
         let _ = store.SetValue(&PKEY_AppUserModel_ID, &pv);
         let _ = store.Commit();
+        // PROPVARIANT's Drop would call PropVariantClear and CoTaskMemFree our Vec buffer
+        // (heap corruption, instant crash), so it must never run.
+        std::mem::forget(pv);
     }
 }
 
