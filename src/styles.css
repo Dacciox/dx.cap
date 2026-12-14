@@ -667,3 +667,6 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 @container (max-width: 640px) {
   #lib-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--cell, 176px), calc((100cqw - 60px) / 2)), 1fr)); }
 }
+
+.clip .rp-tags { position: absolute; left: 5px; top: 5px; display: flex; gap: 4px; z-index: 2; }
+.clip .rp-tags .rp-tag { position: static; }
