@@ -1683,20 +1683,35 @@ $("rp-save").onclick = async () => {
   try { await invoke("replay_save"); } catch (err) { $("rp-sub").textContent = String(err); }
 };
 
+const PRESET_LENS = [30, 60, 120, 300];
 function syncDialog() {
   const d = rp.draft;
+  const custom = rp.customLen || !PRESET_LENS.includes(d.length_secs);
   for (const seg of document.querySelectorAll("#rp-dlg .rseg")) {
     const v = String(d[seg.dataset.key]);
-    for (const s of seg.children) s.classList.toggle("on", s.dataset.v === v);
+    for (const s of seg.children) {
+      const on = seg.dataset.key === "length_secs" ? (s.dataset.v === "custom" ? custom : !custom && s.dataset.v === v) : s.dataset.v === v;
+      s.classList.toggle("on", on);
+    }
   }
+  $("rp-custom-row").style.display = custom ? "" : "none";
+  if (document.activeElement !== $("rp-custom")) $("rp-custom").value = +(d.length_secs / 60).toFixed(2);
+  $("rp-mon-row").style.display = !d.game_only || d.fallback_desktop ? "" : "none";
   $("rp-hotkey").textContent = d.hotkey;
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer (pick a clip folder on the start screen to change this)";
 }
-$("rp-settings").onclick = () => {
+$("rp-settings").onclick = async () => {
   rp.draft = { ...rp.cfg, folder: rp.cfg.folder || lib.root };
+  rp.customLen = false;
+  const mons = await invoke("replay_monitors").catch(() => []);
+  const sel = $("rp-monitor");
+  sel.innerHTML = "";
+  for (const m of mons) sel.add(new Option(m.label, m.id));
+  const main = mons.find((m) => m.primary);
+  sel.value = mons.some((m) => m.id === rp.draft.monitor) ? rp.draft.monitor : main?.id ?? "";
   syncDialog();
   $("rp-dlg").hidden = false;
 };
@@ -1712,10 +1727,18 @@ for (const seg of document.querySelectorAll("#rp-dlg .rseg")) {
   seg.onclick = (e) => {
     const v = e.target.dataset?.v;
     if (v === undefined) return;
+    if (v === "custom") { rp.customLen = true; syncDialog(); $("rp-custom").focus(); return; }
+    if (seg.dataset.key === "length_secs") rp.customLen = false;
     rp.draft[seg.dataset.key] = v === "true" ? true : v === "false" ? false : /^\d+$/.test(v) ? Number(v) : v;
     syncDialog();
   };
 }
+$("rp-custom").oninput = (e) => {
+  const m = parseFloat(e.target.value);
+  if (m > 0) rp.draft.length_secs = Math.min(900, Math.max(10, Math.round(m * 60)));
+};
+$("rp-custom").onchange = syncDialog;
+$("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 $("rp-hk-change").onclick = () => {
@@ -1731,8 +1754,6 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { rp.listening = false; syncDialog(); $("rp-hotkey").classList.remove("listening"); return; }
   let key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
   if (!/^(F\d+|[A-Z0-9]|Space|Insert|Home|End|PageUp|PageDown|Delete|Backquote)$/.test(key)) return;
-  const isF = /^F\d+$/.test(key);
-  if (!isF && !(e.ctrlKey || e.altKey || e.shiftKey)) return; // plain letters would clash with typing
   const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
   rp.draft.hotkey = [...mods, key].join("+");
   rp.listening = false;

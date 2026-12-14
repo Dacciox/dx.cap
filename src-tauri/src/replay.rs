@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const SEG_SECS: u32 = 2;
-const MAX_LENGTH: u32 = 300;
+const MAX_LENGTH: u32 = 900;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -35,6 +35,8 @@ pub struct Config {
     pub game_only: bool,
     /// With `game_only`: record the whole desktop while no game is detected.
     pub fallback_desktop: bool,
+    /// Monitor to record when capturing the desktop (DXGI device name, "" = main monitor).
+    pub monitor: String,
     /// Where replays are saved (the clip library folder).
     pub folder: String,
     /// Show a small toast window when a replay is saved.
@@ -50,6 +52,7 @@ impl Default for Config {
             quality: "1080p60".into(),
             game_only: true,
             fallback_desktop: false,
+            monitor: String::new(),
             folder: String::new(),
             notify: true,
         }
@@ -141,7 +144,8 @@ pub fn apply(app: &AppHandle, cfg: Config) {
     let restart_needed = old.length_secs != cfg.length_secs
         || old.quality != cfg.quality
         || old.game_only != cfg.game_only
-        || old.fallback_desktop != cfg.fallback_desktop;
+        || old.fallback_desktop != cfg.fallback_desktop
+        || old.monitor != cfg.monitor;
     if running && (!cfg.enabled || restart_needed) {
         stop(app);
     }
@@ -202,6 +206,8 @@ struct Target {
     hwnd: isize,
     pid: u32,
     name: String,
+    /// Monitor the game fills: left, top, right, bottom.
+    monitor: (i32, i32, i32, i32),
 }
 
 fn scale_for(quality: &str) -> (u32, u32, u32) {
@@ -234,14 +240,12 @@ fn encoder_args(kbps: u32) -> Vec<String> {
 fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u16) -> Result<Child, String> {
     let (max_h, fps, kbps) = scale_for(&cfg.quality);
     let mut c = ffmpeg::command();
-    c.args(["-loglevel", "error", "-f", "gdigrab", "-framerate", &fps.to_string(), "-draw_mouse", "0", "-i"]);
-    match target {
-        Some(t) => c.arg(format!("hwnd=0x{:x}", t.hwnd)),
-        None => c.arg("desktop"),
-    };
+    // Desktop Duplication (ddagrab) instead of gdigrab: no cursor flicker, and it sees fullscreen games.
+    let idx = output_index(cfg, target);
+    c.args(["-loglevel", "error", "-f", "lavfi", "-i", &format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse=0")]);
     c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{audio_port}")]);
     // Even dimensions are required by the encoders; cap the height if asked to.
-    let vf = if max_h > 0 { format!("scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12".into() };
+    let vf = if max_h > 0 { format!("hwdownload,format=bgra,scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { "hwdownload,format=bgra,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12".into() };
     c.args(["-map", "0:v", "-map", "1:a", "-vf", &vf, "-af", "aresample=async=1"]);
     c.args(encoder_args(kbps));
     c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &format!("expr:gte(t,n_forced*{SEG_SECS})")]);
@@ -476,6 +480,65 @@ fn capture_wasapi(out: &mut TcpStream, pid: Option<u32>, stop: &AtomicBool) -> R
     Ok(())
 }
 
+// ---------------------------------------------------------------- monitors
+
+#[derive(Clone, Serialize)]
+pub struct MonitorInfo {
+    /// DXGI device name, e.g. `\\.\DISPLAY1`.
+    pub id: String,
+    pub label: String,
+    pub primary: bool,
+    /// Index among the adapter's outputs, as ddagrab's `output_idx` wants it.
+    pub idx: u32,
+    pub rect: (i32, i32, i32, i32),
+}
+
+#[cfg(windows)]
+pub fn monitors() -> Vec<MonitorInfo> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return out };
+        let Ok(adapter) = factory.EnumAdapters1(0) else { return out };
+        let mut i = 0u32;
+        while let Ok(o) = adapter.EnumOutputs(i) {
+            if let Ok(d) = o.GetDesc() {
+                let r = d.DesktopCoordinates;
+                let id = String::from_utf16_lossy(&d.DeviceName).trim_end_matches('\0').to_string();
+                let primary = r.left == 0 && r.top == 0;
+                out.push(MonitorInfo { id, label: String::new(), primary, idx: i, rect: (r.left, r.top, r.right, r.bottom) });
+            }
+            i += 1;
+        }
+    }
+    for (k, m) in out.iter_mut().enumerate() {
+        let (w, h) = (m.rect.2 - m.rect.0, m.rect.3 - m.rect.1);
+        m.label = format!("Display {}{} · {}×{}", k + 1, if m.primary { " (main)" } else { "" }, w, h);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn monitors() -> Vec<MonitorInfo> {
+    Vec::new()
+}
+
+/// ddagrab output for this recording: the game's monitor, else the chosen one, else the main monitor.
+fn output_index(cfg: &Config, target: Option<&Target>) -> u32 {
+    let list = monitors();
+    if let Some(t) = target {
+        if let Some(m) = list.iter().find(|m| m.rect == t.monitor) {
+            return m.idx;
+        }
+    }
+    if !cfg.monitor.is_empty() {
+        if let Some(m) = list.iter().find(|m| m.id == cfg.monitor) {
+            return m.idx;
+        }
+    }
+    list.iter().find(|m| m.primary).map(|m| m.idx).unwrap_or(0)
+}
+
 // ---------------------------------------------------------------- saving
 
 #[derive(Clone, Serialize)]
@@ -695,7 +758,7 @@ mod win {
             let n = GetWindowTextW(hwnd, t.as_mut_ptr(), 256);
             let title = String::from_utf16_lossy(&t[..n.max(0) as usize]);
             let name = if !title.trim().is_empty() { title.trim().to_string() } else if !stem.is_empty() { stem } else { "Game".into() };
-            Some(Target { hwnd: hwnd as isize, pid, name })
+            Some(Target { hwnd: hwnd as isize, pid, name, monitor: (m.left, m.top, m.right, m.bottom) })
         }
     }
 }

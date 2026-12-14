@@ -163,8 +163,10 @@
         <header>Instant replay settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
         <div class="body">
           <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
-            <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span></div></div>
-          <div class="row"><div class="l">Save hotkey<small>Works while a game is focused</small></div>
+            <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span><span data-v="custom">Custom</span></div></div>
+          <div class="row" id="rp-custom-row"><div class="l">Custom length<small>Between 10 seconds and 15 minutes. Longer buffers use more disk space while recording</small></div>
+            <input id="rp-custom" type="number" min="0.2" max="15" step="0.5" /> <span class="dim">min</span></div>
+          <div class="row"><div class="l">Save hotkey<small>Works while a game is focused. A single key works too, but then that key does nothing else</small></div>
             <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
           <div class="row"><div class="l">Quality<small>Uses your GPU encoder when there is one</small></div>
             <div class="rseg" data-key="quality"><span data-v="720p30">720p30</span><span data-v="1080p60">1080p60</span><span data-v="native">Native</span></div></div>
@@ -172,6 +174,8 @@
             <label class="rp-sw"><input type="checkbox" id="rp-game-only" /><span></span></label></div>
           <div class="row" id="rp-fb-row"><div class="l">When no game is detected<small>Fallback</small></div>
             <div class="rseg" data-key="fallback_desktop"><span data-v="false">Don't record</span><span data-v="true">Whole desktop</span></div></div>
+          <div class="row" id="rp-mon-row"><div class="l">Monitor to record<small>Used when recording the desktop. The main monitor by default</small></div>
+            <select id="rp-monitor"></select></div>
           <div class="row"><div class="l">Notify when saved<small>A small toast in the screen corner</small></div>
             <label class="rp-sw"><input type="checkbox" id="rp-notify" /><span></span></label></div>
           <div class="row"><div class="l">Saved to<small id="rp-folder" class="num"></small></div></div>

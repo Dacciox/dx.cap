@@ -203,6 +203,11 @@ fn replay_set_config(app: AppHandle, config: replay::Config) {
 }
 
 #[tauri::command]
+fn replay_monitors() -> Vec<replay::MonitorInfo> {
+    replay::monitors()
+}
+
+#[tauri::command]
 fn replay_set_enabled(app: AppHandle, on: bool) {
     replay::set_enabled(&app, on);
 }
@@ -347,7 +352,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, open_clip])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, open_clip])
         .build(tauri::generate_context!())
         .expect("error while building Clip Trimmer");
     app.run(|app, event| {
