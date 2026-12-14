@@ -268,6 +268,8 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u
     c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &format!("expr:gte(t,n_forced*{SEG_SECS})")]);
     c.args(["-c:a", "aac", "-b:a", "160k"]);
     c.args(["-f", "segment", "-segment_time", &SEG_SECS.to_string(), "-segment_format", "mpegts", "-reset_timestamps", "0"]);
+    // Without this the segment being written stays at 0 bytes until it closes, so a save would miss the last <=2 s.
+    c.args(["-segment_format_options", "flush_packets=1"]);
     c.arg(dir.join("seg_%05d.ts"));
     c.stdout(Stdio::null()).stderr(Stdio::null());
     c.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))
@@ -583,9 +585,11 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
 
     let result = (|| {
         let want = secs.unwrap_or(cfg.length_secs).clamp(SEG_SECS, MAX_LENGTH);
-        let mut segs = segments(&dir);
-        segs.pop(); // newest is still being written
-        let take = (want / SEG_SECS) as usize;
+        let pressed = chrono::Local::now();
+        // The newest segment is still being written, but it is the most recent footage, so it is
+        // included (MPEG-TS can be read while it grows). One extra segment keeps the length at or above `want`.
+        let segs = segments(&dir);
+        let take = (want / SEG_SECS) as usize + 1;
         let from = segs.len().saturating_sub(take);
         let segs = &segs[from..];
         if segs.is_empty() {
@@ -597,6 +601,12 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         let who = if prev.target.is_empty() { "Desktop".to_string() } else { sanitize(&prev.target) };
         let out = folder.join(format!("Replay {who} {stamp}.mp4"));
 
+        let newest = segs.last().and_then(|p| std::fs::metadata(p).ok());
+        let newest_age = newest.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map(|d| d.as_millis()).unwrap_or(0);
+        log(&format!(
+            "save pressed {} · {} segments joined · newest segment {} KB, last written {} ms ago · target {}",
+            pressed.format("%H:%M:%S%.3f"), segs.len(), newest.map(|m| m.len() / 1024).unwrap_or(0), newest_age, prev.target
+        ));
         let list = dir.join("join.txt");
         let body: String = segs.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''"))).collect();
         std::fs::write(&list, body).map_err(|e| e.to_string())?;
@@ -644,6 +654,15 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
 pub fn clip_folder(app: &AppHandle) -> PathBuf {
     let cfg = app.state::<Replay>().config();
     if cfg.folder.is_empty() { default_folder() } else { PathBuf::from(cfg.folder) }
+}
+
+/// Small diagnostics log (`%TEMP%\cliptrimmer-replay.log`) to check what a save actually contained.
+fn log(line: &str) {
+    use std::io::Write;
+    let p = std::env::temp_dir().join("cliptrimmer-replay.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        let _ = writeln!(f, "{} {}", chrono::Local::now().format("%Y-%m-%d"), line);
+    }
 }
 
 fn default_folder() -> PathBuf {
