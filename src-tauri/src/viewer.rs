@@ -316,12 +316,56 @@ pub fn open(app: &AppHandle, paths: Vec<String>) {
         "image" => (1100.0, 760.0),
         _ => (1100.0, 700.0),
     };
-    let _ = WebviewWindowBuilder::new(app, "viewer", WebviewUrl::App("viewer.html".into()))
+    let built = WebviewWindowBuilder::new(app, "viewer", WebviewUrl::App("viewer.html".into()))
         .title("dx.cap")
         .inner_size(w, h)
         .min_inner_size(560.0, 420.0)
         .center()
         .build();
+    #[cfg(windows)]
+    if let Ok(win) = built {
+        // Own taskbar button: give this window its own AppUserModelID so Windows does not
+        // group it with the editor. Done on the main thread, where COM is initialised.
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(h) = win.hwnd() {
+                set_aumid(h.0 as isize, "dx.cap.viewer");
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = built;
+}
+
+#[cfg(windows)]
+fn set_aumid(hwnd: isize, id: &str) {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    use windows::Win32::System::Com::StructuredStorage::{
+        PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
+    };
+    use windows::Win32::System::Variant::VT_LPWSTR;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    let mut w: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(hwnd as *mut _)) else {
+            return;
+        };
+        // ManuallyDrop: the string buffer is owned by `w`, so the variant must not free it
+        let pv = PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_LPWSTR,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 { pwszVal: PWSTR(w.as_mut_ptr()) },
+                }),
+            },
+        };
+        let _ = store.SetValue(&PKEY_AppUserModel_ID, &pv);
+        let _ = store.Commit();
+    }
 }
 
 #[cfg(test)]
