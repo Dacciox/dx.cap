@@ -1714,7 +1714,10 @@ $("rp-save").onclick = async () => {
 };
 
 const HK_NAMES = { BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", NumpadAdd: "Num +", NumpadSubtract: "Num -", NumpadMultiply: "Num *", NumpadDivide: "Num /", NumpadDecimal: "Num .", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
-const hkLabel = (hk) => hk.split("+").map((k) => HK_NAMES[k] ?? k.replace(/^Numpad(\d)$/, "Num $1")).join("+");
+let layoutMap = null; // physical key -> the character it types on the user's layout
+navigator.keyboard?.getLayoutMap?.().then((m) => { layoutMap = m; if (rp.cfg) renderReplay(); }).catch(() => {});
+const keyChar = (k) => { const c = layoutMap?.get(/^[A-Z0-9]$/.test(k) ? (/^\d$/.test(k) ? "Digit" : "Key") + k : k); return c && c.length === 1 ? c.toUpperCase() : null; };
+const hkLabel = (hk) => hk.split("+").map((k) => keyChar(k) ?? HK_NAMES[k] ?? k.replace(/^Numpad(\d)$/, "Num $1")).join("+");
 const PRESET_LENS = [30, 60, 120, 300];
 function syncDialog() {
   const d = rp.draft;
@@ -1735,6 +1738,7 @@ function syncDialog() {
   $("rp-hotkey").textContent = hkLabel(d.hotkey);
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
+  $("rp-block").checked = !!d.block_key;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer (pick a clip folder on the start screen to change this)";
 }
@@ -1778,6 +1782,7 @@ for (const id of ["rp-len-min", "rp-len-sec"]) {
 }
 $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
+$("rp-block").onchange = (e) => { rp.draft.block_key = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 $("rp-hk-change").onclick = () => {
   rp.listening = true;
