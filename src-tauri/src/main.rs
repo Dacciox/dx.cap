@@ -212,8 +212,9 @@ fn cancel(runner: State<'_, Runner>) {
 // ---------------------------------------------------------------- viewers
 
 /// Open the built-in viewer (image, audio or video, by extension). Several audio files become a playlist.
+/// Must be async: building a window from a synchronous command runs on the main thread and deadlocks on Windows.
 #[tauri::command]
-fn open_viewer(app: AppHandle, paths: Vec<String>) {
+async fn open_viewer(app: AppHandle, paths: Vec<String>) {
     viewer::open(&app, paths);
 }
 
