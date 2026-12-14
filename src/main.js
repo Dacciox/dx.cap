@@ -5,6 +5,22 @@ const { revealItemInDir } = window.__TAURI__.opener;
 const { getCurrentWebview } = window.__TAURI__.webview;
 
 const $ = (id) => document.getElementById(id);
+const PLAY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5.5 3.2v9.6a.5.5 0 0 0 .76.43l7.6-4.8a.5.5 0 0 0 0-.86l-7.6-4.8a.5.5 0 0 0-.76.43z" fill="currentColor"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9.5" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>';
+// Bars glide toward their target instead of jumping each time a progress event arrives.
+function setBar(el, frac) {
+  frac = Math.max(0, Math.min(1, frac || 0));
+  if (el._cur == null || frac < el._cur - 0.001 || !el.isConnected) { el._cur = el._tgt = frac; el.style.width = `${frac * 100}%`; return; }
+  el._tgt = frac;
+  if (el._run) return;
+  el._run = true;
+  const step = () => {
+    const d = el._tgt - el._cur;
+    if (Math.abs(d) < 0.0005) { el._cur = el._tgt; el._run = false; } else { el._cur += d * 0.1; requestAnimationFrame(step); }
+    el.style.width = `${el._cur * 100}%`;
+  };
+  requestAnimationFrame(step);
+}
 const app = $("app"), video = $("video"), timeline = $("timeline");
 
 const state = {
@@ -104,6 +120,7 @@ const addClips = openMany;
 const load = (path) => addClip(path);
 
 async function addClip(path, { show = true, replace = -1 } = {}) {
+  if (show && !$("rp-dlg").hidden) closeDlg(); // a toast click can land while Settings is open
   // Screenshots open in the image editor.
   if (IMAGE_RE.test(path)) return void window.shotEd.open(path, { show });
   if (state.busy) return;
@@ -188,7 +205,7 @@ function applyClip(c) {
   $("normalize").checked = c.normalize;
   syncNameInput();
   state.previewStage = 0;
-  $("play-btn").textContent = "▶";
+  $("play-btn").innerHTML = PLAY_ICON;
   const path = p.path;
   $("file-name").textContent = fileName(path);
   $("file-name").title = path;
@@ -611,8 +628,8 @@ video.addEventListener("timeupdate", () => {
   renderTimeline();
 });
 video.addEventListener("seeked", () => (lastTime = video.currentTime));
-video.addEventListener("play", () => { $("play-btn").classList.add("on"); if (!scrubSound) $("play-btn").textContent = "❚❚"; });
-video.addEventListener("pause", () => { $("play-btn").classList.remove("on"); if (!scrubSound) $("play-btn").textContent = "▶"; });
+video.addEventListener("play", () => { $("play-btn").classList.add("on"); if (!scrubSound) $("play-btn").innerHTML = PAUSE_ICON; });
+video.addEventListener("pause", () => { $("play-btn").classList.remove("on"); if (!scrubSound) $("play-btn").innerHTML = PLAY_ICON; });
 window.addEventListener("resize", renderTimeline);
 
 // Smooth playhead while playing.
@@ -938,7 +955,7 @@ function setStatus(kind, opts = {}) {
   $("stage").textContent = opts.stage ?? "";
   $("eta").textContent = opts.eta ?? "";
   $("pct").textContent = opts.pct != null ? `${Math.floor(opts.pct * 100)}%` : "";
-  $("pfill").style.width = `${(opts.fill ?? 0) * 100}%`;
+  setBar($("pfill"), opts.fill ?? 0);
   const qc = $("qcount");
   qc.hidden = !opts.count;
   qc.textContent = opts.count ?? "";
@@ -970,7 +987,7 @@ function renderSegs(segs) {
   while (box.children.length < segs.length) box.appendChild(document.createElement("div")).appendChild(document.createElement("i"));
   segs.forEach((g, k) => {
     box.children[k].className = `s ${g.s}`;
-    box.children[k].firstChild.style.width = `${(g.s === "ok" || g.s === "err" ? 1 : g.f || 0) * 100}%`;
+    setBar(box.children[k].firstChild, g.s === "ok" || g.s === "err" ? 1 : g.f || 0);
   });
 }
 
@@ -1027,7 +1044,7 @@ listen("progress", ({ payload }) => {
   if (pct > 0.03 && elapsed > 2) eta = `~${fmtShort((elapsed / pct) * (1 - pct))} left`;
   runClip.prog = pct;
   const pg = document.querySelector(`.tab[data-uid="c${runClip.id}"] .pg`);
-  if (pg) pg.style.width = `${pct * 100}%`;
+  if (pg) setBar(pg, pct);
   if (runInfo.total > 1) {
     setStatus("busy", {
       stage: `Exporting ${runClip.name} · ${payload.stage}`, eta, pct, fill: 0,
@@ -1515,7 +1532,7 @@ function removeClip(i) {
     video.pause();
     video.removeAttribute("src"); // let go of the file
     video.load();
-    $("play-btn").textContent = "▶";
+    $("play-btn").innerHTML = PLAY_ICON;
     state.probe = null;
     state.cur = -1;
     setNormNote(null);
