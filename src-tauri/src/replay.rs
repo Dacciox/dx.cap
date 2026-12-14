@@ -797,7 +797,7 @@ mod hook {
     /// A key is matched by what it is, not by the character it types, so it works on any
     /// keyboard layout: text keys by scan code (the physical position), others by virtual key.
     #[derive(Clone, Copy)]
-    enum Key {
+    pub enum Key {
         Scan(u32, bool), // scan code, extended
         Vk(u32),
     }
@@ -812,8 +812,44 @@ mod hook {
     /// 0 = not tried yet, 1 = hook installed, 2 = failed
     static HOOK_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-    fn key_of(name: &str) -> Option<Key> {
+    fn num(s: &str) -> Option<u32> {
+        let s = s.trim();
+        match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            Some(h) => u32::from_str_radix(h, 16).ok(),
+            None => s.parse().ok(),
+        }
+    }
+
+    pub fn key_of(name: &str) -> Option<Key> {
         let n = name.trim();
+        // Raw forms: "VK:0xDD", "SC:0x0D", "OEM_6" (the escape hatch for odd keys).
+        let up = n.to_ascii_uppercase();
+        if let Some(v) = up.strip_prefix("VK:") {
+            return num(v).map(Key::Vk);
+        }
+        if let Some(v) = up.strip_prefix("SC:") {
+            return num(v).map(|sc| Key::Scan(sc & 0xFF, sc > 0xFF));
+        }
+        let oem = up.trim_start_matches("VK_");
+        let vk = match oem {
+            "OEM_1" => Some(0xBA),
+            "OEM_PLUS" => Some(0xBB),
+            "OEM_COMMA" => Some(0xBC),
+            "OEM_MINUS" => Some(0xBD),
+            "OEM_PERIOD" => Some(0xBE),
+            "OEM_2" => Some(0xBF),
+            "OEM_3" => Some(0xC0),
+            "OEM_4" => Some(0xDB),
+            "OEM_5" => Some(0xDC),
+            "OEM_6" => Some(0xDD),
+            "OEM_7" => Some(0xDE),
+            "OEM_8" => Some(0xDF),
+            "OEM_102" => Some(0xE2),
+            _ => None,
+        };
+        if let Some(v) = vk {
+            return Some(Key::Vk(v));
+        }
         if n.len() == 1 {
             let c = n.chars().next()?.to_ascii_uppercase();
             let sc = match c {
@@ -924,6 +960,10 @@ mod hook {
         NAMES.iter().find(|n| hit(n)).map(|n| n.to_string())
     }
 
+    pub fn valid(s: &str) -> bool {
+        parse(s).is_some()
+    }
+
     /// Next key press, as a hotkey string, sent to the UI as "replay-key" (Escape cancels with "").
     pub fn capture() -> bool {
         for _ in 0..40 {
@@ -963,13 +1003,15 @@ mod hook {
                             if held(0x11) { parts.push("Ctrl".into()); }
                             if held(0x12) { parts.push("Alt".into()); }
                             if held(0x10) { parts.push("Shift".into()); }
-                            match name_of(kb) {
-                                Some(n) => { parts.push(n); parts.join("+") }
-                                None => String::new(),
-                            }
+                            // Keys missing from the name table are kept by raw code instead of being dropped.
+                            let n = name_of(kb).unwrap_or_else(|| format!("VK:0x{:X}", kb.vkCode));
+                            parts.push(n);
+                            parts.join("+")
                         };
                         if let Some(app) = APP.get() {
-                            let _ = app.emit("replay-key", out);
+                            let _ = app.emit("replay-key", serde_json::json!({
+                                "hotkey": out, "vk": kb.vkCode, "scan": kb.scanCode, "ext": kb.flags & 1 != 0,
+                            }));
                         }
                     }
                     return 1;
@@ -1040,8 +1082,16 @@ mod hook {
 mod hook {
     use super::*;
     pub fn set(_: &AppHandle, _: &str, _: bool) {}
+    pub fn valid(_: &str) -> bool {
+        true
+    }
     pub fn capture() -> bool {
         false
     }
     pub fn cancel_capture() {}
+}
+
+/// Does this hotkey text name a key the listener understands?
+pub fn hotkey_valid(s: &str) -> bool {
+    hook::valid(s)
 }
