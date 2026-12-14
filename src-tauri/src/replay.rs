@@ -254,6 +254,8 @@ pub(crate) fn encoder_args(kbps: u32) -> Vec<String> {
     v
 }
 
+static USE_GDI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn ffmpeg_log() -> PathBuf {
     std::env::temp_dir().join("cliptrimmer-replay-ffmpeg.log")
 }
@@ -268,11 +270,23 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u
     let (max_h, fps, kbps) = scale_for(&cfg.quality);
     let mut c = ffmpeg::command();
     // Desktop Duplication (ddagrab) instead of gdigrab: no cursor flicker, and it sees fullscreen games.
+    let gdi = USE_GDI.load(std::sync::atomic::Ordering::SeqCst);
     let idx = output_index(cfg, target);
-    c.args(["-loglevel", "error", "-f", "lavfi", "-i", &format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse=0")]);
+    if gdi {
+        // Fallback when Desktop Duplication is busy (another app holds it): classic GDI capture of that monitor.
+        let (l, t, r, b) = output_rect(cfg, target);
+        c.args(["-loglevel", "error", "-f", "gdigrab", "-framerate", &fps.to_string(), "-draw_mouse", "0"]);
+        if r > l && b > t {
+            c.args(["-offset_x", &l.to_string(), "-offset_y", &t.to_string(), "-video_size", &format!("{}x{}", r - l, b - t)]);
+        }
+        c.args(["-i", "desktop"]);
+    } else {
+        c.args(["-loglevel", "error", "-f", "lavfi", "-i", &format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse=0")]);
+    }
     c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{audio_port}")]);
     // Even dimensions are required by the encoders; cap the height if asked to.
-    let vf = if max_h > 0 { format!("hwdownload,format=bgra,scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { "hwdownload,format=bgra,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12".into() };
+    let dl = if gdi { "format=bgra," } else { "hwdownload,format=bgra," };
+    let vf = if max_h > 0 { format!("{dl}scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { format!("{dl}scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12") };
     c.args(["-map", "0:v", "-map", "1:a", "-vf", &vf, "-af", "aresample=async=1"]);
     c.args(encoder_args(kbps));
     c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &format!("expr:gte(t,n_forced*{SEG_SECS})")]);
@@ -407,6 +421,9 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 
         if ended_by_exit && started.elapsed() < Duration::from_secs(8) {
             // FFmpeg died right away: capture is probably blocked (anti-cheat, protected window).
+            if ffmpeg_error().to_lowercase().contains("busy") && !USE_GDI.swap(true, Ordering::SeqCst) {
+                log("Desktop Duplication busy: switching replay to GDI capture");
+            }
             fails.push(Instant::now());
             fails.retain(|t| t.elapsed() < Duration::from_secs(60));
             if fails.len() >= 3 {
@@ -571,6 +588,20 @@ fn output_index(cfg: &Config, target: Option<&Target>) -> u32 {
         }
     }
     list.iter().find(|m| m.primary).map(|m| m.idx).unwrap_or(0)
+}
+
+/// Desktop rectangle of the monitor being recorded (same choice as `output_index`).
+fn output_rect(cfg: &Config, target: Option<&Target>) -> (i32, i32, i32, i32) {
+    if let Some(t) = target {
+        return t.monitor;
+    }
+    let list = monitors();
+    if !cfg.monitor.is_empty() {
+        if let Some(m) = list.iter().find(|m| m.id == cfg.monitor) {
+            return m.rect;
+        }
+    }
+    list.iter().find(|m| m.primary).map(|m| m.rect).unwrap_or((0, 0, 0, 0))
 }
 
 // ---------------------------------------------------------------- saving
