@@ -167,8 +167,8 @@
 
   // ------------------------------------------------------------ history (objects + base image)
   function snapshot() { return { base: S.base, objs: S.objs.slice() }; }
-  function pushUndo() { S.undo.push(snapshot()); S.redo.length = 0; if (S.undo.length > 60) S.undo.shift(); S.dirty = true; S.thumb = null; syncBtns(); renderTabs(); }
-  function restore(s) { S.thumb = null; S.base = s.base; S.objs = s.objs.slice(); S.crop = null; $("se-cropbar").hidden = true; draw(); syncBtns(); renderTabs(); }
+  function pushUndo() { S.undo.push(snapshot()); S.redo.length = 0; if (S.undo.length > 60) S.undo.shift(); S.dirty = true; S.thumb = null; syncBtns(); notify(); }
+  function restore(s) { S.thumb = null; S.base = s.base; S.objs = s.objs.slice(); S.crop = null; $("se-cropbar").hidden = true; draw(); syncBtns(); notify(); }
   function undo() { if (!S?.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); }
   function redo() { if (!S?.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); }
   function syncBtns() { $("se-undo").disabled = !S.undo.length; $("se-redo").disabled = !S.redo.length; }
@@ -314,16 +314,19 @@
       }
       await invoke("save_image", { path, data });
       S.dirty = false;
-      renderTabs();
+      notify();
       msg(`Saved ${path.split(/[\\/]/).pop()}`);
       window.dispatchEvent(new Event("focus")); // refreshes the library
     } catch (e) { msg(String(e), 6000); }
   }
 
   // ------------------------------------------------------------ open / close
-  // Every open screenshot is a tab with its own undo history, tool and colours.
+  // Every open screenshot is a tab (the tab row itself lives in main.js) with its own undo history, tool and colours.
   const tabs = [];
+  let seq = 0;
   const fileOf = (p) => p.split(/[\\/]/).pop();
+  const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+  const notify = () => emit("shot-change");
 
   function tabThumb(t) {
     if (t.thumb) return t.thumb;
@@ -331,25 +334,6 @@
     const k = Math.max(84 / t.base.width, 48 / t.base.height), w = t.base.width * k, h = t.base.height * k;
     g.drawImage(t.base, (84 - w) / 2, (48 - h) / 2, w, h);
     return (t.thumb = c.toDataURL("image/jpeg", 0.7));
-  }
-  function renderTabs() {
-    const list = $("se-tablist");
-    list.innerHTML = "";
-    tabs.forEach((t) => {
-      const el = document.createElement("div");
-      el.className = `tab${t === S ? " sel" : ""}`;
-      el.title = t.path + (t.dirty ? "\nUnsaved changes" : "");
-      el.innerHTML = `<div class="t"><img alt="" class="ok" /></div><span class="nm"></span><span class="dot ${t.dirty ? "dirty" : "none"}"></span><button class="x" title="Close (unsaved changes ask first)">✕</button>`;
-      el.querySelector("img").src = tabThumb(t);
-      el.querySelector(".nm").textContent = fileOf(t.path).replace(/\.[^.]+$/, "");
-      el.onclick = (ev) => { if (!ev.target.closest(".x")) activate(t); };
-      el.onauxclick = (ev) => { if (ev.button === 1) closeTab(t); };
-      el.querySelector(".x").onclick = (ev) => { ev.stopPropagation(); closeTab(t); };
-      list.appendChild(el);
-    });
-    list.querySelector(".tab.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    const n = tabs.length, d = tabs.filter((t) => t.dirty).length;
-    $("se-tabsum").textContent = n > 1 ? `${n} screenshots${d ? ` · ${d} unsaved` : ""}` : "";
   }
   function activate(t) {
     S = t;
@@ -359,49 +343,41 @@
     cv.width = t.base.width; cv.height = t.base.height;
     applyZoom();
     draw();
-    renderTabs();
+    notify();
   }
-  async function open(path) {
+  // Opens a screenshot as a tab (or finds it again); { show: false } only adds the tab.
+  async function open(path, { show = true } = {}) {
     const ex = tabs.find((t) => t.path === path);
-    if (ex) return activate(ex);
+    if (ex) { if (show) activate(ex); return ex; }
     try {
       const url = await invoke("read_image", { path });
       const img = new Image();
       await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej("Couldn't read this image"); img.src = url; });
       const base = newCanvas(img.naturalWidth, img.naturalHeight);
       base.getContext("2d").drawImage(img, 0, 0);
-      const t = { path, base, objs: [], undo: [], redo: [], tool: "crop", color: S?.color || COLORS[0], width: S?.width || 4, drag: null, crop: null, dirty: false, fit: true, scale: 1 };
+      const t = { uid: "s" + ++seq, path, base, objs: [], undo: [], redo: [], tool: "crop", color: S?.color || COLORS[0], width: S?.width || 4, drag: null, crop: null, dirty: false, fit: true, scale: 1 };
       tabs.push(t);
-      activate(t);
-    } catch (e) { alert(String(e)); }
+      emit("shot-opened", t);
+      if (show) activate(t);
+      return t;
+    } catch (e) { alert(String(e)); return null; }
   }
-  // Hide the editor but keep the tabs (go back to the library to open another one).
-  function toLibrary() {
-    root.hidden = true;
-    window.dispatchEvent(new Event("focus"));
-  }
+  const hide = () => { root.hidden = true; };
+  // Returns false when the user keeps a tab with unsaved changes.
   function closeTab(t) {
-    if (t.dirty && !confirm("Close without saving your changes?")) return;
-    const i = tabs.indexOf(t);
-    tabs.splice(i, 1);
-    if (!tabs.length) {
-      S = null;
-      root.hidden = true;
-      window.dispatchEvent(new Event("focus"));
-      return;
-    }
-    if (S === t) activate(tabs[Math.min(i, tabs.length - 1)]);
-    else renderTabs();
+    if (t.dirty && !confirm("Close without saving your changes?")) return false;
+    const wasActive = S === t && !root.hidden;
+    tabs.splice(tabs.indexOf(t), 1);
+    if (S === t) { S = null; root.hidden = true; }
+    emit("shot-closed", { shot: t, wasActive });
+    return true;
   }
-  const close = () => closeTab(S);
 
   $("se-tools").onclick = (e) => { const b = e.target.closest("button"); if (b && S) setTool(b.dataset.t); };
   $("se-cols").onclick = (e) => { const c = e.target.dataset?.c; if (c && S) setColor(c); };
   $("se-w").onclick = (e) => { const w = +e.target.dataset?.w; if (w && S) setWidth(w); };
   $("se-undo").onclick = undo;
   $("se-redo").onclick = redo;
-  $("se-back").onclick = toLibrary;
-  $("se-tabadd").onclick = toLibrary;
   $("se-copy").onclick = copy;
   $("se-save").onclick = () => save(false);
   $("se-savecopy").onclick = () => save(true);
@@ -411,8 +387,8 @@
     if (!S || root.hidden) return;
     e.stopPropagation();
     const k = e.key.toLowerCase();
-    if (e.ctrlKey && e.key === "Tab" && tabs.length > 1) { e.preventDefault(); activate(tabs[(tabs.indexOf(S) + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length]); }
-    else if (e.key === "Escape") { if (S.crop) { S.crop = null; $("se-cropbar").hidden = true; draw(); } else toLibrary(); }
+    if (e.ctrlKey && e.key === "Tab") { e.preventDefault(); emit("tab-cycle", e.shiftKey ? -1 : 1); }
+    else if (e.key === "Escape") { if (S.crop) { S.crop = null; $("se-cropbar").hidden = true; draw(); } else emit("shot-library"); }
     else if (e.key === "Enter" && S.crop) applyCrop();
     else if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); redo(); }
@@ -426,5 +402,6 @@
   }, true);
   window.addEventListener("resize", () => { applyZoom(); draw(); });
   $("se-zoom").onclick = () => { if (S) { S.fit = true; applyZoom(); } };
-  window.openShot = open;
+  window.shotEd = { open, activate, hide, close: closeTab, thumb: tabThumb, hidden: () => root.hidden, get active() { return S; } };
+  window.openShot = (p) => open(p);
 })();
