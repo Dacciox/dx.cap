@@ -163,10 +163,10 @@ pub fn apply(app: &AppHandle, cfg: Config) {
 /// Listen for the save hotkey with a low-level keyboard hook rather than RegisterHotKey.
 /// The hook only observes keys, so it works even when another app (NVIDIA's overlay, say)
 /// already uses the same key, and any key can be bound, with or without modifiers.
-pub fn capture_key(app: &AppHandle) {
+pub fn capture_key(app: &AppHandle) -> bool {
     let hk = app.state::<Replay>().config().hotkey;
     hook::set(app, &hk, app.state::<Replay>().config().block_key); // makes sure the hook is running
-    hook::capture();
+    hook::capture()
 }
 
 pub fn cancel_capture_key() {
@@ -790,6 +790,7 @@ mod win {
 mod hook {
     use super::*;
     use std::sync::OnceLock;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -808,6 +809,8 @@ mod hook {
     static DOWN: AtomicBool = AtomicBool::new(false);
     static BLOCK: AtomicBool = AtomicBool::new(false);
     static CAPTURE: AtomicBool = AtomicBool::new(false);
+    /// 0 = not tried yet, 1 = hook installed, 2 = failed
+    static HOOK_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
     fn key_of(name: &str) -> Option<Key> {
         let n = name.trim();
@@ -922,8 +925,18 @@ mod hook {
     }
 
     /// Next key press, as a hotkey string, sent to the UI as "replay-key" (Escape cancels with "").
-    pub fn capture() {
-        CAPTURE.store(true, Ordering::SeqCst);
+    pub fn capture() -> bool {
+        for _ in 0..40 {
+            match HOOK_STATE.load(Ordering::SeqCst) {
+                1 => {
+                    CAPTURE.store(true, Ordering::SeqCst);
+                    return true;
+                }
+                2 => return false,
+                _ => std::thread::sleep(Duration::from_millis(25)),
+            }
+        }
+        false
     }
     pub fn cancel_capture() {
         CAPTURE.store(false, Ordering::SeqCst);
@@ -1005,11 +1018,14 @@ mod hook {
         DOWN.store(false, Ordering::SeqCst);
         if !STARTED.swap(true, Ordering::SeqCst) {
             std::thread::spawn(|| unsafe {
-                let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(proc), std::ptr::null_mut(), 0);
+                let module = GetModuleHandleW(std::ptr::null());
+                let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(proc), module, 0);
                 if h.is_null() {
+                    HOOK_STATE.store(2, Ordering::SeqCst);
                     STARTED.store(false, Ordering::SeqCst);
                     return;
                 }
+                HOOK_STATE.store(1, Ordering::SeqCst);
                 let mut msg: MSG = std::mem::zeroed();
                 while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                     TranslateMessage(&msg);
@@ -1024,6 +1040,8 @@ mod hook {
 mod hook {
     use super::*;
     pub fn set(_: &AppHandle, _: &str, _: bool) {}
-    pub fn capture() {}
+    pub fn capture() -> bool {
+        false
+    }
     pub fn cancel_capture() {}
 }

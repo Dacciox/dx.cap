@@ -208,11 +208,12 @@ fn replay_monitors() -> Vec<replay::MonitorInfo> {
 }
 
 #[tauri::command]
-fn replay_capture_key(app: AppHandle, on: bool) {
+fn replay_capture_key(app: AppHandle, on: bool) -> bool {
     if on {
-        replay::capture_key(&app);
+        replay::capture_key(&app)
     } else {
         replay::cancel_capture_key();
+        false
     }
 }
 

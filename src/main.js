@@ -1784,18 +1784,32 @@ $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
 $("rp-block").onchange = (e) => { rp.draft.block_key = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
+function finishKey(hotkey) {
+  rp.listening = false;
+  invoke("replay_capture_key", { on: false });
+  if (hotkey) rp.draft.hotkey = hotkey; // empty = Escape or an unknown key: keep the old one
+  $("rp-hotkey").classList.remove("listening");
+  syncDialog();
+}
 $("rp-hk-change").onclick = () => {
   rp.listening = true;
   $("rp-hotkey").textContent = "Press a key…";
   $("rp-hotkey").classList.add("listening");
-  invoke("replay_capture_key", { on: true }); // read from the system-wide hook: works for dead keys too
+  // The system-wide hook can read any key, even dead keys. The page's own key events below are the fallback.
+  invoke("replay_capture_key", { on: true }).catch(() => {});
 };
-listen("replay-key", ({ payload }) => {
+listen("replay-key", ({ payload }) => { if (rp.listening) finishKey(payload); });
+window.addEventListener("keydown", (e) => {
   if (!rp.listening) return;
-  rp.listening = false;
-  if (payload) rp.draft.hotkey = payload; // empty = Escape or an unknown key: keep the old one
-  $("rp-hotkey").classList.remove("listening");
-  syncDialog();
-});
+  e.preventDefault();
+  e.stopPropagation();
+  if (["Control", "Alt", "Shift", "Meta", "Dead"].includes(e.key) && !e.code) return;
+  if (["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"].includes(e.code)) return;
+  if (e.key === "Escape") return finishKey("");
+  const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
+  if (!key || key === "Unidentified") return;
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+  finishKey([...mods, key].join("+"));
+}, true);
 
 window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; }).catch(() => {});
