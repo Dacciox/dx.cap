@@ -462,7 +462,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #replay.recording .rp-dot { animation: rec 1.6s ease-in-out infinite; }
 @keyframes rec { 0% { box-shadow: 0 0 0 0 rgba(237,66,69,.55); } 70%,100% { box-shadow: 0 0 0 9px rgba(237,66,69,0); } }
 #gen-settings { border-radius: 10px; padding: 0; background: none; border: 0; }
-#gen-settings button { height: 100%; padding: 0 14px; background: var(--panel); border-radius: 10px; }
+#gen-settings button { height: 100%; padding: 0 14px; border-radius: 10px; }
 #rp-settings:hover { color: #fff; } #rp-settings:hover .gear { transform: rotate(60deg); }
 .gear { display: inline-block; transition: transform .45s var(--ease); }
 .rp-chip { border-radius: 10px; }
@@ -622,3 +622,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 .tag { border-radius: 5px; } #se-zoom { cursor: pointer; transition: color .15s, border-color .15s; } #se-zoom:hover { color: var(--accent); border-color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001s !important; transition-duration: .001s !important; } }
+
+/* buttons on the library's bottom strip match the dark buttons used inside panels */
+#replay button:not(.primary), #gen-settings button { background: var(--bg); }
+#replay button:not(.primary):hover:not(:disabled), #gen-settings button:hover:not(:disabled) { background: #232325; }
