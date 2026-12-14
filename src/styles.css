@@ -35,7 +35,8 @@ button.primary { background: var(--accent); border-color: var(--accent); font-we
 
 main { height: 100%; }
 main.empty #editor, main.empty #clips, main:not(.empty) #drop { display: none; }
-main:not(.empty) { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+main:not(.empty) { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+main:not(.empty) > #clips, main:not(.empty) > #editor { min-height: 0; min-width: 0; }
 main:not(.empty) #editor { padding-left: 10px; }
 #back-btn { margin-left: 6px; }
 main:not(.adding) #back-btn { display: none; }
