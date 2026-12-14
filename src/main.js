@@ -1846,7 +1846,8 @@ $("rp-save").onclick = async () => {
   try { await invoke("replay_save"); } catch (err) { $("rp-sub").textContent = String(err); }
 };
 
-const HK_NAMES = { BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", NumpadAdd: "Num +", NumpadSubtract: "Num -", NumpadMultiply: "Num *", NumpadDivide: "Num /", NumpadDecimal: "Num .", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+const HK_NAMES = {
+  PrintScreen: "Print Screen", BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", NumpadAdd: "Num +", NumpadSubtract: "Num -", NumpadMultiply: "Num *", NumpadDivide: "Num /", NumpadDecimal: "Num .", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
 let layoutMap = null; // physical key -> the character it types on the user's layout
 navigator.keyboard?.getLayoutMap?.().then((m) => { layoutMap = m; if (rp.cfg) renderReplay(); }).catch(() => {});
 const keyChar = (k) => { const c = layoutMap?.get(/^[A-Z0-9]$/.test(k) ? (/^\d$/.test(k) ? "Digit" : "Key") + k : k); return c && c.length === 1 ? c.toUpperCase() : null; };
@@ -1962,3 +1963,41 @@ window.addEventListener("keydown", (e) => {
 }, true);
 
 window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; }).catch(() => {});
+
+// ------------------------------------------------------------ screenshot / recording keys
+{
+  const cap = { cfg: null, draft: null, key: null };
+  const ids = { full_key: "cap-full", region_key: "cap-region", record_key: "cap-record" };
+  const paint = () => {
+    for (const k in ids) {
+      $(ids[k]).textContent = cap.key === k ? "Press a key…" : hkLabel(cap.draft[k]);
+      $(ids[k]).classList.toggle("listening", cap.key === k);
+    }
+  };
+  const stop = () => { if (cap.key) invoke("replay_capture_key", { on: false }); cap.key = null; };
+  const close = () => { stop(); $("cap-dlg").hidden = true; };
+  $("cap-open").onclick = async () => {
+    cap.cfg = await invoke("capture_get");
+    cap.draft = { ...cap.cfg };
+    $("cap-dlg").hidden = false;
+    paint();
+  };
+  for (const b of document.querySelectorAll(".cap-ch")) {
+    b.onclick = () => { stop(); cap.key = b.dataset.k; paint(); invoke("replay_capture_key", { on: true }).catch(() => {}); };
+  }
+  listen("replay-key", ({ payload }) => {
+    if (!cap.key) return;
+    const k = cap.key;
+    stop();
+    if (payload.hotkey) cap.draft[k] = payload.hotkey;
+    paint();
+  });
+  $("cap-reset").onclick = () => { stop(); cap.draft = { full_key: "PrintScreen", region_key: "Ctrl+PrintScreen", record_key: "Shift+PrintScreen" }; paint(); };
+  $("cap-ok").onclick = async () => {
+    const vals = Object.keys(ids).map((k) => cap.draft[k]);
+    if (new Set(vals).size < vals.length) { $("cap-diag").textContent = "Each action needs its own key."; return; }
+    await invoke("capture_set", { config: cap.draft });
+    close();
+  };
+  $("cap-x").onclick = $("cap-cancel").onclick = close;
+}

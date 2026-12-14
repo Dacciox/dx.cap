@@ -3,7 +3,7 @@
 //! frame, saved as a PNG in the clip folder and put on the clipboard.
 
 use crate::{library, replay};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
@@ -12,8 +12,52 @@ use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, Webv
 pub const ACT_REGION: u8 = 0;
 pub const ACT_FULL: u8 = 1;
 pub const ACT_RECORD: u8 = 2;
-/// Default bindings (Print Screen is swallowed so the Windows Snipping Tool stays out of the way).
-pub const BINDINGS: &[(u8, &str)] = &[(ACT_REGION, "PrintScreen"), (ACT_FULL, "Ctrl+PrintScreen"), (ACT_RECORD, "Shift+PrintScreen")];
+
+/// Hotkeys, kept in `capture.json` (Print Screen is swallowed so the Windows Snipping Tool stays out of the way).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    /// Whole monitor under the mouse, saved at once.
+    pub full_key: String,
+    /// Drag a region (or click a window), saved on release.
+    pub region_key: String,
+    /// Same selection, then records it.
+    pub record_key: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { full_key: "PrintScreen".into(), region_key: "Ctrl+PrintScreen".into(), record_key: "Shift+PrintScreen".into() }
+    }
+}
+
+fn config_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("capture.json"))
+}
+
+pub fn load_config(app: &AppHandle) -> Config {
+    config_path(app).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn register(app: &AppHandle, cfg: &Config) {
+    replay::register_binds(app, &[(ACT_FULL, cfg.full_key.as_str()), (ACT_REGION, cfg.region_key.as_str()), (ACT_RECORD, cfg.record_key.as_str())]);
+}
+
+#[tauri::command]
+pub fn capture_get(app: AppHandle) -> Config {
+    load_config(&app)
+}
+
+#[tauri::command]
+pub fn capture_set(app: AppHandle, config: Config) {
+    if let Some(p) = config_path(&app) {
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, serde_json::to_string_pretty(&config).unwrap_or_default());
+    }
+    register(&app, &config);
+}
 
 /// The whole virtual desktop (all monitors), top-down BGRA.
 struct Frame {
@@ -34,7 +78,7 @@ pub struct Shot {
 }
 
 pub fn init(app: &AppHandle) {
-    replay::register_binds(app, BINDINGS);
+    register(app, &load_config(app));
 }
 
 /// Called from the keyboard hook thread.
@@ -211,9 +255,123 @@ fn fmt_size(b: u64) -> String {
     }
 }
 
+/// The monitor the mouse is on, in virtual-desktop pixels (left, top, right, bottom).
+#[cfg(windows)]
+fn monitor_under_cursor() -> Option<(i32, i32, i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            return None;
+        }
+        let m = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        (GetMonitorInfoW(m, &mut mi) != 0).then(|| (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom))
+    }
+}
+
+#[cfg(not(windows))]
+fn monitor_under_cursor() -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+/// The monitor under the mouse, saved at once.
 fn full_screen(app: &AppHandle) -> Result<(), String> {
     let f = grab()?;
-    finish(app, &f, 0, 0, f.w, f.h, false).map(|_| ())
+    let (x, y, w, h) = match monitor_under_cursor() {
+        Some((l, t, r, b)) => ((l - f.x).max(0) as u32, (t - f.y).max(0) as u32, (r - l) as u32, (b - t) as u32),
+        None => (0, 0, f.w, f.h),
+    };
+    finish(app, &f, x, y, w, h, false).map(|_| ())
+}
+
+#[derive(Serialize)]
+pub struct WinRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub title: String,
+}
+
+/// Visible top-level windows, front to back, in virtual-desktop pixels.
+#[cfg(windows)]
+fn windows_list(skip: &[isize]) -> Vec<WinRect> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    struct Ctx {
+        out: Vec<WinRect>,
+        skip: Vec<isize>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> i32 {
+        let ctx = &mut *(lp as *mut Ctx);
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || ctx.skip.contains(&(hwnd as isize)) {
+            return 1;
+        }
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if ex & WS_EX_TOOLWINDOW != 0 && ex & WS_EX_APPWINDOW == 0 {
+            return 1;
+        }
+        let mut cloaked = 0u32;
+        DwmGetWindowAttribute(hwnd, 14, &mut cloaked as *mut u32 as *mut _, 4);
+        if cloaked != 0 {
+            return 1;
+        }
+        let n = GetWindowTextLengthW(hwnd);
+        if n == 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; n as usize + 1];
+        let got = GetWindowTextW(hwnd, buf.as_mut_ptr(), n + 1);
+        let title = String::from_utf16_lossy(&buf[..got.max(0) as usize]);
+        let mut r: RECT = std::mem::zeroed();
+        // The frame without the invisible resize border Windows 10/11 adds.
+        if DwmGetWindowAttribute(hwnd, 9, &mut r as *mut RECT as *mut _, std::mem::size_of::<RECT>() as u32) != 0 {
+            GetWindowRect(hwnd, &mut r);
+        }
+        if r.right - r.left > 20 && r.bottom - r.top > 20 {
+            ctx.out.push(WinRect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top, title });
+        }
+        1
+    }
+    let mut ctx = Ctx { out: Vec::new(), skip: skip.to_vec() };
+    unsafe {
+        EnumWindows(Some(cb), &mut ctx as *mut Ctx as LPARAM);
+    }
+    ctx.out
+}
+
+#[cfg(not(windows))]
+fn windows_list(_: &[isize]) -> Vec<WinRect> {
+    Vec::new()
+}
+
+/// Windows to snap to, relative to the frozen frame (the overlay itself is left out).
+#[tauri::command]
+pub fn snip_windows(app: AppHandle) -> Vec<WinRect> {
+    let skip: Vec<isize> = app.get_webview_window("snip").and_then(|w| w.hwnd().ok()).map(|h| vec![h.0 as isize]).unwrap_or_default();
+    let (fx, fy) = FRAME.lock().unwrap().as_ref().map(|f| (f.x, f.y)).unwrap_or((0, 0));
+    windows_list(&skip).into_iter().map(|mut w| { w.x -= fx; w.y -= fy; w }).collect()
+}
+
+/// The overlay has loaded the frozen picture: show it now, so there is no blank flash.
+#[tauri::command]
+pub fn snip_ready(app: AppHandle) {
+    show_overlay(&app);
+}
+
+fn show_overlay(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("snip") {
+        if win.is_visible().unwrap_or(false) {
+            return;
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 /// Freeze the screen and open the overlay.
@@ -254,8 +412,21 @@ fn start_region(app: &AppHandle, record: bool) {
             let _ = win.set_position(PhysicalPosition::new(x, y));
             let _ = win.set_size(PhysicalSize::new(w, h));
         }
-        let _ = win.show();
-        let _ = win.set_focus();
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            // No fade/slide when the window appears: the screen should just be frozen.
+            use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+            let off: i32 = 1;
+            unsafe {
+                DwmSetWindowAttribute(hwnd.0 as _, 3, &off as *const i32 as *const _, 4); // DWMWA_TRANSITIONS_FORCEDISABLED
+            }
+        }
+        // Shown when the page reports the picture is loaded; this is only the safety net.
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            show_overlay(&app2);
+        });
         Ok(())
     })();
     if let Err(e) = result {

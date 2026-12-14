@@ -18,13 +18,14 @@
       <div id="library" class="panel">
         <div id="lib-head">
           <h4>Clips</h4>
-          <div id="lib-kind" class="seg" hidden><button data-k="all">All</button><button data-k="video">Videos</button><button data-k="image">Shots</button></div>
+          <div id="lib-kind" class="kseg" hidden><button data-k="all">All</button><button data-k="video">Videos</button><button data-k="image">Shots</button></div>
           <span id="lib-path" class="dim"></span>
           <span id="lib-count" class="dim num"></span>
           <span class="grow"></span>
           <select id="lib-folder" hidden></select>
           <input id="lib-search" type="search" placeholder="Search" hidden />
           <button id="lib-refresh" title="Refresh" hidden><svg viewBox="0 0 16 16" width="13" height="13"><path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5v3.2h-3.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button id="cap-open" title="Screenshot and recording keys">⌨ Capture keys</button>
           <button id="lib-pick">Choose folder…</button>
         </div>
         <div id="lib-grid"></div>
@@ -159,6 +160,22 @@
       </div>
     </section>
 
+    <div id="cap-dlg" class="scrim" hidden>
+      <div class="dlg">
+        <header>Screenshot and recording keys <span class="grow"></span><button id="cap-x" class="ov-x">✕</button></header>
+        <div class="body">
+          <div class="row"><div class="l">Screenshot of this monitor<small>The monitor the mouse is on, saved at once</small></div>
+            <span class="kbd" id="cap-full"></span><button data-k="full_key" class="cap-ch">Change</button></div>
+          <div class="row"><div class="l">Screenshot of a region<small>Drag an area, or click a window. Saved when you let go</small></div>
+            <span class="kbd" id="cap-region"></span><button data-k="region_key" class="cap-ch">Change</button></div>
+          <div class="row"><div class="l">Record a region<small>Same selection, then records it. Press again to stop</small></div>
+            <span class="kbd" id="cap-record"></span><button data-k="record_key" class="cap-ch">Change</button></div>
+          <div class="row"><div class="l"><small id="cap-diag">Click Change, then press the keys you want. Esc keeps the old one</small></div></div>
+        </div>
+        <footer><button id="cap-reset">Reset</button><span class="grow"></span><button id="cap-cancel">Cancel</button><button id="cap-ok" class="primary">Save</button></footer>
+      </div>
+    </div>
+
     <div id="rp-dlg" class="scrim" hidden>
       <div class="dlg">
         <header>Instant replay settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
@@ -206,7 +223,7 @@
     </div>
     <div id="se-stage"><canvas id="se-cv"></canvas><div id="se-tip"></div></div>
     <div id="se-foot" class="panel">
-      <span id="se-name"></span><span id="se-dims" class="tag num"></span>
+      <span id="se-name"></span><span id="se-dims" class="tag num"></span><button id="se-zoom" class="tag" title="Zoom (Ctrl+scroll). Click or Ctrl+0 to fit">100%</button>
       <span class="grow"></span>
       <span id="se-msg" class="hint"></span>
       <div id="se-cropbar" hidden><button id="se-crop-ok" class="primary">Apply crop (Enter)</button><button id="se-crop-no">Cancel</button></div>

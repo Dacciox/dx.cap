@@ -848,6 +848,8 @@ mod hook {
     static DOWN: AtomicBool = AtomicBool::new(false);
     static BLOCK: AtomicBool = AtomicBool::new(false);
     static CAPTURE: AtomicBool = AtomicBool::new(false);
+    /// Key just taken by the hotkey picker: its key-up must not also fire a screenshot hotkey.
+    static PICKED_VK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     /// 0 = not tried yet, 1 = hook installed, 2 = failed
     static HOOK_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -1129,7 +1131,10 @@ mod hook {
                 if !is {
                     continue;
                 }
-                if up {
+                if up && PICKED_VK.swap(0, Ordering::SeqCst) == kb.vkCode {
+                    hit = true;
+                    b.down = false;
+                } else if up {
                     let was_down = std::mem::replace(&mut b.down, false);
                     if (b.combo.0, b.combo.1, b.combo.2) == (c, a, sh) {
                         hit = true;
@@ -1171,6 +1176,7 @@ mod hook {
                     // Swallow the whole press so a dead key can't leave an accent pending.
                     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
                         CAPTURE.store(false, Ordering::SeqCst);
+                        PICKED_VK.store(kb.vkCode, Ordering::SeqCst);
                         let out = if kb.vkCode == 0x1B {
                             String::new()
                         } else {
