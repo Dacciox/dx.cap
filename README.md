@@ -88,5 +88,5 @@ Works whenever the app runs (editor open or in the tray).
 - **Print Screen**: the screen freezes and dims; drag a region (handles to resize, arrow keys nudge by 1 px, Shift+arrows resize), then **Enter** saves, **Ctrl+C** only copies, **Esc** cancels. Pressing Print Screen again also cancels.
 - **Ctrl+Print Screen**: saves all monitors at once, no overlay.
 - Both go to the clipboard and into `Screenshots` inside your clip folder (`Screenshot <date>.png`), then a toast appears; click it to open the image. Tray menu has the same two actions.
-- Screenshots show up in the clip library with a SHOT tag and an All / Videos / Shots switch. Double-click opens them in your default image app for now.
+- Screenshots show up in the clip library with a SHOT tag and an All / Videos / Shots switch. Double-click opens the image editor: crop, rectangle, circle, arrow, line, pen, numbered steps and pixelate, in four colours and three widths, with undo/redo. Ctrl+C copies the result, **Save** overwrites a PNG (other formats are saved as a new PNG), **Save copy** writes `<name> edited.png`.
 - Print Screen is swallowed while the app runs so the Snipping Tool doesn't open as well. Games in exclusive fullscreen and protected windows may capture black.

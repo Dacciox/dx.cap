@@ -17,6 +17,7 @@ regex = "1"
 tauri-plugin-single-instance = "2"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 png = { version = "0.17", default-features = false }
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5"

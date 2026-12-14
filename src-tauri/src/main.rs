@@ -254,6 +254,37 @@ fn open_clip(app: AppHandle, path: String) {
     }
 }
 
+/// Image file as a data URL (so the editor's canvas is never tainted by a cross-origin load).
+#[tauri::command]
+async fn read_image(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let mime = match std::path::Path::new(&path).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("bmp") => "image/bmp",
+            _ => "image/png",
+        };
+        Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Write the editor's PNG (base64, no prefix). Returns the path written.
+#[tauri::command]
+async fn save_image(path: String, data: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| e.to_string())?;
+        std::fs::write(&path, bytes).map_err(|e| format!("Can't write {path}: {e}"))?;
+        Ok(path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Open a file with its default app (screenshots, until they have an editor of their own).
 #[tauri::command]
 fn open_path(app: AppHandle, path: String) {
@@ -401,7 +432,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, capture::snip_finish, capture::snip_cancel])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, read_image, save_image, capture::snip_finish, capture::snip_cancel])
         .build(tauri::generate_context!())
         .expect("error while building Clip Trimmer");
     app.run(|app, event| match event {
