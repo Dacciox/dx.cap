@@ -445,6 +445,7 @@
     if (e.code === "Space") return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && e.key === "Tab") { e.preventDefault(); emit("tab-cycle", e.shiftKey ? -1 : 1); }
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "w") { e.preventDefault(); closeTab(S); }
     else if (e.key === "Escape") { if (S.crop) { S.crop = null; $("se-cropbar").hidden = true; draw(); } else emit("shot-library"); }
     else if (e.key === "Enter" && S.crop) applyCrop();
     else if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); }

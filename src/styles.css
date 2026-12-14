@@ -497,7 +497,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #player-wrap.flash::after { content: ""; position: absolute; inset: 0; background: #fff; border-radius: 10px; animation: flashfade .4s ease-out forwards; pointer-events: none; }
 @keyframes flashfade { from { opacity: .55; } to { opacity: 0; } }
 
-#play-btn { border-radius: 50%; width: 34px; height: 34px; background: linear-gradient(180deg, #34353a, #2a2b2e) !important; border-color: #46464b; color: var(--accent); font-size: 12px; }
+#play-btn { border-radius: 6px; width: 34px; height: 30px; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg, #34353a, #2a2b2e) !important; border-color: #46464b; color: var(--accent); font-size: 12px; }
 #play-btn:hover { box-shadow: 0 0 0 1px var(--accent); border-color: var(--accent); }
 #play-btn.on { background: var(--accent) !important; color: var(--on-accent); box-shadow: none; }
 .mark { border-radius: 6px; }
@@ -628,3 +628,6 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 /* buttons on the library's bottom strip match the dark buttons used inside panels */
 #replay button:not(.primary), #gen-settings button { background: var(--bg); }
 #replay button:not(.primary):hover:not(:disabled), #gen-settings button:hover:not(:disabled) { background: #232325; }
+
+#pfill, #pseg .s i, .tab .pg { transition: none; }
+#play-btn svg { display: block; }
