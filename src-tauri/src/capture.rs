@@ -8,6 +8,20 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
+static SOUND: &[u8] = include_bytes!("../assets/shot.wav");
+
+/// The soft camera ding (if switched on). Plays in the background, never blocks.
+pub fn play_sound(app: &AppHandle) {
+    if !load_config(app).sound {
+        return;
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+        PlaySoundW(SOUND.as_ptr() as *const u16, std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+}
+
 /// What a hotkey does.
 pub const ACT_REGION: u8 = 0;
 pub const ACT_FULL: u8 = 1;
@@ -23,11 +37,13 @@ pub struct Config {
     pub region_key: String,
     /// Same selection, then records it.
     pub record_key: String,
+    /// A soft shutter sound when a screenshot is taken or a replay is saved.
+    pub sound: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { full_key: "PrintScreen".into(), region_key: "Ctrl+PrintScreen".into(), record_key: "Shift+PrintScreen".into() }
+        Config { full_key: "PrintScreen".into(), region_key: "Ctrl+PrintScreen".into(), record_key: "Shift+PrintScreen".into(), sound: true }
     }
 }
 
@@ -232,7 +248,8 @@ fn finish(app: &AppHandle, f: &Frame, x: u32, y: u32, w: u32, h: u32, copy_only:
     let copied = clip_to_clipboard(&dib24(f, x, y, w, h));
     if copy_only {
         copied?;
-        replay::toast_message(app, "Copied to clipboard", &format!("{w}×{h}"), None, None);
+        play_sound(app);
+        replay::toast_message(app, "Copied to clipboard", "Not saved to a file", None, None);
         return Ok(None);
     }
     let dir = shots_folder(app);
@@ -240,19 +257,11 @@ fn finish(app: &AppHandle, f: &Frame, x: u32, y: u32, w: u32, h: u32, copy_only:
     let path = unique_path(&dir);
     std::fs::write(&path, png_bytes(f, x, y, w, h)?).map_err(|e| e.to_string())?;
     let p = path.to_string_lossy().into_owned();
-    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    let sub = format!("{w}×{h} · {}{}", fmt_size(size), if copied.is_ok() { " · copied" } else { "" });
+    let sub = if copied.is_ok() { "Copied to clipboard" } else { "Saved to Screenshots" }.to_string();
     let thumb = library::thumbnail(&p).ok().and_then(|t| t.path);
+    play_sound(app);
     replay::toast_message(app, "Screenshot saved", &sub, Some(&p), thumb.as_deref());
     Ok(Some(Shot { path: p, width: w, height: h }))
-}
-
-fn fmt_size(b: u64) -> String {
-    if b >= 1_000_000 {
-        format!("{:.1} MB", b as f64 / 1e6)
-    } else {
-        format!("{} KB", (b / 1000).max(1))
-    }
 }
 
 /// The monitor the mouse is on, in virtual-desktop pixels (left, top, right, bottom).

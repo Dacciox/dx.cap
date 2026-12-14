@@ -1887,11 +1887,13 @@ $("rp-settings").onclick = async () => {
   const main = mons.find((m) => m.primary);
   sel.value = mons.some((m) => m.id === rp.draft.monitor) ? rp.draft.monitor : main?.id ?? "";
   syncDialog();
+  await capLoad().catch(() => {});
   $("rp-dlg").hidden = false;
 };
-const closeDlg = () => { if (rp.listening) invoke("replay_capture_key", { on: false }); rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
+const closeDlg = () => { capStop(); if (rp.listening) invoke("replay_capture_key", { on: false }); rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
 $("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
-$("rp-ok").onclick = () => {
+$("rp-ok").onclick = async () => {
+  if (!(await capSave())) return;
   rp.cfg = { ...rp.draft };
   invoke("replay_set_config", { config: rp.cfg });
   renderReplay();
@@ -1964,40 +1966,40 @@ window.addEventListener("keydown", (e) => {
 
 window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; }).catch(() => {});
 
-// ------------------------------------------------------------ screenshot / recording keys
-{
-  const cap = { cfg: null, draft: null, key: null };
-  const ids = { full_key: "cap-full", region_key: "cap-region", record_key: "cap-record" };
-  const paint = () => {
-    for (const k in ids) {
-      $(ids[k]).textContent = cap.key === k ? "Press a key…" : hkLabel(cap.draft[k]);
-      $(ids[k]).classList.toggle("listening", cap.key === k);
-    }
-  };
-  const stop = () => { if (cap.key) invoke("replay_capture_key", { on: false }); cap.key = null; };
-  const close = () => { stop(); $("cap-dlg").hidden = true; };
-  $("cap-open").onclick = async () => {
-    cap.cfg = await invoke("capture_get");
-    cap.draft = { ...cap.cfg };
-    $("cap-dlg").hidden = false;
-    paint();
-  };
-  for (const b of document.querySelectorAll(".cap-ch")) {
-    b.onclick = () => { stop(); cap.key = b.dataset.k; paint(); invoke("replay_capture_key", { on: true }).catch(() => {}); };
+// ------------------------------------------------------------ screenshot / recording keys (rows live in the settings dialog)
+const cap = { cfg: null, draft: null, key: null };
+const capIds = { full_key: "cap-full", region_key: "cap-region", record_key: "cap-record" };
+function capPaint() {
+  if (!cap.draft) return;
+  for (const k in capIds) {
+    $(capIds[k]).textContent = cap.key === k ? "Press a key…" : hkLabel(cap.draft[k]);
+    $(capIds[k]).classList.toggle("listening", cap.key === k);
   }
-  listen("replay-key", ({ payload }) => {
-    if (!cap.key) return;
-    const k = cap.key;
-    stop();
-    if (payload.hotkey) cap.draft[k] = payload.hotkey;
-    paint();
-  });
-  $("cap-reset").onclick = () => { stop(); cap.draft = { full_key: "PrintScreen", region_key: "Ctrl+PrintScreen", record_key: "Shift+PrintScreen" }; paint(); };
-  $("cap-ok").onclick = async () => {
-    const vals = Object.keys(ids).map((k) => cap.draft[k]);
-    if (new Set(vals).size < vals.length) { $("cap-diag").textContent = "Each action needs its own key."; return; }
-    await invoke("capture_set", { config: cap.draft });
-    close();
-  };
-  $("cap-x").onclick = $("cap-cancel").onclick = close;
 }
+function capStop() { if (cap.key) invoke("replay_capture_key", { on: false }); cap.key = null; }
+async function capLoad() {
+  cap.cfg = await invoke("capture_get");
+  cap.draft = { ...cap.cfg };
+  $("cap-diag").textContent = "Click Change, then press the keys you want. Esc keeps the old one";
+  $("cap-sound").checked = cap.draft.sound !== false;
+  capPaint();
+}
+$("cap-sound").onchange = (e) => { if (cap.draft) cap.draft.sound = e.target.checked; };
+// false = not saved (two actions share a key)
+async function capSave() {
+  const vals = Object.keys(capIds).map((k) => cap.draft[k]);
+  if (new Set(vals).size < vals.length) { $("cap-diag").textContent = "Each capture action needs its own key."; return false; }
+  await invoke("capture_set", { config: cap.draft });
+  return true;
+}
+for (const b of document.querySelectorAll(".cap-ch")) {
+  b.onclick = () => { capStop(); cap.key = b.dataset.k; capPaint(); invoke("replay_capture_key", { on: true }).catch(() => {}); };
+}
+listen("replay-key", ({ payload }) => {
+  if (!cap.key) return;
+  const k = cap.key;
+  capStop();
+  if (payload.hotkey) cap.draft[k] = payload.hotkey;
+  capPaint();
+});
+$("cap-reset").onclick = () => { capStop(); cap.draft = { ...cap.draft, full_key: "PrintScreen", region_key: "Ctrl+PrintScreen", record_key: "Shift+PrintScreen" }; capPaint(); };

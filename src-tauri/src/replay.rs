@@ -625,6 +625,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
     match &result {
         Ok(saved) => {
             let _ = app.emit("replay-saved", saved.clone());
+            crate::capture::play_sound(app);
             if cfg.notify {
                 toast(app, Some(saved), None);
             }

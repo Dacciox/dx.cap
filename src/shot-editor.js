@@ -6,7 +6,7 @@
 
   const ico = (d) => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const TOOLS = [
-    ["crop", "Crop (C)", ico('<path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/>'), "Drag the area to keep, Enter applies"],
+    ["crop", "Crop (C)", ico('<path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/>'), "Drag the area to keep. Inside moves it, edges resize it, outside starts over. Enter applies"],
     ["rect", "Rectangle (R)", ico('<rect x="4" y="6" width="16" height="12" rx="1.5"/>'), "Drag a rectangle"],
     ["ellipse", "Circle (O)", ico('<ellipse cx="12" cy="12" rx="9" ry="6.5"/>'), "Drag a circle, hold Shift for a perfect one"],
     ["arrow", "Arrow (A)", ico('<path d="M5 19L19 5M10 5h9v9"/>'), "Drag from the tail to the tip"],
@@ -179,12 +179,41 @@
     return [((e.clientX - r.left) / r.width) * cv.width, ((e.clientY - r.top) / r.height) * cv.height];
   };
   const clamp = (v, max) => Math.max(0, Math.min(max, v));
+  // Crop box: inside moves it, an edge or corner resizes it, outside starts a new one.
+  const normCrop = () => {
+    const r = S.crop;
+    return { x: Math.min(r.x1, r.x2), y: Math.min(r.y1, r.y2), w: Math.abs(r.x2 - r.x1), h: Math.abs(r.y2 - r.y1) };
+  };
+  function cropHit(x, y) {
+    if (!S.crop) return null;
+    const c = normCrop(), tol = Math.max(5, 9 / S.scale);
+    const nearL = Math.abs(x - c.x) <= tol, nearR = Math.abs(x - (c.x + c.w)) <= tol;
+    const nearT = Math.abs(y - c.y) <= tol, nearB = Math.abs(y - (c.y + c.h)) <= tol;
+    const inX = x >= c.x - tol && x <= c.x + c.w + tol, inY = y >= c.y - tol && y <= c.y + c.h + tol;
+    const hx = inY && nearL ? -1 : inY && nearR ? 1 : 0;
+    const hy = inX && nearT ? -1 : inX && nearB ? 1 : 0;
+    if (hx || hy) return { mode: "resize", hx, hy };
+    if (x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h) return { mode: "move" };
+    return null;
+  }
+  const CURSORS = { "-1,-1": "nwse-resize", "1,1": "nwse-resize", "1,-1": "nesw-resize", "-1,1": "nesw-resize", "-1,0": "ew-resize", "1,0": "ew-resize", "0,-1": "ns-resize", "0,1": "ns-resize" };
+  cv.addEventListener("pointermove", (e) => {
+    if (!S || S.drag || S.tool !== "crop") return;
+    const [x, y] = pos(e), h = cropHit(x, y);
+    cv.style.cursor = !h ? "crosshair" : h.mode === "move" ? "move" : CURSORS[`${h.hx},${h.hy}`];
+  });
   cv.addEventListener("pointerdown", (e) => {
     if (!S || e.button !== 0) return;
     cv.setPointerCapture(e.pointerId);
     let [x, y] = pos(e);
     x = clamp(x, cv.width); y = clamp(y, cv.height);
-    if (S.tool === "crop") { S.crop = { x1: x, y1: y, x2: x, y2: y }; S.drag = { crop: true }; return; }
+    if (S.tool === "crop") {
+      const hit = cropHit(x, y);
+      if (hit) S.drag = { crop: true, mode: hit.mode, hx: hit.hx, hy: hit.hy, sx: x, sy: y, o: normCrop() };
+      else { S.crop = { x1: x, y1: y, x2: x, y2: y }; S.drag = { crop: true, mode: "new" }; }
+      $("se-cropbar").hidden = true;
+      return;
+    }
     if (S.tool === "step") {
       pushUndo();
       S.objs.push({ k: "step", x1: x, y1: y, color: S.color, w: S.width, n: S.objs.filter((o) => o.k === "step").length + 1 });
@@ -199,7 +228,19 @@
     if (!S?.drag) return;
     let [x, y] = pos(e);
     x = clamp(x, cv.width); y = clamp(y, cv.height);
-    if (S.drag.crop) { S.crop.x2 = x; S.crop.y2 = y; }
+    if (S.drag.crop) {
+      const d = S.drag;
+      if (d.mode === "new") { S.crop.x2 = x; S.crop.y2 = y; }
+      else if (d.mode === "move") {
+        const nx = clamp(d.o.x + (x - d.sx), cv.width - d.o.w), ny = clamp(d.o.y + (y - d.sy), cv.height - d.o.h);
+        S.crop = { x1: nx, y1: ny, x2: nx + d.o.w, y2: ny + d.o.h };
+      } else {
+        let l = d.o.x, r = d.o.x + d.o.w, t = d.o.y, b = d.o.y + d.o.h;
+        if (d.hx < 0) l = x; else if (d.hx > 0) r = x;
+        if (d.hy < 0) t = y; else if (d.hy > 0) b = y;
+        S.crop = { x1: l, y1: t, x2: r, y2: b }; // flipping past the opposite edge is fine
+      }
+    }
     else {
       const o = S.drag.obj;
       if (o.k === "pen") o.pts.push([x, y]);
@@ -217,7 +258,7 @@
     S.drag = null;
     if (d.crop) {
       const r = S.crop;
-      if (Math.abs(r.x2 - r.x1) < 4 || Math.abs(r.y2 - r.y1) < 4) S.crop = null;
+      if (Math.abs(r.x2 - r.x1) < 4 || Math.abs(r.y2 - r.y1) < 4) S.crop = null; // a click just clears it
       $("se-cropbar").hidden = !S.crop;
     } else {
       const o = d.obj, moved = o.k === "pen" ? o.pts.length > 1 : Math.hypot(o.x2 - o.x1, o.y2 - o.y1) > 3;
@@ -286,10 +327,10 @@
       await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej("Couldn't read this image"); img.src = url; });
       const base = newCanvas(img.naturalWidth, img.naturalHeight);
       base.getContext("2d").drawImage(img, 0, 0);
-      S = { path, base, objs: [], undo: [], redo: [], tool: "arrow", color: COLORS[0], width: 4, drag: null, crop: null, dirty: false, fit: true, scale: 1 };
+      S = { path, base, objs: [], undo: [], redo: [], tool: "crop", color: COLORS[0], width: 4, drag: null, crop: null, dirty: false, fit: true, scale: 1 };
       $("se-name").textContent = path.split(/[\\/]/).pop();
       root.hidden = false;
-      setColor(S.color); setWidth(4); setTool("arrow"); syncBtns();
+      setColor(S.color); setWidth(4); setTool("crop"); syncBtns();
       cv.width = base.width; cv.height = base.height;
       applyZoom();
       draw();
