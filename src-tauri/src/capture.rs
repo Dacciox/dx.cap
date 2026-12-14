@@ -97,8 +97,50 @@ pub fn init(app: &AppHandle) {
     register(app, &load_config(app));
 }
 
-/// Called from the keyboard hook thread.
+static LAST: Mutex<[Option<std::time::Instant>; 4]> = Mutex::new([None; 4]);
+
+/// The same key can reach us twice (the global hook and the focused window); count it once.
+pub fn debounce(slot: usize) -> bool {
+    let mut l = LAST.lock().unwrap();
+    let now = std::time::Instant::now();
+    if matches!(l[slot], Some(t) if now.duration_since(t) < std::time::Duration::from_millis(700)) {
+        return false;
+    }
+    l[slot] = Some(now);
+    true
+}
+
+/// A key combo seen by the app's own window (e.g. "Ctrl+PrintScreen", "Alt+F10"), for when the global
+/// hook doesn't see it because this app has the focus.
+#[tauri::command]
+pub fn hotkey_dom(app: AppHandle, combo: String) {
+    let cfg = load_config(&app);
+    let is = |k: &str| k.eq_ignore_ascii_case(&combo);
+    let act = if is(&cfg.full_key) {
+        Some(ACT_FULL)
+    } else if is(&cfg.region_key) {
+        Some(ACT_REGION)
+    } else if is(&cfg.record_key) {
+        Some(ACT_RECORD)
+    } else {
+        None
+    };
+    if let Some(a) = act {
+        std::thread::spawn(move || trigger(&app, a));
+    } else if is(&app.state::<replay::Replay>().config().hotkey) && app.state::<replay::Replay>().is_enabled() {
+        std::thread::spawn(move || {
+            if debounce(3) {
+                let _ = replay::save(&app, None);
+            }
+        });
+    }
+}
+
+/// Called from the keyboard hook thread (and from `hotkey_dom`).
 pub fn trigger(app: &AppHandle, action: u8) {
+    if !debounce(action as usize) {
+        return;
+    }
     match action {
         ACT_REGION => start_region(app, false),
         ACT_RECORD => {
