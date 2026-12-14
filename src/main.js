@@ -1650,7 +1650,7 @@ function renderReplay() {
   $("rp-target").textContent = st.target ? `${st.target}${cfg.game_only && st.target !== "Desktop" ? " · game audio only" : ""}` : "";
   document.querySelector(".rp-hk-wrap").hidden = !cfg.enabled;
   $("rp-len").textContent = fmtLen(cfg.length_secs);
-  $("rp-hk").textContent = cfg.hotkey;
+  $("rp-hk").textContent = hkLabel(cfg.hotkey);
   $("rp-save").disabled = state !== "recording";
 }
 
@@ -1681,6 +1681,8 @@ $("rp-save").onclick = async () => {
   try { await invoke("replay_save"); } catch (err) { $("rp-sub").textContent = String(err); }
 };
 
+const HK_NAMES = { BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", NumpadAdd: "Num +", NumpadSubtract: "Num -", NumpadMultiply: "Num *", NumpadDivide: "Num /", NumpadDecimal: "Num .", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
+const hkLabel = (hk) => hk.split("+").map((k) => HK_NAMES[k] ?? k.replace(/^Numpad(\d)$/, "Num $1")).join("+");
 const PRESET_LENS = [30, 60, 120, 300];
 function syncDialog() {
   const d = rp.draft;
@@ -1693,9 +1695,12 @@ function syncDialog() {
     }
   }
   $("rp-custom-row").style.display = custom ? "" : "none";
-  if (document.activeElement !== $("rp-custom")) $("rp-custom").value = +(d.length_secs / 60).toFixed(2);
+  if (!document.activeElement?.classList.contains("rp-len-in")) {
+    $("rp-len-min").value = Math.floor(d.length_secs / 60);
+    $("rp-len-sec").value = d.length_secs % 60;
+  }
   $("rp-mon-row").style.display = !d.game_only || d.fallback_desktop ? "" : "none";
-  $("rp-hotkey").textContent = d.hotkey;
+  $("rp-hotkey").textContent = hkLabel(d.hotkey);
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
@@ -1725,17 +1730,20 @@ for (const seg of document.querySelectorAll("#rp-dlg .rseg")) {
   seg.onclick = (e) => {
     const v = e.target.dataset?.v;
     if (v === undefined) return;
-    if (v === "custom") { rp.customLen = true; syncDialog(); $("rp-custom").focus(); return; }
+    if (v === "custom") { rp.customLen = true; syncDialog(); $("rp-len-min").focus(); return; }
     if (seg.dataset.key === "length_secs") rp.customLen = false;
     rp.draft[seg.dataset.key] = v === "true" ? true : v === "false" ? false : /^\d+$/.test(v) ? Number(v) : v;
     syncDialog();
   };
 }
-$("rp-custom").oninput = (e) => {
-  const m = parseFloat(e.target.value);
-  if (m > 0) rp.draft.length_secs = Math.min(900, Math.max(10, Math.round(m * 60)));
+const setCustomLen = () => {
+  const t = (parseInt($("rp-len-min").value) || 0) * 60 + (parseInt($("rp-len-sec").value) || 0);
+  rp.draft.length_secs = Math.min(900, Math.max(10, t));
 };
-$("rp-custom").onchange = syncDialog;
+for (const id of ["rp-len-min", "rp-len-sec"]) {
+  $(id).oninput = setCustomLen;
+  $(id).onchange = () => { setCustomLen(); $(id).blur(); syncDialog(); };
+}
 $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
@@ -1750,8 +1758,9 @@ window.addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
   if (e.key === "Escape") { rp.listening = false; syncDialog(); $("rp-hotkey").classList.remove("listening"); return; }
-  let key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
-  if (!/^(F\d+|[A-Z0-9]|Space|Insert|Home|End|PageUp|PageDown|Delete|Backquote)$/.test(key)) return;
+  // Layout-independent key names, so ] + - and the like can be bound.
+  const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
+  if (!key || key === "Unidentified") return;
   const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
   rp.draft.hotkey = [...mods, key].join("+");
   rp.listening = false;

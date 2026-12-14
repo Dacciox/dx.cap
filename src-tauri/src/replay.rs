@@ -157,15 +157,11 @@ pub fn apply(app: &AppHandle, cfg: Config) {
     }
 }
 
+/// Listen for the save hotkey with a low-level keyboard hook rather than RegisterHotKey.
+/// The hook only observes keys, so it works even when another app (NVIDIA's overlay, say)
+/// already uses the same key, and any key can be bound, with or without modifiers.
 pub fn register_hotkey(app: &AppHandle, hotkey: &str) {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    let gs = app.global_shortcut();
-    let _ = gs.unregister_all();
-    if !hotkey.trim().is_empty() {
-        if let Err(e) = gs.register(hotkey) {
-            eprintln!("could not register hotkey {hotkey}: {e}");
-        }
-    }
+    hook::set(app, hotkey);
 }
 
 fn start(app: &AppHandle) {
@@ -772,4 +768,148 @@ mod win {
     pub fn foreground_game() -> Option<Target> {
         None
     }
+}
+
+
+// ---------------------------------------------------------------- hotkey hook
+
+#[cfg(windows)]
+mod hook {
+    use super::*;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    /// (ctrl, alt, shift, virtual key)
+    static KEY: Mutex<Option<(bool, bool, bool, u32)>> = Mutex::new(None);
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    static DOWN: AtomicBool = AtomicBool::new(false);
+
+    fn vk_of(name: &str) -> Option<u32> {
+        let n = name.trim();
+        if n.len() == 1 {
+            let c = n.chars().next()?.to_ascii_uppercase();
+            if c.is_ascii_alphanumeric() {
+                return Some(c as u32);
+            }
+        }
+        if let Some(f) = n.strip_prefix('F').and_then(|x| x.parse::<u32>().ok()) {
+            if (1..=24).contains(&f) {
+                return Some(0x6F + f);
+            }
+        }
+        if let Some(d) = n.strip_prefix("Numpad").and_then(|x| x.parse::<u32>().ok()) {
+            if d <= 9 {
+                return Some(0x60 + d);
+            }
+        }
+        Some(match n {
+            "BracketLeft" => 0xDB,
+            "BracketRight" => 0xDD,
+            "Equal" => 0xBB,
+            "Minus" => 0xBD,
+            "Comma" => 0xBC,
+            "Period" => 0xBE,
+            "Slash" => 0xBF,
+            "Backslash" => 0xDC,
+            "Semicolon" => 0xBA,
+            "Quote" => 0xDE,
+            "Backquote" => 0xC0,
+            "NumpadAdd" => 0x6B,
+            "NumpadSubtract" => 0x6D,
+            "NumpadMultiply" => 0x6A,
+            "NumpadDivide" => 0x6F,
+            "NumpadDecimal" => 0x6E,
+            "NumpadEnter" | "Enter" => 0x0D,
+            "Space" => 0x20,
+            "Tab" => 0x09,
+            "Insert" => 0x2D,
+            "Delete" => 0x2E,
+            "Home" => 0x24,
+            "End" => 0x23,
+            "PageUp" => 0x21,
+            "PageDown" => 0x22,
+            "ArrowUp" => 0x26,
+            "ArrowDown" => 0x28,
+            "ArrowLeft" => 0x25,
+            "ArrowRight" => 0x27,
+            "Pause" => 0x13,
+            "ScrollLock" => 0x91,
+            _ => return None,
+        })
+    }
+
+    fn parse(s: &str) -> Option<(bool, bool, bool, u32)> {
+        let (mut c, mut a, mut sh, mut vk) = (false, false, false, None);
+        for part in s.split('+') {
+            match part.trim() {
+                "Ctrl" | "Control" => c = true,
+                "Alt" => a = true,
+                "Shift" => sh = true,
+                "" => {}
+                k => vk = vk_of(k),
+            }
+        }
+        vk.map(|v| (c, a, sh, v))
+    }
+
+    unsafe fn held(vk: i32) -> bool {
+        (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
+    }
+
+    unsafe extern "system" fn proc(code: i32, wparam: usize, lparam: isize) -> isize {
+        if code == HC_ACTION as i32 {
+            let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+            let want = KEY.lock().ok().and_then(|k| *k);
+            if let Some((c, a, sh, vk)) = want {
+                if kb.vkCode == vk {
+                    let msg = wparam as u32;
+                    if msg == WM_KEYUP || msg == WM_SYSKEYUP {
+                        DOWN.store(false, Ordering::SeqCst);
+                    } else if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                        && !DOWN.swap(true, Ordering::SeqCst)
+                        && held(0x11) == c
+                        && held(0x12) == a
+                        && held(0x10) == sh
+                    {
+                        if let Some(app) = APP.get() {
+                            let app = app.clone();
+                            std::thread::spawn(move || {
+                                let _ = save(&app, None);
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        // Never swallow the key: other apps keep seeing it.
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    pub fn set(app: &AppHandle, hotkey: &str) {
+        let _ = APP.set(app.clone());
+        *KEY.lock().unwrap() = parse(hotkey);
+        DOWN.store(false, Ordering::SeqCst);
+        if !STARTED.swap(true, Ordering::SeqCst) {
+            std::thread::spawn(|| unsafe {
+                let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(proc), std::ptr::null_mut(), 0);
+                if h.is_null() {
+                    STARTED.store(false, Ordering::SeqCst);
+                    return;
+                }
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            });
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod hook {
+    use super::*;
+    pub fn set(_: &AppHandle, _: &str) {}
 }
