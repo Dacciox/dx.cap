@@ -163,6 +163,16 @@ pub fn apply(app: &AppHandle, cfg: Config) {
 /// Listen for the save hotkey with a low-level keyboard hook rather than RegisterHotKey.
 /// The hook only observes keys, so it works even when another app (NVIDIA's overlay, say)
 /// already uses the same key, and any key can be bound, with or without modifiers.
+pub fn capture_key(app: &AppHandle) {
+    let hk = app.state::<Replay>().config().hotkey;
+    hook::set(app, &hk, app.state::<Replay>().config().block_key); // makes sure the hook is running
+    hook::capture();
+}
+
+pub fn cancel_capture_key() {
+    hook::cancel_capture();
+}
+
 pub fn register_hotkey(app: &AppHandle, hotkey: &str, block: bool) {
     hook::set(app, hotkey, block);
 }
@@ -797,6 +807,7 @@ mod hook {
     static STARTED: AtomicBool = AtomicBool::new(false);
     static DOWN: AtomicBool = AtomicBool::new(false);
     static BLOCK: AtomicBool = AtomicBool::new(false);
+    static CAPTURE: AtomicBool = AtomicBool::new(false);
 
     fn key_of(name: &str) -> Option<Key> {
         let n = name.trim();
@@ -882,6 +893,42 @@ mod hook {
         key.map(|k| (c, a, sh, k))
     }
 
+    const NAMES: &[&str] = &[
+        "Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Semicolon", "Quote", "Backslash", "IntlBackslash", "Comma", "Period", "Slash",
+        "Space", "Tab", "Enter", "NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDecimal", "NumpadDivide", "NumpadEnter", "Insert", "Delete",
+        "Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowLeft", "ArrowRight", "ArrowDown",
+    ];
+
+    /// The hotkey name for a pressed key (the inverse of `key_of`).
+    fn name_of(kb: &KBDLLHOOKSTRUCT) -> Option<String> {
+        if (0x70..=0x87).contains(&kb.vkCode) {
+            return Some(format!("F{}", kb.vkCode - 0x6F));
+        }
+        let ext = kb.flags & 1 != 0;
+        let hit = |n: &str| matches!(key_of(n), Some(Key::Scan(sc, e)) if sc == kb.scanCode && e == ext);
+        for c in ('A'..='Z').chain('0'..='9') {
+            let n = c.to_string();
+            if hit(&n) {
+                return Some(n);
+            }
+        }
+        for d in 0..=9 {
+            let n = format!("Numpad{d}");
+            if hit(&n) {
+                return Some(n);
+            }
+        }
+        NAMES.iter().find(|n| hit(n)).map(|n| n.to_string())
+    }
+
+    /// Next key press, as a hotkey string, sent to the UI as "replay-key" (Escape cancels with "").
+    pub fn capture() {
+        CAPTURE.store(true, Ordering::SeqCst);
+    }
+    pub fn cancel_capture() {
+        CAPTURE.store(false, Ordering::SeqCst);
+    }
+
     unsafe fn held(vk: i32) -> bool {
         (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
     }
@@ -889,6 +936,32 @@ mod hook {
     unsafe extern "system" fn proc(code: i32, wparam: usize, lparam: isize) -> isize {
         if code == HC_ACTION as i32 {
             let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+            if CAPTURE.load(Ordering::SeqCst) {
+                let msg = wparam as u32;
+                let modifier = matches!(kb.vkCode, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
+                if !modifier {
+                    // Swallow the whole press so a dead key can't leave an accent pending.
+                    if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+                        CAPTURE.store(false, Ordering::SeqCst);
+                        let out = if kb.vkCode == 0x1B {
+                            String::new()
+                        } else {
+                            let mut parts: Vec<String> = Vec::new();
+                            if held(0x11) { parts.push("Ctrl".into()); }
+                            if held(0x12) { parts.push("Alt".into()); }
+                            if held(0x10) { parts.push("Shift".into()); }
+                            match name_of(kb) {
+                                Some(n) => { parts.push(n); parts.join("+") }
+                                None => String::new(),
+                            }
+                        };
+                        if let Some(app) = APP.get() {
+                            let _ = app.emit("replay-key", out);
+                        }
+                    }
+                    return 1;
+                }
+            }
             let want = KEY.lock().ok().and_then(|k| *k);
             if let Some((c, a, sh, key)) = want {
                 let ext = kb.flags & 1 != 0;
@@ -951,4 +1024,6 @@ mod hook {
 mod hook {
     use super::*;
     pub fn set(_: &AppHandle, _: &str, _: bool) {}
+    pub fn capture() {}
+    pub fn cancel_capture() {}
 }

@@ -1754,7 +1754,7 @@ $("rp-settings").onclick = async () => {
   syncDialog();
   $("rp-dlg").hidden = false;
 };
-const closeDlg = () => { rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
+const closeDlg = () => { if (rp.listening) invoke("replay_capture_key", { on: false }); rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
 $("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
 $("rp-ok").onclick = () => {
   rp.cfg = { ...rp.draft };
@@ -1788,21 +1788,14 @@ $("rp-hk-change").onclick = () => {
   rp.listening = true;
   $("rp-hotkey").textContent = "Press a key…";
   $("rp-hotkey").classList.add("listening");
+  invoke("replay_capture_key", { on: true }); // read from the system-wide hook: works for dead keys too
 };
-window.addEventListener("keydown", (e) => {
+listen("replay-key", ({ payload }) => {
   if (!rp.listening) return;
-  e.preventDefault();
-  e.stopPropagation();
-  if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
-  if (e.key === "Escape") { rp.listening = false; syncDialog(); $("rp-hotkey").classList.remove("listening"); return; }
-  // Layout-independent key names, so ] + - and the like can be bound.
-  const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
-  if (!key || key === "Unidentified") return;
-  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
-  rp.draft.hotkey = [...mods, key].join("+");
   rp.listening = false;
+  if (payload) rp.draft.hotkey = payload; // empty = Escape or an unknown key: keep the old one
   $("rp-hotkey").classList.remove("listening");
   syncDialog();
-}, true);
+});
 
 window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; }).catch(() => {});
