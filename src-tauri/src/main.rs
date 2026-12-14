@@ -240,8 +240,8 @@ async fn audio_info(path: String) -> Result<viewer::AudioInfo, String> {
 }
 
 #[tauri::command]
-async fn audio_env(path: String) -> Result<Vec<u8>, String> {
-    tauri::async_runtime::spawn_blocking(move || viewer::audio_env(&path)).await.map_err(|e| e.to_string())?
+async fn audio_analyze(path: String) -> Result<viewer::Analysis, String> {
+    tauri::async_runtime::spawn_blocking(move || viewer::audio_analyze(&path)).await.map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------- instant replay
@@ -505,7 +505,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_env, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {

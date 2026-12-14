@@ -156,38 +156,140 @@ pub fn audio_info(path: &str) -> Result<AudioInfo, String> {
     Ok(info)
 }
 
-/// Loudness over time, one byte (0-255) per 40 ms. Drives the waveform seek bar and the visualizer.
-pub fn audio_env(path: &str) -> Result<Vec<u8>, String> {
+pub const SPEC_BANDS: usize = 64;
+pub const SPEC_FPS: usize = 25;
+const SR: usize = 44100;
+const FFT_N: usize = 2048;
+const HOP: usize = SR / SPEC_FPS; // 1764 samples = 40 ms
+
+#[derive(Serialize)]
+pub struct Analysis {
+    /// Loudness per frame, 0-255 (base64).
+    pub env: String,
+    /// Spectrum per frame: SPEC_BANDS log-spaced bands from 40 Hz to 16 kHz, 0-255 (base64, frame after frame).
+    pub spec: String,
+    pub bands: usize,
+    pub fps: usize,
+}
+
+/// In-place radix-2 FFT.
+fn fft(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let ang = -2.0 * std::f32::consts::PI / len as f32;
+        let (wr, wi) = (ang.cos(), ang.sin());
+        for start in (0..n).step_by(len) {
+            let (mut cr, mut ci) = (1.0f32, 0.0f32);
+            for k in 0..len / 2 {
+                let (a, b) = (start + k, start + k + len / 2);
+                let (tr, ti) = (re[b] * cr - im[b] * ci, re[b] * ci + im[b] * cr);
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
+                let nr = cr * wr - ci * wi;
+                ci = cr * wi + ci * wr;
+                cr = nr;
+            }
+        }
+        len <<= 1;
+    }
+}
+
+/// Band edges (in FFT bins) for the log-spaced spectrum bands.
+fn band_edges() -> Vec<(f32, f32)> {
+    let (lo, hi) = (40.0f32, 16000.0f32);
+    (0..SPEC_BANDS)
+        .map(|i| {
+            let a = lo * (hi / lo).powf(i as f32 / SPEC_BANDS as f32);
+            let b = lo * (hi / lo).powf((i + 1) as f32 / SPEC_BANDS as f32);
+            let df = SR as f32 / FFT_N as f32;
+            (a / df, b / df)
+        })
+        .collect()
+}
+
+/// Decode the file once and compute, per 40 ms frame, its loudness and a 64-band frequency spectrum.
+/// Drives the waveform seek bar and the visualizers (the audio element itself is never tapped, which
+/// avoids the cross-origin muting of Web Audio on the asset protocol).
+pub fn audio_analyze(path: &str) -> Result<Analysis, String> {
+    use base64::Engine;
     let mut child = command()
-        .args(["-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
+        .args(["-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", &SR.to_string(), "-f", "s16le", "-"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
-    let mut bytes = Vec::new();
-    if let Some(mut so) = child.stdout.take() {
-        let _ = so.read_to_end(&mut bytes);
+    let mut out = child.stdout.take().ok_or("No FFmpeg output")?;
+    let window: Vec<f32> = (0..FFT_N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FFT_N as f32).cos()).collect();
+    let edges = band_edges();
+    let mut samples: Vec<f32> = Vec::new();
+    let mut spec: Vec<f32> = Vec::new(); // dB-mapped values 0..1
+    let mut rms: Vec<f32> = Vec::new();
+    let mut buf = vec![0u8; 1 << 16];
+    let mut carry: Option<u8> = None;
+    let (mut re, mut im) = (vec![0f32; FFT_N], vec![0f32; FFT_N]);
+    loop {
+        let n = out.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        let mut bytes: Vec<u8> = Vec::with_capacity(n + 1);
+        if let Some(c) = carry.take() {
+            bytes.push(c);
+        }
+        bytes.extend_from_slice(&buf[..n]);
+        if bytes.len() % 2 == 1 {
+            carry = bytes.pop();
+        }
+        samples.extend(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0));
+        // One frame per HOP samples, analysed over the FFT_N samples that start at its beginning.
+        while samples.len() >= FFT_N {
+            for i in 0..FFT_N {
+                re[i] = samples[i] * window[i];
+                im[i] = 0.0;
+            }
+            fft(&mut re, &mut im);
+            let mag: Vec<f32> = (0..FFT_N / 2).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt() / (FFT_N as f32 / 4.0)).collect();
+            for (bi, (a, b)) in edges.iter().enumerate() {
+                let (k0, k1) = (a.floor() as usize, (b.ceil() as usize).max(a.floor() as usize + 1));
+                let m = (k0..=k1.min(FFT_N / 2 - 1)).map(|k| mag[k]).fold(0.0f32, f32::max);
+                let f = (a + b) / 2.0 * (SR as f32 / FFT_N as f32);
+                // dBFS with a +3 dB/octave tilt (pink-noise reference) so highs don't look empty.
+                let db = 20.0 * m.max(1e-6).log10() + 3.0 * (f / 1000.0).log2();
+                spec.push(((db + 80.0) / 80.0).clamp(0.0, 1.0));
+                let _ = bi;
+            }
+            let hop = &samples[..HOP.min(samples.len())];
+            rms.push((hop.iter().map(|v| v * v).sum::<f32>() / hop.len().max(1) as f32).sqrt());
+            samples.drain(..HOP);
+        }
     }
     let _ = child.wait();
-    const WIN: usize = 320; // 40 ms at 8 kHz
-    let mut rms: Vec<f32> = bytes
-        .chunks(WIN * 2)
-        .map(|c| {
-            let n = (c.len() / 2).max(1) as f32;
-            let sum: f32 = c.chunks_exact(2).map(|s| { let v = i16::from_le_bytes([s[0], s[1]]) as f32; v * v }).sum();
-            (sum / n).sqrt()
-        })
-        .collect();
     if rms.is_empty() {
         return Err("No audio could be decoded.".into());
     }
     let mut sorted = rms.clone();
     sorted.sort_by(|a, b| a.total_cmp(b));
-    let top = sorted[((sorted.len() - 1) as f32 * 0.99) as usize].max(1.0);
-    for v in rms.iter_mut() {
-        *v = ((*v / top).min(1.0)).powf(0.6);
-    }
-    Ok(rms.into_iter().map(|v| (v * 255.0) as u8).collect())
+    let top = sorted[((sorted.len() - 1) as f32 * 0.99) as usize].max(1e-4);
+    let env: Vec<u8> = rms.iter().map(|v| (((*v / top).min(1.0)).powf(0.6) * 255.0) as u8).collect();
+    let spec: Vec<u8> = spec.iter().map(|v| (v * 255.0) as u8).collect();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    Ok(Analysis { env: b64.encode(env), spec: b64.encode(spec), bands: SPEC_BANDS, fps: SPEC_FPS })
 }
 
 static PENDING: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);

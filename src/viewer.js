@@ -218,8 +218,8 @@ const audio = (() => {
   let ALL = [];            // folder listing, when the playlist is on
   let tracks = [], ti = 0, folder = false, sel = new Set();
   let shuf = false, rep = false, muted = false;
-  const envs = new Map();  // path -> Uint8Array (loudness, 25 values/s)
-  const lvl = new Array(48).fill(0);
+  const analyses = new Map(); // path -> { env, spec, bands, fps, gain } from the Rust analysis (loudness + 64-band spectrum, 25 frames/s)
+  let lvl = [], caps = [];
   const infoQ = [];
   let infoRunning = 0;
 
@@ -249,12 +249,12 @@ const audio = (() => {
   // ---- rendering
   function rowHtml(t, k) {
     return `<div class="qi${k === ti ? " cur" : ""}${sel.has(t) ? " sel" : ""}" data-i="${k}"><span class="ix num"><span>${k + 1}</span><span class="eq"><i></i><i></i><i></i></span></span>` +
-      `<span class="qn"></span><span class="qa"></span><span class="qa"></span><span class="qd num"></span></div>`;
+      `<span class="qn"></span><span class="qd num"></span></div>`;
   }
   function fillRow(row, t) {
     const c = row.children;
-    c[1].textContent = t.title; c[2].textContent = t.artist; c[3].textContent = t.album;
-    c[4].textContent = t.duration ? fmt(t.duration) : "";
+    c[1].textContent = t.title;
+    c[2].textContent = t.duration ? fmt(t.duration) : "";
   }
   function refreshRow(t) {
     const k = tracks.indexOf(t);
@@ -263,7 +263,7 @@ const audio = (() => {
   }
   function renderQueue() {
     const q = $("queue");
-    q.innerHTML = '<div class="qh"><span>#</span><span>Title</span><span>Artist</span><span>Album</span><span>Time</span></div>' + tracks.map(rowHtml).join("");
+    q.innerHTML = '<div class="qh"><span>#</span><span>Title</span><span>Time</span></div>' + tracks.map(rowHtml).join("");
     tracks.forEach((t, k) => { fillRow(q.children[k + 1], t); wantInfo(t); });
   }
   function markRows() {
@@ -296,18 +296,34 @@ const audio = (() => {
     if (play) au.play().catch(() => toast("Can't play this file")); else au.pause();
     drawWave();
   }
+  const unb64 = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
   async function fetchEnv(t) {
-    if (envs.has(t.path)) return drawWave();
+    if (analyses.has(t.path)) return drawWave();
+    let a = { env: new Uint8Array(0), spec: new Uint8Array(0), bands: 64, fps: 25, gain: 1 };
     try {
-      const e = await invoke("audio_env", { path: t.path });
-      envs.set(t.path, Uint8Array.from(e));
-    } catch { envs.set(t.path, new Uint8Array(0)); }
+      const r = await invoke("audio_analyze", { path: t.path });
+      a = { env: unb64(r.env), spec: unb64(r.spec), bands: r.bands, fps: r.fps, gain: 1 };
+      // Quiet tracks get a little lift so the spectrum always uses the height: the 99th percentile maps to ~90%.
+      const vals = [];
+      for (let i = 0; i < a.spec.length; i += 7) if (a.spec[i] > 8) vals.push(a.spec[i]);
+      if (vals.length) { vals.sort((x, y) => x - y); a.gain = clamp(0.9 / (vals[Math.floor(vals.length * 0.99)] / 255), 0.8, 3); }
+    } catch {}
+    analyses.set(t.path, a);
     if (t === cur()) drawWave();
   }
+  const curAnalysis = () => analyses.get(cur()?.path);
   const envAt = (t) => {
-    const e = envs.get(cur()?.path);
-    if (!e || !e.length) return 0.35;
-    return (e[Math.min(e.length - 1, Math.floor(t * 25))] || 0) / 255;
+    const a = curAnalysis();
+    if (!a || !a.env.length) return 0;
+    return (a.env[Math.min(a.env.length - 1, Math.floor(t * a.fps))] || 0) / 255;
+  };
+  // Spectrum of the frame at time t (blended between the two nearest frames), 0..1 per band.
+  const specAt = (t, out) => {
+    const a = curAnalysis();
+    if (!a || !a.spec.length) { out.fill(0); return false; }
+    const frames = a.spec.length / a.bands, f = clamp(t * a.fps, 0, frames - 1), i = Math.floor(f), k = f - i, j = Math.min(frames - 1, i + 1);
+    for (let b = 0; b < a.bands; b++) out[b] = clamp(((a.spec[i * a.bands + b] * (1 - k) + a.spec[j * a.bands + b] * k) / 255) * a.gain, 0, 1);
+    return true;
   };
 
   function setMode(f) {
@@ -404,7 +420,7 @@ const audio = (() => {
     const x = c.getContext("2d");
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
     x.clearRect(0, 0, w, h);
-    const e = envs.get(cur()?.path) || new Uint8Array(0);
+    const e = curAnalysis()?.env || new Uint8Array(0);
     const dur = au.duration || cur()?.duration || 0;
     const pos = dur ? au.currentTime / dur : 0;
     const bw = 3, step = 4, n = Math.max(1, Math.floor(w / step));
@@ -423,6 +439,8 @@ const audio = (() => {
     x.fillStyle = "#e8e8ea";
     x.fillRect(Math.round(pos * w) - 1, 0, 2, h);
   }
+  // Frequency spectrum: 64 log-spaced bands (40 Hz to 16 kHz) with falling peak caps.
+  const bandsNow = new Float32Array(64);
   function drawViz() {
     const c = $("viz");
     if (!c.offsetWidth) return;
@@ -431,18 +449,19 @@ const audio = (() => {
     const x = c.getContext("2d");
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
     x.clearRect(0, 0, w, h);
-    const n = lvl.length, gap = 3, bw = (w - 24 - gap * (n - 1)) / n, t = performance.now() / 1000;
+    const n = bandsNow.length;
+    if (lvl.length !== n) { lvl = new Array(n).fill(0); caps = new Array(n).fill(0); }
     const playing = !au.paused && !au.ended;
-    const level = playing ? envAt(au.currentTime) : 0;
+    if (playing) specAt(au.currentTime, bandsNow); else bandsNow.fill(0);
+    const pad = 12, gap = Math.max(1, Math.min(3, w / 160)), bw = (w - pad * 2 - gap * (n - 1)) / n, top = 14, base = h - 14;
     for (let k = 0; k < n; k++) {
-      const f = k / n;
-      // The loudness of the track at this moment, spread over the bars so they move like a spectrum.
-      const shape = 0.55 * Math.abs(Math.sin(t * 2.1 + k * 0.45)) + 0.3 * Math.abs(Math.sin(t * 3.7 + k * 0.9)) + 0.15 * Math.random();
-      const target = playing ? Math.max(0.03, level * (0.25 + shape) * (1.1 - f * 0.5)) : 0.03;
-      lvl[k] += (target - lvl[k]) * (target > lvl[k] ? 0.35 : 0.12);
-      const bh = Math.max(3, Math.min(1, lvl[k]) * (h - 40));
-      x.fillStyle = `rgba(61,191,178,${0.35 + Math.min(1, lvl[k]) * 0.65})`;
-      x.beginPath(); x.roundRect(12 + k * (bw + gap), h - 14 - bh, bw, bh, Math.min(3, bw / 2)); x.fill();
+      const target = bandsNow[k];
+      lvl[k] += (target - lvl[k]) * (target > lvl[k] ? 0.55 : 0.14);
+      caps[k] = Math.max(lvl[k], caps[k] - 0.012);
+      const bh = Math.max(2, lvl[k] * (base - top)), xx = pad + k * (bw + gap);
+      x.fillStyle = `rgba(61,191,178,${0.4 + lvl[k] * 0.6})`;
+      x.beginPath(); x.roundRect(xx, base - bh, bw, bh, Math.min(2, bw / 2)); x.fill();
+      if (caps[k] > 0.03) { x.fillStyle = "rgba(232,232,234,.75)"; x.fillRect(xx, base - caps[k] * (base - top) - 3, bw, 2); }
     }
   }
   function tick() {
@@ -488,6 +507,20 @@ const audio = (() => {
     const dur = au.duration || cur()?.duration || 0;
     if (dur) au.currentTime = clamp((e.clientX - r.left) / r.width, 0, 1) * dur;
   };
+
+  // ---- the divider between the cover/visualizer column and the playlist
+  const top = $("audtop"), split = $("splitter");
+  const setSide = (px, save = true) => { top.style.setProperty("--side", px + "px"); if (save) localStorage.setItem("viewerSide", String(px)); };
+  const savedSide = parseFloat(localStorage.getItem("viewerSide"));
+  if (Number.isFinite(savedSide)) setSide(clamp(savedSide, 140, 420), false);
+  let dragSide = null;
+  split.addEventListener("pointerdown", (e) => { dragSide = { x: e.clientX, w: $("coverside").getBoundingClientRect().width }; split.setPointerCapture(e.pointerId); split.classList.add("drag"); });
+  split.addEventListener("pointermove", (e) => {
+    if (!dragSide) return;
+    setSide(Math.round(clamp(dragSide.w + e.clientX - dragSide.x, 140, Math.min(420, top.clientWidth - 260))));
+  });
+  split.addEventListener("pointerup", () => { dragSide = null; split.classList.remove("drag"); });
+  split.addEventListener("dblclick", () => setSide(200));
 
   // ---- playlist list: click selects, double-click plays, Del or right-click removes
   const q = $("queue");
