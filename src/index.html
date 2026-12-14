@@ -191,6 +191,30 @@
       </div>
     </div>
   </main>
+  <div id="shot-ed" hidden>
+    <div id="se-top" class="panel">
+      <button id="se-back" title="Back to the library (Esc)">← Library</button>
+      <span class="se-sep"></span>
+      <div id="se-tools"></div>
+      <span class="se-sep"></span>
+      <div id="se-cols"></div>
+      <span class="se-sep"></span>
+      <div class="kseg" id="se-w"><button data-w="2">2</button><button data-w="4" class="active">4</button><button data-w="8">8</button></div>
+      <span class="grow"></span>
+      <button id="se-undo" title="Undo (Ctrl+Z)">↶</button>
+      <button id="se-redo" title="Redo (Ctrl+Y)">↷</button>
+    </div>
+    <div id="se-stage"><canvas id="se-cv"></canvas><div id="se-tip"></div></div>
+    <div id="se-foot" class="panel">
+      <span id="se-name"></span><span id="se-dims" class="tag num"></span>
+      <span class="grow"></span>
+      <span id="se-msg" class="hint"></span>
+      <div id="se-cropbar" hidden><button id="se-crop-ok" class="primary">Apply crop (Enter)</button><button id="se-crop-no">Cancel</button></div>
+      <button id="se-savecopy">Save copy</button>
+      <button id="se-save">Save</button>
+      <button id="se-copy" class="primary">Copy (Ctrl+C)</button>
+    </div>
+  </div>
   <div id="confirm" hidden>
     <div class="box">
       <div id="confirm-msg"></div>
@@ -199,6 +223,7 @@
     </div>
   </div>
   <div id="ctx" hidden></div>
+  <script src="shot-editor.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

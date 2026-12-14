@@ -70,8 +70,8 @@ async function addClips(paths) {
 const load = (path) => addClip(path);
 
 async function addClip(path, { show = true, replace = -1 } = {}) {
-  // Screenshots open in the default image app for now.
-  if (IMAGE_RE.test(path)) return void invoke("open_path", { path });
+  // Screenshots open in the image editor.
+  if (IMAGE_RE.test(path)) return void window.openShot(path);
   if (state.busy) return;
   if (replace < 0) {
     const ex = state.clips.findIndex((c) => c.path === path);
