@@ -254,6 +254,16 @@ pub(crate) fn encoder_args(kbps: u32) -> Vec<String> {
     v
 }
 
+fn ffmpeg_log() -> PathBuf {
+    std::env::temp_dir().join("cliptrimmer-replay-ffmpeg.log")
+}
+
+/// The last line FFmpeg printed before it died (empty if none).
+fn ffmpeg_error() -> String {
+    let t = std::fs::read_to_string(ffmpeg_log()).unwrap_or_default();
+    t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(160).collect()
+}
+
 fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u16) -> Result<Child, String> {
     let (max_h, fps, kbps) = scale_for(&cfg.quality);
     let mut c = ffmpeg::command();
@@ -271,7 +281,9 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u
     // Without this the segment being written stays at 0 bytes until it closes, so a save would miss the last <=2 s.
     c.args(["-segment_format_options", "flush_packets=1"]);
     c.arg(dir.join("seg_%05d.ts"));
-    c.stdout(Stdio::null()).stderr(Stdio::null());
+    // FFmpeg's complaints go to a small file so a failed start can say why (see ffmpeg_error).
+    let err = std::fs::File::create(ffmpeg_log()).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+    c.stdout(Stdio::null()).stderr(err);
     c.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))
 }
 
@@ -398,7 +410,10 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             fails.push(Instant::now());
             fails.retain(|t| t.elapsed() < Duration::from_secs(60));
             if fails.len() >= 3 {
-                set_status(&app, "blocked", &name, 0, "Capture failed. The game may block screen capture (anti-cheat), or use exclusive fullscreen. Try borderless windowed.");
+                let why = ffmpeg_error();
+                log(&format!("replay capture failed: {why}"));
+                let msg = if why.is_empty() { String::new() } else { format!(" FFmpeg said: {why}") };
+                set_status(&app, "blocked", &name, 0, &format!("Capture failed. The game may block screen capture (anti-cheat), or use exclusive fullscreen. Try borderless windowed.{msg}"));
                 sleep_until_ok = Instant::now() + Duration::from_secs(15);
                 fails.clear();
             } else {

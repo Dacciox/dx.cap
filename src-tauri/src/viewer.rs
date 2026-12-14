@@ -292,36 +292,64 @@ pub fn audio_analyze(path: &str) -> Result<Analysis, String> {
     Ok(Analysis { env: b64.encode(env), spec: b64.encode(spec), bands: SPEC_BANDS, fps: SPEC_FPS })
 }
 
-static PENDING: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+static PENDING: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+static IMAGE_N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// What the viewer window was opened with (taken once when its page loads).
-pub fn take_pending() -> Option<Vec<String>> {
-    PENDING.lock().unwrap().take()
+/// What a viewer window (by label) was opened with, taken once when its page loads.
+pub fn take_pending(label: &str) -> Option<Vec<String>> {
+    let mut p = PENDING.lock().unwrap();
+    let i = p.iter().position(|(l, _)| l == label)?;
+    Some(p.remove(i).1)
 }
 
-/// Show the viewer window for these files, creating it when needed. Several audio files become a playlist.
+pub fn is_viewer(label: &str) -> bool {
+    label.starts_with("viewer-")
+}
+
+/// Is any viewer window still open (other than `except`)?
+pub fn any_open(app: &AppHandle, except: Option<&str>) -> bool {
+    app.webview_windows().keys().any(|l| is_viewer(l) && Some(l.as_str()) != except)
+}
+
+/// Show the viewer for these files. Audio and video each get one window that is reused; every image
+/// gets its own window. All of them share one taskbar button (same AppUserModelID), separate from the editor.
 pub fn open(app: &AppHandle, paths: Vec<String>) {
     let Some(first) = paths.first() else { return };
-    let kind = kind_of(Path::new(first)).unwrap_or("video");
-    *PENDING.lock().unwrap() = Some(paths.clone());
-    if let Some(w) = app.get_webview_window("viewer") {
+    match kind_of(Path::new(first)).unwrap_or("video") {
+        "image" => {
+            for p in paths.iter().filter(|p| kind_of(Path::new(p)) == Some("image")).take(8) {
+                let n = IMAGE_N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                open_in(app, format!("viewer-image-{n}"), "image", vec![p.clone()]);
+            }
+        }
+        "audio" => open_in(app, "viewer-audio".into(), "audio", paths),
+        _ => open_in(app, "viewer-video".into(), "video", vec![first.clone()]),
+    }
+}
+
+fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
+    if let Some(w) = app.get_webview_window(&label) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        let _ = app.emit_to("viewer", "viewer-open", paths);
+        let _ = app.emit_to(label.as_str(), "viewer-open", paths);
         return;
     }
+    PENDING.lock().unwrap().push((label.clone(), paths));
+    let first_window = !any_open(app, None);
     let (w, h) = match kind {
         "audio" => (960.0, 640.0),
         "image" => (1100.0, 760.0),
         _ => (1100.0, 700.0),
     };
-    let built = WebviewWindowBuilder::new(app, "viewer", WebviewUrl::App("viewer.html".into()))
+    let mut b = WebviewWindowBuilder::new(app, label.as_str(), WebviewUrl::App("viewer.html".into()))
         .title("dx.cap")
         .inner_size(w, h)
-        .min_inner_size(560.0, 420.0)
-        .center()
-        .build();
+        .min_inner_size(560.0, 420.0);
+    if first_window {
+        b = b.center(); // later windows get the system's cascading position
+    }
+    let built = b.build();
     #[cfg(windows)]
     if let Ok(win) = built {
         // Own taskbar button: give this window its own AppUserModelID so Windows does not

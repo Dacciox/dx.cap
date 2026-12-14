@@ -220,8 +220,8 @@ async fn open_viewer(app: AppHandle, paths: Vec<String>) {
 
 /// What the viewer window was opened with.
 #[tauri::command]
-fn viewer_initial() -> Option<Vec<String>> {
-    viewer::take_pending()
+fn viewer_initial(window: tauri::WebviewWindow) -> Option<Vec<String>> {
+    viewer::take_pending(window.label())
 }
 
 #[tauri::command]
@@ -490,14 +490,14 @@ fn main() {
                 let stays = cfg.enabled && cfg.keep_in_tray;
                 match window.label() {
                     "main" => {
-                        if !stays && app.get_webview_window("viewer").is_none() {
+                        if !stays && !viewer::any_open(app, None) {
                             app.exit(0);
                         }
                     }
                     // Closing a viewer that was opened on its own (no editor on screen) ends the app.
-                    "viewer" => {
+                    l if viewer::is_viewer(l) => {
                         let editor_shown = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
-                        if !stays && !editor_shown {
+                        if !stays && !editor_shown && !viewer::any_open(app, Some(l)) {
                             app.exit(0);
                         }
                     }

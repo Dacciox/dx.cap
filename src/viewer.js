@@ -244,7 +244,14 @@ const audio = (() => {
         .finally(() => { infoRunning--; pumpInfo(); });
     }
   }
-  const wantInfo = (t) => { if (!t.loaded && !infoQ.includes(t)) { infoQ.push(t); pumpInfo(); } };
+  // The track on screen goes to the front, so its title/artist never wait behind older requests.
+  const wantInfo = (t, first = false) => {
+    if (t.loaded) return;
+    const at = infoQ.indexOf(t);
+    if (at >= 0) { if (!first) return; infoQ.splice(at, 1); }
+    if (first) infoQ.unshift(t); else infoQ.push(t);
+    pumpInfo();
+  };
 
   // ---- rendering
   function rowHtml(t, k) {
@@ -288,7 +295,8 @@ const audio = (() => {
     const t = cur();
     markRows();
     fillNow();
-    wantInfo(t);
+    infoQ.splice(0, infoQ.length, ...infoQ.filter((x) => tracks.includes(x))); // drop requests of a replaced list
+    wantInfo(t, true);
     au.src = convertFileSrc(t.path);
     au.currentTime = 0;
     $("acur").textContent = "0:00";
@@ -333,8 +341,11 @@ const audio = (() => {
     if (f) renderQueue();
     requestAnimationFrame(() => { drawWave(); });
   }
+  let gen = 0; // a newer open/drop wins even if an older one finishes later
   async function openMany(paths) {
+    const my = ++gen;
     paths = await invoke("expand_audio", { paths });
+    if (my !== gen) return;
     if (!paths.length) return toast("No audio files found");
     if (paths.length === 1) {
       tracks = [rec(paths[0])];
@@ -349,7 +360,9 @@ const audio = (() => {
   }
   // A dropped file or folder: starts fresh, or is added to a playlist that's already open.
   async function drop(paths) {
+    const my = ++gen;
     const files = await invoke("expand_audio", { paths });
+    if (my !== gen) return;
     if (!files.length) return toast("No audio files found");
     const asPlaylist = files.length > 1 || files[0] !== paths[0];
     if (folder && asPlaylist) {
