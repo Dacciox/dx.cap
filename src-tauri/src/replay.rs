@@ -943,6 +943,27 @@ mod hook {
         if (0x70..=0x87).contains(&kb.vkCode) {
             return Some(format!("F{}", kb.vkCode - 0x6F));
         }
+        // Punctuation keys are named by virtual key (what typing "OEM_6" also gives), which
+        // is what is known to match at runtime for layout-specific keys like the German ´.
+        let oem = match kb.vkCode {
+            0xBA => Some("OEM_1"),
+            0xBB => Some("OEM_PLUS"),
+            0xBC => Some("OEM_COMMA"),
+            0xBD => Some("OEM_MINUS"),
+            0xBE => Some("OEM_PERIOD"),
+            0xBF => Some("OEM_2"),
+            0xC0 => Some("OEM_3"),
+            0xDB => Some("OEM_4"),
+            0xDC => Some("OEM_5"),
+            0xDD => Some("OEM_6"),
+            0xDE => Some("OEM_7"),
+            0xDF => Some("OEM_8"),
+            0xE2 => Some("OEM_102"),
+            _ => None,
+        };
+        if let Some(n) = oem {
+            return Some(n.to_string());
+        }
         let ext = kb.flags & 1 != 0;
         let hit = |n: &str| matches!(key_of(n), Some(Key::Scan(sc, e)) if sc == kb.scanCode && e == ext);
         for c in ('A'..='Z').chain('0'..='9') {
@@ -1009,9 +1030,14 @@ mod hook {
                             parts.join("+")
                         };
                         if let Some(app) = APP.get() {
-                            let _ = app.emit("replay-key", serde_json::json!({
+                            // A hook callback must return fast or Windows drops the hook, so emit on a thread.
+                            let app = app.clone();
+                            let info = serde_json::json!({
                                 "hotkey": out, "vk": kb.vkCode, "scan": kb.scanCode, "ext": kb.flags & 1 != 0,
-                            }));
+                            });
+                            std::thread::spawn(move || {
+                                let _ = app.emit("replay-key", info);
+                            });
                         }
                     }
                     return 1;

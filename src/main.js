@@ -1927,6 +1927,7 @@ window.addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (["Control", "Alt", "Shift", "Meta", "Dead"].includes(e.key) && !e.code) return;
   if (["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"].includes(e.code)) return;
+  $("rp-hk-diag").textContent = `Page saw: key "${e.key}" · code ${e.code}`;
   if (e.key === "Escape") return finishKey("");
   const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
   if (!key || key === "Unidentified") return;
