@@ -1436,6 +1436,7 @@ const lib = {
   queue: [],
   running: 0,
   gen: 0,
+  sel: new Set(),
 };
 const LIB_PAGE = 120;
 
@@ -1535,13 +1536,23 @@ function renderMoreClips() {
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
         e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
-    c.onclick = (ev) => { if (!ev.target.closest("input")) load(c.dataset.path); };
+    if (lib.sel.has(e.path)) c.classList.add("sel");
+    c.onclick = (ev) => {
+      if (ev.target.closest("input")) return;
+      ev.stopPropagation();
+      selectClip(c, ev);
+    };
+    c.ondblclick = (ev) => { if (!ev.target.closest("input")) load(c.dataset.path); };
     c.oncontextmenu = (ev) => {
       ev.preventDefault();
+      if (!lib.sel.has(c.dataset.path)) selectClip(c, {});
+      const n = lib.sel.size;
       showCtx(ev.clientX, ev.clientY, [
         { label: "Open", run: () => load(c.dataset.path) },
         { label: "Rename", key: "F2", run: () => renameClip(c) },
         { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
+        "sep",
+        { label: n > 1 ? `Delete ${n} clips` : "Delete", key: "Del", run: () => deleteSelected() },
       ]);
     };
     c.onmouseenter = () => (hoverClip = c);
@@ -1562,6 +1573,104 @@ function renderMoreClips() {
 }
 
 let hoverClip = null;
+
+// ---- selecting and deleting clips in the library
+let lastSel = null;
+function paintSel() {
+  for (const el of $("lib-grid").querySelectorAll(".clip")) el.classList.toggle("sel", lib.sel.has(el.dataset.path));
+}
+function selectClip(card, ev) {
+  const path = card.dataset.path;
+  if (ev.shiftKey && lastSel) {
+    const i = lib.shown.findIndex((x) => x.path === lastSel), j = lib.shown.findIndex((x) => x.path === path);
+    if (i >= 0 && j >= 0) {
+      const [a, b] = i < j ? [i, j] : [j, i];
+      if (!ev.ctrlKey && !ev.metaKey) lib.sel.clear();
+      for (let k = a; k <= b; k++) lib.sel.add(lib.shown[k].path);
+    }
+  } else if (ev.ctrlKey || ev.metaKey) {
+    lib.sel.has(path) ? lib.sel.delete(path) : lib.sel.add(path);
+    lastSel = path;
+  } else {
+    lib.sel = new Set([path]);
+    lastSel = path;
+  }
+  paintSel();
+}
+$("lib-grid").addEventListener("click", (e) => {
+  if (e.target.closest(".clip")) return;
+  lib.sel.clear();
+  paintSel();
+});
+
+let confirmResolve = null;
+function askConfirm(msg, sub, yes) {
+  $("confirm-msg").textContent = msg;
+  $("confirm-sub").textContent = sub;
+  $("confirm-yes").textContent = yes;
+  $("confirm").hidden = false;
+  $("confirm-yes").focus();
+  return new Promise((r) => (confirmResolve = r));
+}
+function closeConfirm(v) {
+  $("confirm").hidden = true;
+  confirmResolve?.(v);
+  confirmResolve = null;
+}
+$("confirm-yes").onclick = () => closeConfirm(true);
+$("confirm-no").onclick = () => closeConfirm(false);
+$("confirm").addEventListener("pointerdown", (e) => { if (e.target.id === "confirm") closeConfirm(false); });
+document.addEventListener("keydown", (e) => {
+  if ($("confirm").hidden) return;
+  e.stopPropagation();
+  if (e.key === "Escape") closeConfirm(false);
+  else if (e.key === "Enter" && document.activeElement?.id !== "confirm-no") (e.preventDefault(), closeConfirm(true));
+}, true);
+
+async function deleteSelected() {
+  const paths = [...lib.sel].filter((p) => lib.all.some((x) => x.path === p));
+  if (!paths.length) return;
+  const one = paths.length === 1;
+  const ok = await askConfirm(
+    one ? `Delete “${fileName(paths[0])}”?` : `Delete ${paths.length} clips?`,
+    "They go to the Recycle Bin, so you can restore them from there.",
+    "Move to Recycle Bin",
+  );
+  if (!ok) return;
+  const failed = [];
+  for (const p of paths) {
+    try {
+      await invoke("recycle_file", { path: p });
+      lib.all = lib.all.filter((x) => x.path !== p);
+      lib.shown = lib.shown.filter((x) => x.path !== p);
+      lib.sel.delete(p);
+      for (const el of $("lib-grid").querySelectorAll(".clip")) if (el.dataset.path === p) el.remove();
+    } catch (err) {
+      failed.push(`${fileName(p)}: ${err}`);
+    }
+  }
+  const n = paths.length - failed.length;
+  const count = $("lib-count");
+  const base = `${lib.shown.length}${lib.shown.length !== lib.all.length ? ` of ${lib.all.length}` : ""} video${lib.all.length === 1 ? "" : "s"}`;
+  count.textContent = failed.length ? `${failed.length} couldn't be deleted · ${failed[0]}` : `${n} moved to the Recycle Bin`;
+  setTimeout(() => { count.textContent = base; }, failed.length ? 6000 : 2500);
+  if (!lib.shown.length) filterLibrary();
+}
+document.addEventListener("keydown", (e) => {
+  if (!app.classList.contains("empty") || !$("confirm").hidden) return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
+  if ((e.key === "Delete" || e.key === "Backspace") && lib.sel.size) {
+    e.preventDefault();
+    deleteSelected();
+  } else if (e.key === "a" && (e.ctrlKey || e.metaKey) && $("lib-grid").querySelector(".clip")) {
+    e.preventDefault();
+    lib.sel = new Set(lib.shown.map((x) => x.path));
+    paintSel();
+  } else if (e.key === "Enter" && lib.sel.size === 1) {
+    load([...lib.sel][0]);
+  }
+});
+
 // Rename a clip in the library: the name turns into a text box on the card.
 function renameClip(card) {
   const path = card.dataset.path;

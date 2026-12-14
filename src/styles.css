@@ -359,3 +359,13 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 .rp-len-in { width: 62px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 4px 8px; height: 30px; outline: none; }
 .rp-len-in:focus, #rp-monitor:focus { border-color: var(--accent); }
 #rp-monitor { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 4px 8px; height: 30px; outline: none; max-width: 240px; }
+
+/* clip library: selection + delete confirm */
+.clip.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: #1f2b2a; }
+#confirm { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; }
+#confirm .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; width: 380px; max-width: 90vw; }
+#confirm-msg { font-weight: 700; font-size: 15px; margin-bottom: 4px; word-break: break-word; }
+#confirm-sub { font-size: 12.5px; margin-bottom: 16px; }
+#confirm .row { display: flex; justify-content: flex-end; gap: 8px; }
+#confirm button { background: var(--bg); }
+#confirm button.primary { background: var(--danger); border-color: var(--danger); color: #fff; }
