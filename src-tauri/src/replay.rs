@@ -176,6 +176,11 @@ pub fn cancel_capture_key() {
     hook::cancel_capture();
 }
 
+/// Extra global hotkeys (screenshots): (action id, hotkey text).
+pub fn register_binds(app: &AppHandle, binds: &[(u8, &str)]) {
+    hook::set_binds(app, binds);
+}
+
 pub fn register_hotkey(app: &AppHandle, hotkey: &str, block: bool) {
     hook::set(app, hotkey, block);
 }
@@ -634,6 +639,12 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
     result
 }
 
+/// The clip library folder (the replay setting, else Videos\Clip Trimmer).
+pub fn clip_folder(app: &AppHandle) -> PathBuf {
+    let cfg = app.state::<Replay>().config();
+    if cfg.folder.is_empty() { default_folder() } else { PathBuf::from(cfg.folder) }
+}
+
 fn default_folder() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -643,15 +654,12 @@ fn default_folder() -> PathBuf {
 
 // ---------------------------------------------------------------- toast
 
-fn enc(s: &str) -> String {
+pub fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// A small always-on-top window in the screen corner, so it shows over borderless games.
 fn toast(app: &AppHandle, saved: Option<&Saved>, error: Option<&str>) {
-    if let Some(old) = app.get_webview_window("toast") {
-        let _ = old.close();
-    }
     let mut q = String::new();
     match (saved, error) {
         (Some(s), _) => {
@@ -660,6 +668,25 @@ fn toast(app: &AppHandle, saved: Option<&Saved>, error: Option<&str>) {
         }
         (_, Some(e)) => q = format!("?error={}", enc(e)),
         _ => {}
+    }
+    show_toast(app, q);
+}
+
+/// A toast with its own wording (screenshots). With a path, clicking it opens that file.
+pub fn toast_message(app: &AppHandle, title: &str, sub: &str, path: Option<&str>, thumb: Option<&str>) {
+    let mut q = format!("?title={}&sub={}", enc(title), enc(sub));
+    if let Some(p) = path {
+        q += &format!("&path={}", enc(p));
+    }
+    if let Some(t) = thumb {
+        q += &format!("&thumb={}", enc(t));
+    }
+    show_toast(app, q);
+}
+
+fn show_toast(app: &AppHandle, q: String) {
+    if let Some(old) = app.get_webview_window("toast") {
+        let _ = old.close();
     }
     let (w, h) = (264.0, 62.0);
     let mut x = 40.0;
@@ -672,7 +699,7 @@ fn toast(app: &AppHandle, saved: Option<&Saved>, error: Option<&str>) {
         y = pos.y + 24.0;
     }
     let win = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App(format!("toast.html{q}").into()))
-        .title("Replay saved")
+        .title("Clip Trimmer")
         .inner_size(w, h)
         .position(x, y)
         .decorations(false)
@@ -809,6 +836,13 @@ mod hook {
 
     /// (ctrl, alt, shift, key)
     static KEY: Mutex<Option<(bool, bool, bool, Key)>> = Mutex::new(None);
+    struct Bind {
+        id: u8,
+        combo: (bool, bool, bool, Key),
+        down: bool,
+    }
+    /// Extra hotkeys that are always swallowed (screenshots).
+    static BINDS: Mutex<Vec<Bind>> = Mutex::new(Vec::new());
     static APP: OnceLock<AppHandle> = OnceLock::new();
     static STARTED: AtomicBool = AtomicBool::new(false);
     static DOWN: AtomicBool = AtomicBool::new(false);
@@ -829,6 +863,9 @@ mod hook {
         let n = name.trim();
         // Raw forms: "VK:0xDD", "SC:0x0D", "OEM_6" (the escape hatch for odd keys).
         let up = n.to_ascii_uppercase();
+        if up == "PRINTSCREEN" || up == "PRTSC" {
+            return Some(Key::Vk(0x2C));
+        }
         if let Some(v) = up.strip_prefix("VK:") {
             return num(v).map(Key::Vk);
         }
@@ -947,6 +984,9 @@ mod hook {
     fn name_of(kb: &KBDLLHOOKSTRUCT) -> Option<String> {
         if (0x70..=0x87).contains(&kb.vkCode) {
             return Some(format!("F{}", kb.vkCode - 0x6F));
+        }
+        if kb.vkCode == 0x2C {
+            return Some("PrintScreen".to_string());
         }
         // Punctuation keys are named by virtual key (what typing "OEM_6" also gives), which
         // is what is known to match at runtime for layout-specific keys like the German ´.
@@ -1072,6 +1112,55 @@ mod hook {
         (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
     }
 
+    /// Fire a screenshot hotkey. Print Screen often only reports a key-up, so that counts too.
+    unsafe fn check_binds(kb: &KBDLLHOOKSTRUCT, msg: u32) -> Option<isize> {
+        let ext = kb.flags & 1 != 0;
+        let (c, a, sh) = (held(0x11), held(0x12), held(0x10));
+        let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+        let mut fire = None;
+        let mut hit = false;
+        {
+            let mut binds = BINDS.lock().ok()?;
+            for b in binds.iter_mut() {
+                let is = match b.combo.3 {
+                    Key::Scan(sc, e) => kb.scanCode == sc && ext == e,
+                    Key::Vk(vk) => kb.vkCode == vk,
+                };
+                if !is {
+                    continue;
+                }
+                if up {
+                    let was_down = std::mem::replace(&mut b.down, false);
+                    if (b.combo.0, b.combo.1, b.combo.2) == (c, a, sh) {
+                        hit = true;
+                        if !was_down {
+                            fire = Some(b.id);
+                        }
+                    } else if was_down {
+                        hit = true;
+                    }
+                } else if (b.combo.0, b.combo.1, b.combo.2) == (c, a, sh) {
+                    hit = true;
+                    if !b.down {
+                        b.down = true;
+                        fire = Some(b.id);
+                    }
+                }
+            }
+        }
+        if let (Some(id), Some(app)) = (fire, APP.get()) {
+            let app = app.clone();
+            std::thread::spawn(move || crate::capture::trigger(&app, id));
+        }
+        hit.then_some(1)
+    }
+
+    pub fn set_binds(app: &AppHandle, binds: &[(u8, &str)]) {
+        let _ = APP.set(app.clone());
+        *BINDS.lock().unwrap() = binds.iter().filter_map(|(id, s)| parse(s).map(|combo| Bind { id: *id, combo, down: false })).collect();
+        start();
+    }
+
     unsafe extern "system" fn proc(code: i32, wparam: usize, lparam: isize) -> isize {
         if code == HC_ACTION as i32 {
             let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
@@ -1107,6 +1196,9 @@ mod hook {
                     }
                     return 1;
                 }
+            }
+            if let Some(swallow) = check_binds(kb, wparam as u32) {
+                return swallow;
             }
             let want = KEY.lock().ok().and_then(|k| *k);
             if let Some((c, a, sh, key)) = want {
@@ -1144,11 +1236,7 @@ mod hook {
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
     }
 
-    pub fn set(app: &AppHandle, hotkey: &str, block: bool) {
-        let _ = APP.set(app.clone());
-        *KEY.lock().unwrap() = parse(hotkey);
-        BLOCK.store(block, Ordering::SeqCst);
-        DOWN.store(false, Ordering::SeqCst);
+    fn start() {
         if !STARTED.swap(true, Ordering::SeqCst) {
             std::thread::spawn(|| unsafe {
                 let module = GetModuleHandleW(std::ptr::null());
@@ -1167,12 +1255,21 @@ mod hook {
             });
         }
     }
+
+    pub fn set(app: &AppHandle, hotkey: &str, block: bool) {
+        let _ = APP.set(app.clone());
+        *KEY.lock().unwrap() = parse(hotkey);
+        BLOCK.store(block, Ordering::SeqCst);
+        DOWN.store(false, Ordering::SeqCst);
+        start();
+    }
 }
 
 #[cfg(not(windows))]
 mod hook {
     use super::*;
     pub fn set(_: &AppHandle, _: &str, _: bool) {}
+    pub fn set_binds(_: &AppHandle, _: &[(u8, &str)]) {}
     pub fn valid(_: &str) -> bool {
         true
     }

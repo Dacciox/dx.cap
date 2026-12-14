@@ -49,6 +49,7 @@ const multi = () => state.cuts.length > 1;
 const totalLen = () => state.cuts.reduce((t, c) => t + (c.b - c.a), 0);
 
 // ------------------------------------------------------------ loading
+const IMAGE_RE = /\.(png|jpe?g|webp|bmp)$/i;
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
 async function pickFile() {
@@ -69,6 +70,8 @@ async function addClips(paths) {
 const load = (path) => addClip(path);
 
 async function addClip(path, { show = true, replace = -1 } = {}) {
+  // Screenshots open in the default image app for now.
+  if (IMAGE_RE.test(path)) return void invoke("open_path", { path });
   if (state.busy) return;
   if (replace < 0) {
     const ex = state.clips.findIndex((c) => c.path === path);
@@ -1430,6 +1433,7 @@ renderCtxMenu();
 // ------------------------------------------------------------ clip library (start screen)
 const lib = {
   root: localStorage.getItem("libFolder") || "",
+  kind: localStorage.getItem("libKind") || "all", // all | video | image
   all: [],
   shown: [],
   rendered: 0,
@@ -1497,18 +1501,30 @@ function renderFolderSelect() {
   sel.value = subs.includes(cur) ? cur : "*";
 }
 
+const lib_kind_noun = () => (lib.kind === "image" ? "screenshot" : lib.kind === "video" ? "video" : "item");
+function countLabel() {
+  const total = lib.all.length;
+  const n = lib.shown.length;
+  const noun = lib_kind_noun();
+  return `${n}${n !== total && lib.kind === "all" ? ` of ${total}` : ""} ${noun}${n === 1 ? "" : "s"}`;
+}
+
 function filterLibrary() {
   const q = $("lib-search").value.trim().toLowerCase();
   const sub = $("lib-folder").hidden ? "*" : $("lib-folder").value;
-  lib.shown = lib.all.filter((e) => (sub === "*" || e.folder === sub) && (!q || e.name.toLowerCase().includes(q)));
-  $("lib-count").textContent = `${lib.shown.length}${lib.shown.length !== lib.all.length ? ` of ${lib.all.length}` : ""} video${lib.all.length === 1 ? "" : "s"}`;
+  const hasImages = lib.all.some((e) => e.kind === "image");
+  $("lib-kind").hidden = !hasImages;
+  if (!hasImages) lib.kind = "all";
+  for (const b of $("lib-kind").children) b.classList.toggle("active", b.dataset.k === lib.kind);
+  lib.shown = lib.all.filter((e) => (lib.kind === "all" || e.kind === (lib.kind === "video" ? "video" : "image")) && (sub === "*" || e.folder === sub) && (!q || e.name.toLowerCase().includes(q)));
+  $("lib-count").textContent = countLabel();
   const grid = $("lib-grid");
   grid.innerHTML = "";
   grid.scrollTop = 0;
   lib.rendered = 0;
   lib.queue = [];
   if (!lib.shown.length) {
-    grid.innerHTML = `<div class="lib-msg">${lib.all.length ? "No clips match." : "No videos in this folder yet."}</div>`;
+    grid.innerHTML = `<div class="lib-msg">${lib.all.length ? "Nothing matches." : "No clips in this folder yet."}</div>`;
     return;
   }
   renderMoreClips();
@@ -1529,10 +1545,11 @@ function renderMoreClips() {
   const frag = document.createDocumentFragment();
   for (const e of lib.shown.slice(lib.rendered, lib.rendered + LIB_PAGE)) {
     const c = document.createElement("div");
+    const isShot = e.kind === "image";
     c.className = e.name.startsWith("Replay ") ? "clip rp" : "clip";
     c.title = e.path;
     c.dataset.path = e.path;
-    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span>${e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : ""}</div>
+    c.innerHTML = `<div class="th"><img alt="" /><span class="d num"></span>${e.name.startsWith("Replay ") ? '<span class="rp-tag">REPLAY</span>' : isShot ? '<span class="rp-tag shot">SHOT</span>' : ""}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
         e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
@@ -1552,7 +1569,7 @@ function renderMoreClips() {
         { label: "Rename", key: "F2", run: () => renameClip(c) },
         { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
         "sep",
-        { label: n > 1 ? `Delete ${n} clips` : "Delete", key: "Del", run: () => deleteSelected() },
+        { label: n > 1 ? `Delete ${n} items` : "Delete", key: "Del", run: () => deleteSelected() },
       ]);
     };
     c.onmouseenter = () => (hoverClip = c);
@@ -1632,7 +1649,7 @@ async function deleteSelected() {
   if (!paths.length) return;
   const one = paths.length === 1;
   const ok = await askConfirm(
-    one ? `Delete “${fileName(paths[0])}”?` : `Delete ${paths.length} clips?`,
+    one ? `Delete “${fileName(paths[0])}”?` : `Delete ${paths.length} items?`,
     "They go to the Recycle Bin, so you can restore them from there.",
     "Move to Recycle Bin",
   );
@@ -1651,7 +1668,7 @@ async function deleteSelected() {
   }
   const n = paths.length - failed.length;
   const count = $("lib-count");
-  const base = `${lib.shown.length}${lib.shown.length !== lib.all.length ? ` of ${lib.all.length}` : ""} video${lib.all.length === 1 ? "" : "s"}`;
+  const base = countLabel();
   count.textContent = failed.length ? `${failed.length} couldn't be deleted · ${failed[0]}` : `${n} moved to the Recycle Bin`;
   setTimeout(() => { count.textContent = base; }, failed.length ? 6000 : 2500);
   if (!lib.shown.length) filterLibrary();
@@ -1751,6 +1768,13 @@ $("lib-pick").onclick = chooseLibFolder;
 $("lib-pick2").onclick = chooseLibFolder;
 $("lib-refresh").onclick = refreshLibrary;
 $("lib-search").oninput = filterLibrary;
+$("lib-kind").onclick = (e) => {
+  const k = e.target.dataset?.k;
+  if (!k) return;
+  lib.kind = k;
+  localStorage.setItem("libKind", k);
+  filterLibrary();
+};
 $("lib-folder").onchange = (e) => {
   localStorage.setItem("libSub", e.target.value);
   filterLibrary();

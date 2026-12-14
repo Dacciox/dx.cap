@@ -1,6 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod capture;
 mod ffmpeg;
 mod library;
 mod replay;
@@ -253,6 +254,13 @@ fn open_clip(app: AppHandle, path: String) {
     }
 }
 
+/// Open a file with its default app (screenshots, until they have an editor of their own).
+#[tauri::command]
+fn open_path(app: AppHandle, path: String) {
+    use tauri_plugin_opener::OpenerExt;
+    let _ = app.opener().open_path(path, None::<&str>);
+}
+
 /// Bring the editor forward. When the app is only running in the tray the window doesn't
 /// exist (closing it unloads the whole editor), so it is created again.
 fn show_main(app: &AppHandle) {
@@ -307,11 +315,14 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "Turn instant replay on", true, None::<&str>)?;
     let folder = MenuItem::with_id(app, "folder", "Open clips folder", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Clip Trimmer", true, None::<&str>)?;
+    let shot = MenuItem::with_id(app, "shot", "Screenshot region        Print Screen", true, None::<&str>)?;
+    let shot_full = MenuItem::with_id(app, "shotfull", "Screenshot all screens   Ctrl+Print Screen", true, None::<&str>)?;
+    let sep0 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit (stops recording)", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
+    let menu = Menu::with_items(app, &[&shot, &shot_full, &sep0, &status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
     let mut tray = TrayIconBuilder::new()
         .tooltip("Clip Trimmer")
         .menu(&menu)
@@ -340,6 +351,13 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
             "open" => show_main(app),
+            "shot" | "shotfull" => {
+                let (app, act) = (app.clone(), if event.id().as_ref() == "shot" { capture::ACT_REGION } else { capture::ACT_FULL });
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(250)); // let the menu disappear first
+                    capture::trigger(&app, act);
+                });
+            }
             "quit" => app.exit(0),
             _ => {}
         });
@@ -369,6 +387,7 @@ fn main() {
             let handle = app.handle().clone();
             let cfg = replay::load_config(&handle);
             replay::apply(&handle, cfg);
+            capture::init(&handle);
             Ok(())
         })
         // Closing the editor quits unless replay is staying in the tray (a toast window could otherwise keep the app alive).
@@ -382,7 +401,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, capture::snip_finish, capture::snip_cancel])
         .build(tauri::generate_context!())
         .expect("error while building Clip Trimmer");
     app.run(|app, event| match event {

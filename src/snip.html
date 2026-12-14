@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>Screenshot</title>
+<link rel="stylesheet" href="styles.css" />
+<style>
+  html, body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; background: #000; cursor: crosshair; }
+  #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #shade { position: fixed; inset: 0; background: rgba(8, 10, 12, .58); }
+  #box { position: fixed; display: none; outline: 1.5px solid var(--accent); box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 0 0 100vmax rgba(8,10,12,.58); cursor: move; }
+  .h { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; background: var(--accent); border: 1.5px solid var(--on-accent); border-radius: 2px; }
+  #chip { position: fixed; display: none; background: var(--accent); color: var(--on-accent); font-weight: 700; padding: 2px 7px; border-radius: 3px; font-size: 11px; white-space: nowrap; pointer-events: none; }
+  #bar { position: fixed; display: none; gap: 6px; align-items: center; background: rgba(28,28,30,.97); border: 1px solid var(--line); border-radius: 7px; padding: 5px; box-shadow: 0 10px 30px rgba(0,0,0,.55); cursor: default; }
+  #bar button { display: flex; align-items: center; gap: 7px; padding: 6px 12px; white-space: nowrap; }
+  #bar .kbd { font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 1px 6px; background: var(--bg); color: var(--text); font-weight: 400; }
+  #hint { position: fixed; left: 50%; transform: translateX(-50%); top: 14px; background: rgba(28,28,30,.97); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font-size: 12px; color: var(--muted); display: flex; gap: 14px; white-space: nowrap; pointer-events: none; }
+  #hint b { color: var(--text); font-weight: 400; }
+</style></head>
+<body>
+<img id="bg" alt="" draggable="false" />
+<div id="shade"></div>
+<div id="box"></div>
+<div id="chip" class="num"></div>
+<div id="bar">
+  <button class="primary" id="b-save">Screenshot <span class="kbd num">Enter</span></button>
+  <button id="b-copy">Copy <span class="kbd num">Ctrl+C</span></button>
+  <button id="b-x" title="Cancel (Esc)">✕</button>
+</div>
+<div id="hint"><span><b>Drag</b> a region</span><span><b>Arrows</b> nudge 1 px</span><span><b>Enter</b> save</span><span><b>Esc</b> cancel</span></div>
+<script>
+const { invoke, convertFileSrc } = window.__TAURI__.core;
+const q = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const IMG_W = +q.get("w"), IMG_H = +q.get("h");
+$("bg").src = convertFileSrc(q.get("img"));
+
+let sel = null; // CSS px
+let drag = null;
+const HANDLES = { nw: [0, 0], n: [.5, 0], ne: [1, 0], w: [0, .5], e: [1, .5], sw: [0, 1], s: [.5, 1], se: [1, 1] };
+for (const k in HANDLES) { const h = document.createElement("div"); h.className = "h"; h.dataset.h = k; h.style.cursor = (k === "n" || k === "s") ? "ns-resize" : (k === "e" || k === "w") ? "ew-resize" : (k === "nw" || k === "se") ? "nwse-resize" : "nesw-resize"; h.style.left = HANDLES[k][0] * 100 + "%"; h.style.top = HANDLES[k][1] * 100 + "%"; $("box").appendChild(h); }
+
+const sx = () => IMG_W / innerWidth, sy = () => IMG_H / innerHeight;
+const clampSel = () => {
+  sel.w = Math.max(1, Math.min(sel.w, innerWidth)); sel.h = Math.max(1, Math.min(sel.h, innerHeight));
+  sel.x = Math.max(0, Math.min(sel.x, innerWidth - sel.w)); sel.y = Math.max(0, Math.min(sel.y, innerHeight - sel.h));
+};
+function px() { // selection in pixels of the frozen frame
+  const x = Math.round(sel.x * sx()), y = Math.round(sel.y * sy());
+  return { x, y, w: Math.max(1, Math.round((sel.x + sel.w) * sx()) - x), h: Math.max(1, Math.round((sel.y + sel.h) * sy()) - y) };
+}
+function paint() {
+  const box = $("box");
+  $("hint").style.display = sel ? "none" : "flex";
+  if (!sel) { box.style.display = $("chip").style.display = $("bar").style.display = "none"; $("shade").style.display = "block"; return; }
+  $("shade").style.display = "none";
+  Object.assign(box.style, { display: "block", left: sel.x + "px", top: sel.y + "px", width: sel.w + "px", height: sel.h + "px" });
+  const p = px(), chip = $("chip");
+  chip.textContent = `${p.w} × ${p.h}`;
+  chip.style.display = "block";
+  chip.style.left = sel.x + "px";
+  chip.style.top = (sel.y > 28 ? sel.y - 26 : sel.y + 4) + "px";
+  const bar = $("bar");
+  bar.style.display = drag ? "none" : "flex";
+  const bw = bar.offsetWidth, bh = bar.offsetHeight;
+  let by = sel.y + sel.h + 10;
+  if (by + bh > innerHeight - 6) by = sel.y - bh - 10 > 6 ? sel.y - bh - 10 : sel.y + sel.h - bh - 10;
+  bar.style.left = Math.max(6, Math.min(sel.x + sel.w - bw, innerWidth - bw - 6)) + "px";
+  bar.style.top = Math.max(6, by) + "px";
+}
+
+addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || e.target.closest("#bar")) return;
+  const hd = e.target.dataset?.h;
+  if (hd && sel) drag = { kind: "resize", hd, x: e.clientX, y: e.clientY, s: { ...sel } };
+  else if (sel && e.target.id === "box") drag = { kind: "move", x: e.clientX, y: e.clientY, s: { ...sel } };
+  else { drag = { kind: "new", x: e.clientX, y: e.clientY }; sel = { x: e.clientX, y: e.clientY, w: 1, h: 1 }; }
+  document.body.setPointerCapture?.(e.pointerId);
+  paint();
+});
+addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (drag.kind === "new") {
+    sel = { x: Math.min(drag.x, e.clientX), y: Math.min(drag.y, e.clientY), w: Math.abs(dx), h: Math.abs(dy) };
+  } else if (drag.kind === "move") {
+    sel = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy };
+  } else {
+    let { x, y, w, h } = drag.s, r = x + w, b = y + h;
+    if (drag.hd.includes("w")) x = Math.min(x + dx, r - 1);
+    if (drag.hd.includes("e")) r = Math.max(r + dx, x + 1);
+    if (drag.hd.includes("n")) y = Math.min(y + dy, b - 1);
+    if (drag.hd.includes("s")) b = Math.max(b + dy, y + 1);
+    sel = { x, y, w: r - x, h: b - y };
+  }
+  if (sel.w >= 1 && sel.h >= 1) clampSel();
+  paint();
+});
+addEventListener("pointerup", () => {
+  if (!drag) return;
+  if (drag.kind === "new" && sel.w < 4 && sel.h < 4) sel = null; // a plain click selects nothing
+  drag = null;
+  paint();
+});
+addEventListener("dblclick", (e) => { if (sel && e.target.id === "box") finish(false); });
+addEventListener("contextmenu", (e) => { e.preventDefault(); cancel(); });
+
+function finish(copyOnly) {
+  if (!sel) return;
+  const p = px();
+  invoke("snip_finish", { x: p.x, y: p.y, w: p.w, h: p.h, copyOnly });
+}
+const cancel = () => invoke("snip_cancel");
+$("b-save").onclick = () => finish(false);
+$("b-copy").onclick = () => finish(true);
+$("b-x").onclick = cancel;
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") return cancel();
+  if (e.key === "Enter") return finish(false);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") return finish(true);
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (d && sel) {
+    e.preventDefault();
+    const stepX = 1 / sx(), stepY = 1 / sy(); // one real pixel
+    if (e.shiftKey) { sel.w = Math.max(1, sel.w + d[0] * stepX); sel.h = Math.max(1, sel.h + d[1] * stepY); }
+    else { sel.x += d[0] * stepX; sel.y += d[1] * stepY; }
+    clampSel(); paint();
+  }
+});
+paint();
+</script></body></html>

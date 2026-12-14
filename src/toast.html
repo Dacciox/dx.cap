@@ -21,12 +21,13 @@
     document.getElementById("h").textContent = "Couldn't save replay";
     document.getElementById("s").textContent = q.get("error");
   } else {
-    document.getElementById("h").textContent = "Replay saved";
-    document.getElementById("s").textContent = q.get("target") || "Desktop"; // what was recorded
+    document.getElementById("h").textContent = q.get("title") || "Replay saved";
+    document.getElementById("s").textContent = q.get("sub") || q.get("target") || "Desktop"; // what was recorded
     const th = q.get("thumb");
     if (th) { const i = document.getElementById("th"); i.src = window.__TAURI__.core.convertFileSrc(th); i.hidden = false; }
     // Clicking anywhere on the toast opens the clip in the trimmer.
-    t.onclick = () => window.__TAURI__.core.invoke("open_clip", { path: q.get("path") });
+    if (q.get("path")) t.onclick = () => window.__TAURI__.core.invoke("open_clip", { path: q.get("path") });
+    else t.classList.add("err");
   }
   requestAnimationFrame(() => requestAnimationFrame(() => (document.getElementById("bar").style.width = "0")));
 </script></body></html>

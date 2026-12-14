@@ -266,6 +266,12 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 .rseg span:first-child { border-radius: 3px 0 0 3px; margin: 0; }
 .rseg span:last-child { border-radius: 0 3px 3px 0; }
 .rseg span.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+.seg { display: flex; }
+.seg button { border-radius: 0; margin-left: -1px; padding: 4px 11px; font-size: 12.5px; }
+.seg button:first-child { border-radius: 3px 0 0 3px; margin: 0; }
+.seg button:last-child { border-radius: 0 3px 3px 0; }
+.panel .seg button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.clip .rp-tag.shot { background: #e8e8ea; color: #1c1c1e; }
 .clip .rp-tag { position: absolute; left: 5px; top: 5px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 3px; letter-spacing: .04em; }
 .clip.rp { border-color: #2e6a64; }
 
