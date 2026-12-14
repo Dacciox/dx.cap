@@ -45,7 +45,7 @@
         <button id="rp-save" disabled>Save now</button>
         <label class="rp-sw" title="Instant replay on/off"><input type="checkbox" id="rp-toggle" /><span></span></label>
       </div>
-      <div id="gen-settings"><button id="rp-settings" title="Keybinds and instant replay settings">⚙ Settings</button></div>
+      <div id="gen-settings"><button id="rp-settings" title="Keybinds and instant replay settings"><span class="gear">⚙</span> Settings</button></div>
       </div>
 
       <div id="start-foot">
@@ -226,6 +226,7 @@
     </div>
   </div>
   <div id="ctx" hidden></div>
+  <div id="toast" role="status"><span class="ti"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b id="toast-t"></b><small id="toast-s" class="num"></small></div><a id="toast-a" hidden></a><i class="tbar"></i></div>
   <script src="shot-editor.js"></script>
   <script src="main.js"></script>
 </body>

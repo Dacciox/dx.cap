@@ -611,8 +611,8 @@ video.addEventListener("timeupdate", () => {
   renderTimeline();
 });
 video.addEventListener("seeked", () => (lastTime = video.currentTime));
-video.addEventListener("play", () => { if (!scrubSound) $("play-btn").textContent = "❚❚"; });
-video.addEventListener("pause", () => { if (!scrubSound) $("play-btn").textContent = "▶"; });
+video.addEventListener("play", () => { $("play-btn").classList.add("on"); if (!scrubSound) $("play-btn").textContent = "❚❚"; });
+video.addEventListener("pause", () => { $("play-btn").classList.remove("on"); if (!scrubSound) $("play-btn").textContent = "▶"; });
 window.addEventListener("resize", renderTimeline);
 
 // Smooth playhead while playing.
@@ -860,13 +860,13 @@ async function updatePlan() {
     $("est-src-label").textContent = multi() ? `${state.cuts.length} cuts as-is` : "Selection as-is";
     showOutName(p);
     if (p.mode === "copy") {
-      $("est-out").textContent = `~${fmtMb(p.est_mb)}`;
+      setEst(`~${fmtMb(p.est_mb)}`);
       $("est-spec").innerHTML = `original quality<br>no re-encode`;
     } else if (p.mode === "reencode") {
-      $("est-out").textContent = "varies";
+      setEst("varies");
       $("est-spec").innerHTML = `${p.width}×${p.height} · ${Math.round(p.fps)} fps<br>high quality · ${codec}`;
     } else {
-      $("est-out").textContent = `≤ ${Number(state.targetMb)} MB`;
+      setEst(`≤ ${Number(state.targetMb)} MB`);
       $("est-spec").innerHTML = `${p.width}×${p.height} · ${Math.round(p.fps)} fps<br>${p.video_kbps.toLocaleString("en-US")} kbps · ${codec}`;
     }
     $("est").title = p.summary;
@@ -976,10 +976,19 @@ function renderSegs(segs) {
 
 const pending = () => state.clips.filter((c) => c.status === "ready" || c.status === "error");
 
+function setEst(text) {
+  const el = $("est-out");
+  if (el.textContent === text) return;
+  el.textContent = text;
+  el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump");
+}
+
 function renderExportBtn() {
   const b = $("export-btn");
+  if (b.classList.contains("done") && !state.exporting) return;
   const n = state.clips.length;
   if (state.exporting) {
+    b.classList.remove("done");
     b.classList.add("cancel");
     b.innerHTML = "Cancel";
     b.disabled = false;
@@ -1161,6 +1170,7 @@ function summarize(outs, failed, cancelled, single) {
   }
   if (total === 1) return showDone(outs[0].path, outs[0].size, outs[0].note);
   const mb = outs.reduce((t, o) => t + o.size, 0) / 1e6;
+  celebrate(`All ${total} clips exported`, `${fmtMb(mb)} total`, outs[outs.length - 1].path);
   setStatus("ok", {
     stage: `All ${total} clips exported · ${fmtMb(mb)} total`, fill: 1, segs, count: `${total} of ${total}`,
     link: "Show in folder", onLink: () => revealItemInDir(outs[outs.length - 1].path),
@@ -1176,8 +1186,27 @@ document.addEventListener("click", (e) => {
   if (!$("details").hidden && !$("details").contains(e.target)) $("details").hidden = true;
 });
 
+// Small payoff after an export: the button flips to a green "Done" for a moment and a toast slides in.
+let toastTimer = 0, doneTimer = 0;
+function celebrate(title, sub, path) {
+  const b = $("export-btn");
+  clearTimeout(doneTimer);
+  b.classList.add("done");
+  b.innerHTML = '<svg class="ck" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Done';
+  doneTimer = setTimeout(() => { b.classList.remove("done"); renderExportBtn(); }, 2200);
+  const t = $("toast");
+  $("toast-t").textContent = title;
+  $("toast-s").textContent = sub.replace(/^ · /, "");
+  const a = $("toast-a");
+  a.hidden = !path; a.textContent = "Show in folder";
+  a.onclick = () => { revealItemInDir(path); t.classList.remove("show"); };
+  t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 4800);
+}
+
 // "✓ Saved …" line with Show in folder / Rename.
 function showDone(path, size, note) {
+  celebrate(`Saved ${fileName(path)}`, `${fmtMb(size / 1e6)}${note}`, path);
   setStatus("ok", {
     stage: `✓ Saved ${fileName(path)} · ${fmtMb(size / 1e6)}${note}`,
     fill: 1,
@@ -1330,6 +1359,7 @@ function clipTip(c) {
 }
 const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 
+const seenTabs = new Set();
 function renderTabs() {
   $("tab-open").hidden = state.order.length > 0;
   const act = activeUid();
@@ -1338,7 +1368,8 @@ function renderTabs() {
   list.innerHTML = "";
   for (const e of state.order) {
     const el = document.createElement("div");
-    el.className = `tab${e.uid === act ? " sel" : ""}`;
+    el.className = `tab${e.uid === act ? " sel" : ""}${seenTabs.has(e.uid) ? "" : " new"}`;
+    seenTabs.add(e.uid);
     el.dataset.uid = e.uid;
     let c = null, shot = null;
     if (e.kind === "clip") {
