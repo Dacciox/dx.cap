@@ -50,12 +50,17 @@ const multi = () => state.cuts.length > 1;
 const totalLen = () => state.cuts.reduce((t, c) => t + (c.b - c.a), 0);
 
 // ------------------------------------------------------------ loading
-const IMAGE_RE = /\.(png|jpe?g|webp|bmp)$/i;
+const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "bmp"];
+const IMAGE_RE = new RegExp(`\\.(${IMAGE_EXT.join("|")})$`, "i");
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
 async function pickFile() {
   if (state.busy) return;
-  const sel = await open({ multiple: true, filters: [{ name: "Video", extensions: VIDEO_EXT }] });
+  const sel = await open({ multiple: true, filters: [
+    { name: "Videos and images", extensions: [...VIDEO_EXT, ...IMAGE_EXT] },
+    { name: "Videos", extensions: VIDEO_EXT },
+    { name: "Images", extensions: IMAGE_EXT },
+  ] });
   if (sel) await addClips(Array.isArray(sel) ? sel : [sel]);
 }
 
