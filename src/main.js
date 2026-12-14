@@ -2148,3 +2148,9 @@ renderTabs();
   window.addEventListener("keydown", send, true);
   window.addEventListener("keyup", (e) => { if (e.code === "PrintScreen") send(e); }, true); // Print Screen only reports a key-up
 }
+
+// ------------------------------------------------------------ Alt is only a modifier here
+// Tapping Alt would otherwise put Windows into menu mode (arrow cursor, the page stops getting the wheel and keys).
+for (const t of ["keydown", "keyup"]) {
+  window.addEventListener(t, (e) => { if (e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight") e.preventDefault(); }, true);
+}
