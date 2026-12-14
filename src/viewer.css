@@ -138,3 +138,19 @@ html, body { background: var(--bg); }
 #vwrap:fullscreen #vseek { bottom: 52px; }
 #vwrap.idle:fullscreen #vseek, #vwrap.idle:fullscreen #vbar { opacity: 0; pointer-events: none; }
 #vwrap.idle:fullscreen { cursor: none; }
+
+/* ---- own title bar (window has no native frame): logo, title, always-on-top pin, min / max / close */
+#titlebar { height: 36px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 0 0 12px; background: #161617; border-bottom: 1px solid #2c2c2f; font-size: 12.5px; color: var(--muted); }
+#titlebar .logo { width: 16px; height: 16px; flex: none; pointer-events: none; }
+#titlebar .ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#titlebar button { border: 0; border-radius: 0; background: transparent; color: var(--muted); height: 100%; padding: 0; display: flex; align-items: center; justify-content: center; position: relative; }
+#titlebar button:hover:not(:disabled) { background: #2a2a2c; color: var(--text); border: 0; }
+#titlebar svg { width: 14px; height: 14px; display: block; pointer-events: none; }
+#titlebar .pin { width: 32px; }
+#titlebar .pin svg { width: 15px; height: 15px; transition: transform .15s; }
+#titlebar .pin.on { color: var(--accent); background: rgba(61, 191, 178, .12); }
+#titlebar .pin.on svg { transform: rotate(-45deg); }
+#titlebar .pin.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--accent); border-radius: 2px; }
+#titlebar .wc { display: flex; height: 100%; }
+#titlebar .wc button { width: 44px; }
+#titlebar .wc button.x:hover { background: #c42b1c; color: #fff; }

@@ -345,7 +345,8 @@ fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
     let mut b = WebviewWindowBuilder::new(app, label.as_str(), WebviewUrl::App("viewer.html".into()))
         .title("dx.cap")
         .inner_size(w, h)
-        .min_inner_size(560.0, 420.0);
+        .min_inner_size(560.0, 420.0)
+        .decorations(false); // own title bar (viewer.html #titlebar) so it can hold the always-on-top pin
     if first_window {
         b = b.center(); // later windows get the system's cascading position
     }

@@ -55,7 +55,10 @@ function toast(text) {
 }
 const storedVol = () => { const v = parseFloat(localStorage.getItem("viewerVol")); return Number.isFinite(v) ? clamp(v, 0, 100) : 70; };
 const storeVol = (v) => localStorage.setItem("viewerVol", String(v));
-const setTitle = (text) => { try { getCurrentWindow().setTitle(text ? `${text} · dx.cap` : "dx.cap"); } catch {} };
+const setTitle = (text) => {
+  try { getCurrentWindow().setTitle(text ? `${text} · dx.cap` : "dx.cap"); } catch {}
+  $("ttl").textContent = text || "dx.cap";
+};
 const editInApp = (path) => invoke("open_clip", { path });
 
 let current = null; // "image" | "audio" | "video"
@@ -688,6 +691,20 @@ const video = (() => {
 })();
 
 // ============================================================ window-level wiring
+// Own title bar: window buttons + always-on-top pin (remembered across viewers).
+{
+  const win = getCurrentWindow();
+  const setPin = (on) => { $("wpin").classList.toggle("on", on); win.setAlwaysOnTop(on).catch(() => {}); localStorage.setItem("viewerOnTop", on ? "1" : "0"); };
+  const togglePin = () => setPin(!$("wpin").classList.contains("on"));
+  $("wpin").onclick = togglePin;
+  $("wmin").onclick = () => win.minimize();
+  $("wmax").onclick = () => win.toggleMaximize();
+  $("wclose").onclick = () => win.close();
+  $("titlebar").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) win.toggleMaximize(); });
+  if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
+  document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "t" || e.key === "T")) { e.preventDefault(); togglePin(); } });
+}
+
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   if (current === "image") image.key(e);

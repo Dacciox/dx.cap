@@ -56,7 +56,6 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #lib-head button { padding: 5px 10px; white-space: nowrap; flex: none; }
 #lib-head .kseg, #lib-count { flex: none; }
 #lib-head select { flex: 0 1 auto; min-width: 70px; }
-#lib-refresh { display: flex; align-items: center; padding: 5px 8px !important; }
 #lib-search, #lib-folder, #lib-sort { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 3px; padding: 4px 8px; height: 30px; outline: none; }
 #lib-search { width: 130px; flex: 0 1 130px; min-width: 70px; }
@@ -635,3 +634,36 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 /* drag-select marquee in the library */
 #lib-marquee { position: fixed; z-index: 60; pointer-events: none; border: 1px solid var(--accent); background: rgba(61,191,178,.12); border-radius: 3px; }
 #lib-grid img { -webkit-user-drag: none; }
+
+/* ---- library toolbar: Open + Change folder stay pinned, the rest drops to a second row in narrow windows */
+#library { container-type: inline-size; }
+#lib-head { flex-wrap: wrap; row-gap: 8px; }
+#lib-head .lh-main { display: flex; align-items: center; gap: 10px; flex: 1 1 0; min-width: 0; overflow: hidden; }
+#lib-head .lh-tools { display: flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 0; }
+#lib-head .lh-pin { display: flex; align-items: center; gap: 6px; flex: none; }
+#lib-path { max-width: 34%; min-width: 30px; }
+#lib-pick { white-space: nowrap; flex: none; }
+#lib-open { width: 30px; height: 30px; padding: 0 !important; display: flex; align-items: center; justify-content: center; flex: none; }
+#lib-open svg { width: 15px; height: 15px; }
+.live { display: inline-flex; align-items: center; flex: none; }
+.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: livepulse 2.4s infinite; }
+@keyframes livepulse { 0% { box-shadow: 0 0 0 0 rgba(61,191,178,.5); } 70%, 100% { box-shadow: 0 0 0 5px rgba(61,191,178,0); } }
+.gsize { display: flex; align-items: center; gap: 6px; flex: none; color: var(--muted); }
+.gsize svg { width: 13px; height: 13px; flex: none; }
+.gsize input { -webkit-appearance: none; appearance: none; width: 76px; height: 4px; border-radius: 2px; background: var(--line); outline: 0; margin: 0; padding: 0; border: 0; }
+.gsize input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); box-shadow: 0 0 0 1px var(--accent); cursor: pointer; }
+.gsize input:hover::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(61,191,178,.25), 0 0 0 1px var(--accent); }
+@container (max-width: 1180px) {
+  #lib-head .lh-pin { order: 2; }
+  #lib-head .lh-tools { order: 3; flex: 1 1 100%; flex-wrap: wrap; }
+  #lib-head .lh-tools .grow { display: none; }
+  #lib-search { flex: 1 1 130px; max-width: none; }
+}
+@container (max-width: 640px) {
+  #lib-kind button { padding: 3px 8px; }
+  #lib-path, #lib-count, #lib-live { display: none; }
+}
+#lib-grid { grid-template-columns: repeat(auto-fill, minmax(var(--cell, 176px), 1fr)); }
+@container (max-width: 640px) {
+  #lib-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--cell, 176px), calc((100cqw - 60px) / 2)), 1fr)); }
+}
