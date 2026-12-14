@@ -330,7 +330,8 @@ main.dragover .drop-inner, main.dragover #player-wrap { border-color: var(--acce
 #clips.rail .it.sel::before { left: -5px; top: 3px; bottom: 3px; }
 #clips.rail .it .th { width: 24px; aspect-ratio: 1; border-radius: 3px; }
 #clips.rail #clips-drop { margin: 0 6px 6px; }
-#clips.rail #clips-drop .link { padding: 0; height: 26px; width: 26px; }
+#clips.rail #clips-drop .link, #clips.rail #clips-drop .link:hover:not(:disabled) { padding: 0; height: 26px; width: 26px; border: 0 !important; background: none !important; box-shadow: none; }
+#clips.rail #clips-drop .link:hover { color: var(--accent); }
 #clips.rail #clips-drop .plus { display: block; }
 #clips.rail .it.done::after, #clips.rail .it.running::after, #clips.rail .it.error::after { position: absolute; right: -4px; top: -5px; min-width: 13px; height: 13px; border-radius: 7px;
   font-size: 8px; display: flex; align-items: center; justify-content: center; font-weight: 700; }
