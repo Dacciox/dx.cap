@@ -1667,7 +1667,7 @@ async function chooseLibFolder() {
 async function refreshLibrary() {
   const has = !!lib.root;
   $("library").classList.toggle("has-folder", has);
-  for (const id of ["lib-search", "lib-refresh", "lib-sort", "lib-dir"]) $(id).hidden = !has;
+  for (const id of ["lib-search", "lib-open", "lib-size-wrap", "lib-live", "lib-sort", "lib-dir"]) $(id).hidden = !has;
   $("lib-pick").textContent = has ? "Change folder…" : "Choose folder…";
   $("lib-path").textContent = lib.root;
   $("lib-path").title = lib.root;
@@ -1687,8 +1687,10 @@ async function refreshLibrary() {
     $("lib-folder").hidden = true;
     return;
   }
+  const keep = $("lib-grid").scrollTop; // an auto-refresh must not throw the user back to the top
   renderFolderSelect();
   filterLibrary();
+  if (keep) $("lib-grid").scrollTop = keep;
 }
 
 function renderFolderSelect() {
@@ -2112,7 +2114,22 @@ function pumpThumbs() {
 
 $("lib-pick").onclick = chooseLibFolder;
 $("lib-pick2").onclick = chooseLibFolder;
-$("lib-refresh").onclick = refreshLibrary;
+$("lib-open").onclick = () => lib.root && invoke("open_path", { path: lib.root });
+
+// Thumbnail size (remembered); the grid fills the width, so this is the minimum card width.
+{
+  const size = $("lib-size");
+  const apply = () => $("lib-grid").style.setProperty("--cell", size.value + "px");
+  size.value = localStorage.getItem("libCell") || "176";
+  apply();
+  size.oninput = () => { apply(); localStorage.setItem("libCell", size.value); };
+}
+
+// Auto-refresh: the folder is re-read while the library is on screen (refreshLibrary leaves the grid alone when nothing changed),
+// and right away when the window comes back into focus.
+const libVisible = () => !document.hidden && lib.root && $("library").offsetParent !== null;
+setInterval(() => { if (libVisible() && document.hasFocus()) refreshLibrary(); }, 4000);
+window.addEventListener("focus", () => { if (libVisible()) refreshLibrary(); });
 $("lib-search").oninput = filterLibrary;
 $("lib-kind").onclick = (e) => {
   const k = e.target.dataset?.k;
