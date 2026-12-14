@@ -9,6 +9,7 @@ use std::process::Stdio;
 use std::time::UNIX_EPOCH;
 
 pub const VIDEO_EXT: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
+pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 3000;
 
@@ -18,6 +19,8 @@ pub struct Entry {
     pub name: String,
     /// Subfolder relative to the library root ("" for the root itself).
     pub folder: String,
+    /// "video" or "image".
+    pub kind: &'static str,
     pub size_bytes: u64,
     /// Modified time, ms since the epoch.
     pub mtime: f64,
@@ -29,6 +32,13 @@ fn mtime_ms(md: &std::fs::Metadata) -> f64 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as f64)
         .unwrap_or(0.0)
+}
+
+pub fn is_image(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
 }
 
 fn is_video(p: &Path) -> bool {
@@ -56,14 +66,14 @@ pub fn list(root: &str) -> Result<Vec<Entry>, String> {
                 if depth < MAX_DEPTH && !name.starts_with('.') && !name.starts_with('$') {
                     stack.push((p, depth + 1));
                 }
-            } else if ft.is_file() && is_video(&p) && !name.contains("cliptrim-") {
+            } else if ft.is_file() && (is_video(&p) || is_image(&p)) && !name.contains("cliptrim-") {
                 let Ok(md) = e.metadata() else { continue };
                 let folder = p
                     .parent()
                     .and_then(|d| d.strip_prefix(&root).ok())
                     .map(|d| d.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                out.push(Entry { path: p.to_string_lossy().into_owned(), name, folder, size_bytes: md.len(), mtime: mtime_ms(&md) });
+                out.push(Entry { path: p.to_string_lossy().into_owned(), name, folder, kind: if is_image(&p) { "image" } else { "video" }, size_bytes: md.len(), mtime: mtime_ms(&md) });
             }
         }
     }
@@ -119,7 +129,8 @@ pub fn thumbnail(path: &str) -> Result<Thumb, String> {
         return Ok(Thumb { path: jpg.exists().then(|| jpg.to_string_lossy().into_owned()), duration });
     }
     let mut duration = None;
-    for ss in ["1", "0"] {
+    let starts: &[&str] = if is_image(Path::new(path)) { &["0"] } else { &["1", "0"] };
+    for &ss in starts {
         let out = command()
             .args(["-y", "-v", "info", "-ss", ss, "-i", path, "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "5"])
             .arg(&jpg)
@@ -150,11 +161,15 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(sub.join("new.MKV"), b"xx").unwrap();
         std::fs::write(root.join("notes.txt"), b"x").unwrap();
+        std::fs::write(sub.join("shot.PNG"), b"x").unwrap();
         let l = list(root.to_str().unwrap()).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(l.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["new.MKV", "old.mp4"]);
-        assert_eq!(l[0].folder, "Game A");
-        assert_eq!(l[1].folder, "");
+        let mut names: Vec<_> = l.iter().map(|e| e.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["new.MKV", "old.mp4", "shot.PNG"]);
+        assert_eq!(l.iter().find(|e| e.name == "shot.PNG").unwrap().kind, "image");
+        assert_eq!(l.iter().find(|e| e.name == "new.MKV").unwrap().folder, "Game A");
+        assert_eq!(l.iter().find(|e| e.name == "old.mp4").unwrap().folder, "");
     }
 
     #[test]

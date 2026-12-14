@@ -80,3 +80,13 @@ A ShadowPlay-style background recorder, at the bottom of the start screen. Turn 
 - Video is encoded on your GPU (NVENC, AMF or Quick Sync) when available. Chunks are written to `%TEMP%\cliptrimmer-replay` and deleted as the buffer rolls.
 - With replay on, closing the window keeps recording from the tray. The tray menu saves, pauses and quits.
 - Limits: exclusive-fullscreen games and games with anti-cheat can block capture (the strip says so; try borderless windowed). Windowed games aren't auto-detected yet.
+
+## Screenshots
+
+Works whenever the app runs (editor open or in the tray).
+
+- **Print Screen**: the screen freezes and dims; drag a region (handles to resize, arrow keys nudge by 1 px, Shift+arrows resize), then **Enter** saves, **Ctrl+C** only copies, **Esc** cancels. Pressing Print Screen again also cancels.
+- **Ctrl+Print Screen**: saves all monitors at once, no overlay.
+- Both go to the clipboard and into `Screenshots` inside your clip folder (`Screenshot <date>.png`), then a toast appears; click it to open the image. Tray menu has the same two actions.
+- Screenshots show up in the clip library with a SHOT tag and an All / Videos / Shots switch. Double-click opens them in your default image app for now.
+- Print Screen is swallowed while the app runs so the Snipping Tool doesn't open as well. Games in exclusive fullscreen and protected windows may capture black.
