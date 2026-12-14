@@ -10,7 +10,7 @@ use ffmpeg::{Job, Plan, Probe, Runner};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Clone, Serialize)]
 struct ProgressEvent {
@@ -76,8 +76,18 @@ async fn make_preview(app: AppHandle, runner: State<'_, Runner>, probe: Probe, r
 /// File passed on the command line (right-click "Open with", or dropped on the exe).
 #[tauri::command]
 fn initial_file() -> Option<String> {
+    // A clip waiting for a freshly re-created window comes first; the launch argument only counts once.
+    if let Some(p) = PENDING.lock().unwrap().take() {
+        return Some(p);
+    }
+    if ARGS_USED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
     shell::file_arg(&std::env::args().collect::<Vec<_>>())
 }
+
+static PENDING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static ARGS_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[tauri::command]
 fn context_menu_status() -> shell::MenuStatus {
@@ -237,18 +247,33 @@ async fn replay_save(app: AppHandle) -> Result<replay::Saved, String> {
 /// Clicked in the "replay saved" toast: bring the editor forward with that clip open.
 #[tauri::command]
 fn open_clip(app: AppHandle, path: String) {
-    show_main(&app);
-    let _ = app.emit("open-file", path);
+    open_in_main(&app, path);
     if let Some(t) = app.get_webview_window("toast") {
         let _ = t.close();
     }
 }
 
+/// Bring the editor forward. When the app is only running in the tray the window doesn't
+/// exist (closing it unloads the whole editor), so it is created again.
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+    } else if let Some(cfg) = app.config().app.windows.first() {
+        if let Ok(b) = tauri::WebviewWindowBuilder::from_config(app, cfg) {
+            let _ = b.build();
+        }
+    }
+}
+
+fn open_in_main(app: &AppHandle, path: String) {
+    if app.get_webview_window("main").is_some() {
+        show_main(app);
+        let _ = app.emit("open-file", path);
+    } else {
+        *PENDING.lock().unwrap() = Some(path);
+        show_main(app);
     }
 }
 
@@ -330,9 +355,9 @@ fn main() {
     let app = tauri::Builder::default()
         // Opening another clip from Explorer while the app is open reuses this window.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            show_main(app);
-            if let Some(path) = shell::file_arg(&args) {
-                let _ = app.emit("open-file", path);
+            match shell::file_arg(&args) {
+                Some(path) => open_in_main(app, path),
+                None => show_main(app),
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -346,21 +371,29 @@ fn main() {
             replay::apply(&handle, cfg);
             Ok(())
         })
-        // With instant replay on, closing the window keeps recording from the tray.
+        // Closing the editor quits unless replay is staying in the tray (a toast window could otherwise keep the app alive).
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && window.app_handle().state::<replay::Replay>().config().enabled {
-                    api.prevent_close();
-                    let _ = window.hide();
+            if let tauri::WindowEvent::Destroyed = event {
+                if window.label() == "main" {
+                    let cfg = window.app_handle().state::<replay::Replay>().config();
+                    if !(cfg.enabled && cfg.keep_in_tray) {
+                        window.app_handle().exit(0);
+                    }
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip])
         .build(tauri::generate_context!())
         .expect("error while building Clip Trimmer");
-    app.run(|app, event| {
-        if let tauri::RunEvent::Exit = event {
-            replay::stop(app);
+    app.run(|app, event| match event {
+        // Closing the window with instant replay on keeps the app alive in the tray, with no editor loaded.
+        tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+            let cfg = app.state::<replay::Replay>().config();
+            if cfg.enabled && cfg.keep_in_tray {
+                api.prevent_exit();
+            }
         }
+        tauri::RunEvent::Exit => replay::stop(app),
+        _ => {}
     });
 }

@@ -35,6 +35,8 @@ pub struct Config {
     pub game_only: bool,
     /// With `game_only`: record the whole desktop while no game is detected.
     pub fallback_desktop: bool,
+    /// With replay on, closing the window keeps recording from the tray (editor unloaded).
+    pub keep_in_tray: bool,
     /// Swallow the hotkey so the game and other apps don't see it (also avoids dead-key accents).
     pub block_key: bool,
     /// Monitor to record when capturing the desktop (DXGI device name, "" = main monitor).
@@ -54,6 +56,7 @@ impl Default for Config {
             quality: "1080p60".into(),
             game_only: true,
             fallback_desktop: false,
+            keep_in_tray: true,
             block_key: false,
             monitor: String::new(),
             folder: String::new(),
