@@ -1228,6 +1228,9 @@ mod hook {
                                 if let Some(app) = APP.get() {
                                     let app = app.clone();
                                     std::thread::spawn(move || {
+                                        if !crate::capture::debounce(3) {
+                                            return;
+                                        }
                                         let _ = save(&app, None);
                                     });
                                 }

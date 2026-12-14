@@ -2110,3 +2110,21 @@ listen("replay-key", ({ payload }) => {
 });
 $("cap-reset").onclick = () => { capStop(); cap.draft = { ...cap.draft, full_key: "PrintScreen", region_key: "Ctrl+PrintScreen", record_key: "Shift+PrintScreen" }; capPaint(); };
 renderTabs();
+
+// ------------------------------------------------------------ hotkeys while this window has the focus
+// The global hook is meant to see every key, but when it doesn't (the app itself is focused) the
+// window reports the combo; the backend ignores a key it already got from the hook.
+{
+  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Dead", "Process"]);
+  const send = (e) => {
+    if (skip.has(e.key) || e.isComposing || (typeof cap !== "undefined" && cap.key) || rp.listening) return;
+    if (e.target.closest?.("input, textarea, select")) return;
+    const c = e.code || "";
+    const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
+    if (!name) return;
+    const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+    invoke("hotkey_dom", { combo: [...mods, name].join("+") }).catch(() => {});
+  };
+  window.addEventListener("keydown", send, true);
+  window.addEventListener("keyup", (e) => { if (e.code === "PrintScreen") send(e); }, true); // Print Screen only reports a key-up
+}
