@@ -1981,7 +1981,7 @@ function syncDialog() {
   $("rp-block").checked = !!d.block_key;
   $("rp-tray").checked = d.keep_in_tray !== false;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
-  $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer (pick a clip folder on the start screen to change this)";
+  $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer";
 }
 $("rp-settings").onclick = async () => {
   rp.draft = { ...rp.cfg, folder: rp.cfg.folder || lib.root };
@@ -1998,10 +1998,20 @@ $("rp-settings").onclick = async () => {
 };
 const closeDlg = () => { capStop(); if (rp.listening) invoke("replay_capture_key", { on: false }); rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
 $("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
+$("rp-folder-pick").onclick = async () => {
+  const dir = await open({ directory: true, multiple: false, defaultPath: rp.draft.folder || lib.root || undefined });
+  if (dir) { rp.draft.folder = dir; syncDialog(); }
+};
 $("rp-ok").onclick = async () => {
   if (!(await capSave())) return;
   rp.cfg = { ...rp.draft };
   invoke("replay_set_config", { config: rp.cfg });
+  if (rp.cfg.folder && rp.cfg.folder !== lib.root) { // clips, screenshots and the library share one folder
+    lib.root = rp.cfg.folder;
+    localStorage.setItem("libFolder", lib.root);
+    localStorage.removeItem("libSub");
+    refreshLibrary();
+  }
   renderReplay();
   closeDlg();
 };
@@ -2035,25 +2045,15 @@ function finishKey(hotkey) {
   $("rp-hotkey").classList.remove("listening");
   syncDialog();
 }
-$("rp-hk-manual").onchange = async (e) => {
-  const t = e.target.value.trim();
-  if (!t) return;
-  const ok = await invoke("replay_hotkey_valid", { text: t.split("+").pop() }).catch(() => false);
-  $("rp-hk-diag").textContent = ok ? "Set." : "Not a key name I know. Try OEM_6, VK:0xDD or SC:0x0D.";
-  if (ok) { rp.draft.hotkey = t; e.target.value = ""; syncDialog(); }
-};
 $("rp-hk-change").onclick = () => {
-  $("rp-hk-diag").textContent = "";
   rp.listening = true;
   $("rp-hotkey").textContent = "Press a key…";
   $("rp-hotkey").classList.add("listening");
-  // The system-wide hook can read any key, even dead keys. The page's own key events below are the fallback.
+  // The system-wide hook reads the key; the page's own key events below are the fallback.
   invoke("replay_capture_key", { on: true }).catch(() => {});
 };
 listen("replay-key", ({ payload }) => {
   if (!rp.listening) return;
-  const hex = (n) => "0x" + n.toString(16).toUpperCase().padStart(2, "0");
-  $("rp-hk-diag").textContent = `Last key seen: vk ${hex(payload.vk)} · scan ${hex(payload.scan)}${payload.ext ? " (extended)" : ""}`;
   finishKey(payload.hotkey);
 });
 window.addEventListener("keydown", (e) => {
@@ -2062,7 +2062,6 @@ window.addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (["Control", "Alt", "Shift", "Meta", "Dead"].includes(e.key) && !e.code) return;
   if (["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"].includes(e.code)) return;
-  $("rp-hk-diag").textContent = `Page saw: key "${e.key}" · code ${e.code}`;
   if (e.key === "Escape") return finishKey("");
   const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
   if (!key || key === "Unidentified") return;
