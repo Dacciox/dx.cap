@@ -555,6 +555,8 @@ fn output_index(cfg: &Config, target: Option<&Target>) -> u32 {
 
 #[derive(Clone, Serialize)]
 pub struct Saved {
+    /// What was recorded: the game, or "Desktop".
+    pub target: String,
     pub path: String,
     pub name: String,
     pub size_bytes: u64,
@@ -609,7 +611,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
             return Err(format!("Saving failed: {}", msg.lines().last().unwrap_or("unknown error")));
         }
         let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-        Ok(Saved { name: out.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: out.to_string_lossy().into_owned(), size_bytes: size })
+        Ok(Saved { target: if prev.target.is_empty() { "Desktop".into() } else { prev.target.clone() }, name: out.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: out.to_string_lossy().into_owned(), size_bytes: size })
     })();
 
     // Back to recording.
@@ -654,12 +656,12 @@ fn toast(app: &AppHandle, saved: Option<&Saved>, error: Option<&str>) {
     match (saved, error) {
         (Some(s), _) => {
             let thumb = library::thumbnail(&s.path).ok().and_then(|t| t.path).unwrap_or_default();
-            q = format!("?path={}&name={}&mb={}&thumb={}", enc(&s.path), enc(&s.name), s.size_bytes / 1_000_000, enc(&thumb));
+            q = format!("?path={}&target={}&thumb={}", enc(&s.path), enc(&s.target), enc(&thumb));
         }
         (_, Some(e)) => q = format!("?error={}", enc(e)),
         _ => {}
     }
-    let (w, h) = (360.0, 96.0);
+    let (w, h) = (264.0, 62.0);
     let mut x = 40.0;
     let mut y = 40.0;
     if let Ok(Some(m)) = app.primary_monitor() {
