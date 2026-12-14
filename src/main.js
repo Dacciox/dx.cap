@@ -17,6 +17,7 @@ const state = {
   busy: false,
   previewStage: 0, // 0 original, 1 remuxed copy, 2 converted copy
   gpuName: null,
+  order: [], // tab order: { uid, kind: "clip" | "shot", key | ref }
   clips: [], // every opened clip; the working copy of the selected one lives in this object
   cur: -1,
   exporting: false, // the export queue is running (the editor stays usable meanwhile)
@@ -59,23 +60,33 @@ async function pickFile() {
 }
 
 let clipSeq = 0;
-// Open files into the clip list; the first new one is shown.
-async function addClips(paths) {
-  let first = true;
-  for (const path of paths) {
-    await addClip(path, { show: first });
-    first = false;
+// Open files as tabs (videos into the clip editor, images into the screenshot editor); the first one is shown.
+async function openMany(paths) {
+  let first = null;
+  for (const p of paths) {
+    let e;
+    if (IMAGE_RE.test(p)) {
+      const t = await window.shotEd.open(p, { show: false });
+      e = t && entryOfShot(t);
+    } else {
+      await addClip(p, { show: false });
+      const c = state.clips.find((x) => x.path === p);
+      e = c && entryOfClip(c);
+    }
+    first ??= e;
   }
+  if (first) showEntry(first);
 }
+const addClips = openMany;
 const load = (path) => addClip(path);
 
 async function addClip(path, { show = true, replace = -1 } = {}) {
   // Screenshots open in the image editor.
-  if (IMAGE_RE.test(path)) return void window.openShot(path);
+  if (IMAGE_RE.test(path)) return void window.shotEd.open(path, { show });
   if (state.busy) return;
   if (replace < 0) {
     const ex = state.clips.findIndex((c) => c.path === path);
-    if (ex >= 0) return show && switchTo(ex);
+    if (ex >= 0) return show && showEntry(entryOfClip(state.clips[ex]));
   }
   let p;
   try {
@@ -98,8 +109,10 @@ async function addClip(path, { show = true, replace = -1 } = {}) {
   if (replace >= 0) Object.assign(clip, replace_keep(replace));
   const i = replace >= 0 ? replace : state.clips.push(clip) - 1;
   if (replace >= 0) state.clips[i] = clip;
+  else state.order.push({ uid: "c" + clip.id, kind: "clip", key: clip.id });
   renderClipList();
   if (show) {
+    window.shotEd.hide();
     if (state.cur >= 0 && state.cur !== i) saveCurrent();
     state.cur = i;
     applyClip(clip);
@@ -109,7 +122,7 @@ async function addClip(path, { show = true, replace = -1 } = {}) {
 // A replaced file keeps its place, its status and its settings.
 function replace_keep(i) {
   const o = state.clips[i];
-  return { status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize };
+  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize };
 }
 
 // Copy what the editor shows back into the selected clip.
@@ -130,7 +143,7 @@ const workClip = () => ({
 function switchTo(i) {
   if (i < 0 || i >= state.clips.length) return;
   if (i === state.cur && state.probe) {
-    app.classList.remove("empty", "adding");
+    app.classList.remove("empty");
     return;
   }
   if (state.cur >= 0) saveCurrent();
@@ -161,7 +174,7 @@ function applyClip(c) {
     .map((x) => `<span>${x}</span>`).join("");
   $("t-dur").textContent = fmt(p.duration);
   $("preview-note").hidden = true;
-  app.classList.remove("empty", "adding");
+  app.classList.remove("empty");
   if (!state.exporting) setStatus("idle");
   renderPresets();
   renderTimeline();
@@ -970,7 +983,7 @@ listen("progress", ({ payload }) => {
   const elapsed = (Date.now() - exportStart) / 1000;
   if (pct > 0.03 && elapsed > 2) eta = `~${fmtShort((elapsed / pct) * (1 - pct))} left`;
   runClip.prog = pct;
-  const pg = document.querySelector(`.tab[data-id="${runClip.id}"] .pg`);
+  const pg = document.querySelector(`.tab[data-uid="c${runClip.id}"] .pg`);
   if (pg) pg.style.width = `${pct * 100}%`;
   if (runInfo.total > 1) {
     setStatus("busy", {
@@ -1222,9 +1235,53 @@ setInfoHidden(!!localStorage.getItem("infoHidden"));
 $("info-hide").onclick = () => setInfoHidden(true);
 $("info-btn").onclick = () => setInfoHidden(false);
 
-$("close-btn").onclick = () => removeClip(state.cur);
 
-// ------------------------------------------------------------ clip tabs
+// ------------------------------------------------------------ tabs (clips and screenshots)
+const entryOfClip = (c) => state.order.find((e) => e.kind === "clip" && e.key === c.id);
+const entryOfShot = (t) => state.order.find((e) => e.kind === "shot" && e.ref === t);
+const shotOpen = () => !!window.shotEd.active && !window.shotEd.hidden();
+
+// The tab on screen: a uid, or null while the library is shown.
+function activeUid() {
+  if (shotOpen()) return window.shotEd.active.uid;
+  const c = state.clips[state.cur];
+  return !app.classList.contains("empty") && c ? "c" + c.id : null;
+}
+
+function showLibrary() {
+  video.pause();
+  saveCurrent();
+  window.shotEd.hide();
+  app.classList.add("empty");
+  renderTabs();
+  refreshLibrary();
+}
+function showEntry(e) {
+  if (!e) return showLibrary();
+  video.pause();
+  if (e.kind === "shot") {
+    saveCurrent();
+    window.shotEd.activate(e.ref);
+  } else {
+    window.shotEd.hide();
+    const i = state.clips.findIndex((c) => c.id === e.key);
+    if (i >= 0) switchTo(i);
+  }
+  renderTabs();
+}
+// After a tab went away: show its neighbour (like a browser), or the library when none is left.
+function afterRemove(pos, wasActive) {
+  if (wasActive) showEntry(state.order[Math.min(pos, state.order.length - 1)]);
+  else renderTabs();
+}
+function cycleTab(d) {
+  const n = state.order.length;
+  if (n < 2) return;
+  const at = state.order.findIndex((e) => e.uid === activeUid());
+  showEntry(state.order[(at < 0 ? (d > 0 ? 0 : n - 1) : (at + d + n) % n)]);
+}
+window.addEventListener("tab-cycle", (e) => cycleTab(e.detail));
+
 function clipDot(c) {
   if (c.status === "running") return "run";
   if (c.status === "done") return "ok";
@@ -1237,79 +1294,140 @@ function clipTip(c) {
     : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : state.exporting ? "waiting" : "ready";
   return `${c.path}\n${n} cut${n === 1 ? "" : "s"} · ${size} · ${st}`;
 }
+const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 
-function renderClipList() {
+function renderTabs() {
+  app.classList.toggle("notabs", !state.order.length);
+  const act = activeUid();
+  $("tab-lib").classList.toggle("sel", act === null);
   const list = $("tab-list");
   list.innerHTML = "";
-  state.clips.forEach((c, i) => {
+  for (const e of state.order) {
     const el = document.createElement("div");
-    el.className = `tab${i === state.cur ? " sel" : ""}`;
-    el.dataset.id = c.id;
-    el.title = clipTip(c);
-    el.innerHTML = `<div class="t"><img alt="" /></div><span class="nm">${escapeHtml(stemOf(c.path))}</span>
-      <span class="dot ${clipDot(c)}"></span><button class="x" title="Remove from the list">✕</button>
-      <div class="pg" style="width:${c.status === "running" ? (c.prog || 0) * 100 : 0}%"></div>`;
-    const img = el.querySelector("img");
-    const setThumb = (u) => { img.onload = () => img.classList.add("ok"); img.src = u; };
-    if (c.thumb) setThumb(c.thumb);
-    else if (c.thumb === null) {
-      c.thumb = "";
-      invoke("thumbnail", { path: c.path }).then((t) => {
-        if (!t.path) return;
-        c.thumb = convertFileSrc(t.path);
-        const live = document.querySelector(`.tab[data-id="${c.id}"] img`);
-        if (live) { live.onload = () => live.classList.add("ok"); live.src = c.thumb; }
-      }).catch(() => {});
+    el.className = `tab${e.uid === act ? " sel" : ""}`;
+    el.dataset.uid = e.uid;
+    let c = null, shot = null;
+    if (e.kind === "clip") {
+      c = state.clips.find((x) => x.id === e.key);
+      if (!c) continue;
+      el.title = clipTip(c);
+      el.innerHTML = `<div class="t"><img alt="" /></div><span class="nm">${escapeHtml(stemOf(c.path))}</span>
+        <span class="dot ${clipDot(c)}"></span><button class="x" title="Close">✕</button>
+        <div class="pg" style="width:${c.status === "running" ? (c.prog || 0) * 100 : 0}%"></div>`;
+      const img = el.querySelector("img");
+      const setThumb = (u) => { img.onload = () => img.classList.add("ok"); img.src = u; };
+      if (c.thumb) setThumb(c.thumb);
+      else if (c.thumb === null) {
+        c.thumb = "";
+        invoke("thumbnail", { path: c.path }).then((t) => {
+          if (!t.path) return;
+          c.thumb = convertFileSrc(t.path);
+          const live = document.querySelector(`.tab[data-uid="c${c.id}"] img`);
+          if (live) { live.onload = () => live.classList.add("ok"); live.src = c.thumb; }
+        }).catch(() => {});
+      }
+    } else {
+      shot = e.ref;
+      el.title = shot.path + (shot.dirty ? "\nUnsaved changes" : "");
+      el.innerHTML = `<div class="t"><img alt="" class="ok" /></div><span class="nm">${IMG_ICON}${escapeHtml(stemOf(shot.path))}</span>
+        <span class="dot ${shot.dirty ? "dirty" : "none"}"></span><button class="x" title="Close (asks first when there are unsaved changes)">✕</button>`;
+      el.querySelector("img").src = window.shotEd.thumb(shot);
     }
-    el.onclick = (ev) => { if (!ev.target.closest(".x")) switchTo(state.clips.indexOf(c)); };
-    el.onauxclick = (ev) => { if (ev.button === 1) removeClip(state.clips.indexOf(c)); };
-    el.querySelector(".x").onclick = (ev) => { ev.stopPropagation(); removeClip(state.clips.indexOf(c)); };
+    el.addEventListener("pointerdown", (ev) => startTabDrag(ev, el));
+    el.onclick = (ev) => { if (!tabDragged && !ev.target.closest(".x")) showEntry(e); };
+    el.onauxclick = (ev) => { if (ev.button === 1) closeEntry(e); };
+    el.querySelector(".x").onclick = (ev) => { ev.stopPropagation(); closeEntry(e); };
     el.oncontextmenu = (ev) => {
       ev.preventDefault();
-      const idx = state.clips.indexOf(c);
-      showCtx(ev.clientX, ev.clientY, [
-        { label: "Export only this clip", off: state.exporting, run: () => { switchTo(idx); doExport(idx); } },
-        { label: "Export it again", off: c.status !== "done", run: () => { c.status = "ready"; renderClipList(); renderExportBtn(); } },
-        "sep",
-        { label: "Show in folder", run: () => revealItemInDir(c.path) },
-        { label: "Remove from list", off: c.status === "running", run: () => removeClip(idx) },
-      ]);
+      if (c) {
+        const idx = state.clips.indexOf(c);
+        showCtx(ev.clientX, ev.clientY, [
+          { label: "Export only this clip", off: state.exporting, run: () => { showEntry(e); doExport(idx); } },
+          { label: "Export it again", off: c.status !== "done", run: () => { c.status = "ready"; renderTabs(); renderExportBtn(); } },
+          "sep",
+          { label: "Show in folder", run: () => revealItemInDir(c.path) },
+          { label: "Close tab", off: c.status === "running", run: () => closeEntry(e) },
+        ]);
+      } else {
+        showCtx(ev.clientX, ev.clientY, [
+          { label: "Show in folder", run: () => revealItemInDir(shot.path) },
+          { label: "Close tab", run: () => closeEntry(e) },
+        ]);
+      }
     };
     list.appendChild(el);
-  });
+  }
   list.querySelector(".tab.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  const cc = state.clips[state.cur];
-  $("close-btn").style.visibility = cc?.status === "running" ? "hidden" : "";
-  $("close-btn").title = state.clips.length > 1 ? "Remove this clip from the list" : "Close file";
   renderClipFoot();
 }
+const renderClipList = renderTabs;
 
 function renderClipFoot() {
-  const n = state.clips.length;
+  const n = state.clips.length, shots = state.order.filter((e) => e.kind === "shot").length;
   const done = state.clips.filter((c) => c.status === "done").length;
-  const left = n - done;
-  $("tab-sum").textContent = state.exporting ? `${done} of ${n} done`
-    : n === 1 ? "" : done === n ? `${n} clips · all exported` : done ? `${n} clips · ${left} to export` : `${n} clips · all ready`;
+  const parts = [];
+  if (state.exporting) parts.push(`${done} of ${n} done`);
+  else if (n > 1) parts.push(done === n ? `${n} clips · all exported` : done ? `${n} clips · ${n - done} to export` : `${n} clips · all ready`);
+  if (shots) parts.push(`${shots} screenshot${shots === 1 ? "" : "s"}`);
+  $("tab-sum").textContent = parts.join(" · ");
 }
 
-// Ctrl+Tab / Ctrl+Shift+Tab switch between clips.
-function cycleClip(d) {
-  if (state.clips.length > 1) switchTo((state.cur + d + state.clips.length) % state.clips.length);
+function closeEntry(e) {
+  if (e.kind === "clip") {
+    const i = state.clips.findIndex((c) => c.id === e.key);
+    if (i >= 0) removeClip(i);
+  } else window.shotEd.close(e.ref);
 }
 
-// "+" in the list: pick more clips from the library (or a file dialog when no library folder is set).
-function enterAdd() {
-  if (!lib.root) return pickFile();
-  saveCurrent();
-  app.classList.add("empty", "adding");
-  refreshLibrary();
+// ---- drag a tab sideways to reorder (pointer events; the webview's own file-drop would swallow HTML5 drag and drop)
+let tabDragged = false;
+function startTabDrag(ev, el) {
+  if (ev.button !== 0 || ev.target.closest(".x")) return;
+  const list = $("tab-list"), startX = ev.clientX;
+  let started = false, grab = 0;
+  const move = (m) => {
+    if (!started) {
+      if (Math.abs(m.clientX - startX) < 5) return;
+      started = true;
+      tabDragged = true;
+      el.classList.add("drag");
+      grab = startX - el.getBoundingClientRect().left;
+    }
+    el.style.transform = "none";
+    const nat = el.getBoundingClientRect().left, x = m.clientX - grab;
+    el.style.transform = `translateX(${x - nat}px)`;
+    const mid = x + el.offsetWidth / 2, prev = el.previousElementSibling, next = el.nextElementSibling;
+    if (next && mid > next.getBoundingClientRect().left + next.offsetWidth / 2) list.insertBefore(next, el);
+    else if (prev && mid < prev.getBoundingClientRect().left + prev.offsetWidth / 2) list.insertBefore(el, prev);
+  };
+  const up = () => {
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", up);
+    document.removeEventListener("pointercancel", up);
+    if (!started) return;
+    const uids = [...list.children].map((t) => t.dataset.uid);
+    state.order.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid));
+    setTimeout(() => (tabDragged = false), 0);
+    renderTabs();
+  };
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", up);
 }
-function leaveAdd() {
-  if (!state.probe) return;
-  app.classList.remove("empty", "adding");
-}
-$("tab-add").onclick = enterAdd;
-$("back-btn").onclick = leaveAdd;
+
+$("tab-lib").onclick = showLibrary;
+
+// Screenshot editor events keep the tab row in step.
+window.addEventListener("shot-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "shot", ref: e.detail }));
+window.addEventListener("shot-change", renderTabs);
+window.addEventListener("shot-library", showLibrary);
+window.addEventListener("shot-closed", (e) => {
+  const at = state.order.findIndex((x) => x.ref === e.detail.shot);
+  if (at < 0) return;
+  state.order.splice(at, 1);
+  afterRemove(at, e.detail.wasActive);
+});
+
 $("apply-all").onclick = () => {
   saveCurrent();
   for (const c of state.clips) {
@@ -1324,33 +1442,22 @@ $("apply-all").onclick = () => {
 function removeClip(i) {
   const c = state.clips[i];
   if (!c || c.status === "running") return;
-  const wasCur = i === state.cur;
+  const e = entryOfClip(c), pos = state.order.indexOf(e);
+  const wasActive = e.uid === activeUid();
+  state.order.splice(pos, 1);
   state.clips.splice(i, 1);
-  if (!state.clips.length) {
+  if (i === state.cur) {
     video.pause();
-    video.removeAttribute("src");
+    video.removeAttribute("src"); // let go of the file
     video.load();
     $("play-btn").textContent = "▶";
     state.probe = null;
     state.cur = -1;
     setNormNote(null);
-    setStatus("idle");
-    app.classList.add("empty");
-    app.classList.remove("adding");
-    renderClipList();
-    renderExportBtn();
-    refreshLibrary();
-    return;
-  }
-  if (wasCur) {
-    state.cur = -1;
-    state.probe = null;
-    switchTo(Math.min(i, state.clips.length - 1));
-  } else {
-    if (i < state.cur) state.cur--;
-    renderClipList();
-    renderExportBtn();
-  }
+  } else if (i < state.cur) state.cur--;
+  if (!state.clips.length) setStatus("idle");
+  renderExportBtn();
+  afterRemove(pos, wasActive);
 }
 
 // ------------------------------------------------------------ keyboard
@@ -1361,9 +1468,8 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !$("ctx").hidden) return hideCtx();
   if (e.ctrlKey && e.key.toLowerCase() === "o") return e.preventDefault(), pickFile();
-  if (e.ctrlKey && e.key === "Tab" && state.probe && !app.classList.contains("empty")) return e.preventDefault(), cycleClip(e.shiftKey ? -1 : 1);
-  if (e.key === "Escape" && app.classList.contains("adding")) return leaveAdd();
-  if (!state.probe || app.classList.contains("empty")) return;
+  if (e.ctrlKey && e.key === "Tab" && !shotOpen()) return e.preventDefault(), cycleTab(e.shiftKey ? -1 : 1);
+  if (shotOpen() || !state.probe || app.classList.contains("empty")) return;
   const step = e.shiftKey ? 1 : frame();
   switch (e.key) {
     case " ": e.preventDefault(); togglePlay(); break;
@@ -1550,13 +1656,13 @@ function renderMoreClips() {
       ev.stopPropagation();
       selectClip(c, ev);
     };
-    c.ondblclick = (ev) => { if (!ev.target.closest("input")) load(c.dataset.path); };
+    c.ondblclick = (ev) => { if (!ev.target.closest("input")) openMany(openTargets(c.dataset.path)); };
     c.oncontextmenu = (ev) => {
       ev.preventDefault();
       if (!lib.sel.has(c.dataset.path)) selectClip(c, {});
       const n = lib.sel.size;
       showCtx(ev.clientX, ev.clientY, [
-        { label: "Open", run: () => load(c.dataset.path) },
+        { label: n > 1 ? `Open ${n} items` : "Open", run: () => openMany(openTargets(c.dataset.path)) },
         { label: "Rename", key: "F2", run: () => renameClip(c) },
         { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
         "sep",
@@ -1665,7 +1771,7 @@ async function deleteSelected() {
   if (!lib.shown.length) filterLibrary();
 }
 document.addEventListener("keydown", (e) => {
-  if (!app.classList.contains("empty") || !$("confirm").hidden) return;
+  if (!app.classList.contains("empty") || !$("confirm").hidden || shotOpen()) return;
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
   if ((e.key === "Delete" || e.key === "Backspace") && lib.sel.size) {
     e.preventDefault();
@@ -1674,8 +1780,8 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     lib.sel = new Set(lib.shown.map((x) => x.path));
     paintSel();
-  } else if (e.key === "Enter" && lib.sel.size === 1) {
-    load([...lib.sel][0]);
+  } else if (e.key === "Enter" && lib.sel.size) {
+    openMany(selectedPaths());
   }
 });
 
@@ -1722,11 +1828,15 @@ function renameClip(card) {
   input.addEventListener("blur", () => finish(true));
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "F2" && app.classList.contains("empty") && hoverClip) {
+  if (e.key === "F2" && app.classList.contains("empty") && hoverClip && !shotOpen()) {
     e.preventDefault();
     renameClip(hoverClip);
   }
 });
+
+// What "open" should open for a card: the whole selection when the card is part of a multi-selection.
+const selectedPaths = () => lib.shown.filter((x) => lib.sel.has(x.path)).map((x) => x.path);
+const openTargets = (path) => (lib.sel.has(path) && lib.sel.size > 1 ? selectedPaths() : [path]);
 
 function queueThumb(card) {
   lib.queue.push(card);

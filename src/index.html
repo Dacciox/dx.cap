@@ -12,7 +12,6 @@
         <div class="drop-title">Drop a video here</div>
         <button id="open-btn">Open file…</button>
         <div class="hint">or press <span class="num">Ctrl+O</span></div>
-        <button id="back-btn">← Back to editor</button>
       </div>
 
       <div id="library" class="panel">
@@ -61,8 +60,8 @@
     </section>
 
     <div id="tabs">
+      <button id="tab-lib" class="tab lib" title="Back to the library"><svg viewBox="0 0 16 16" width="13" height="13"><rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>Library</button>
       <div id="tab-list"></div>
-      <button id="tab-add" title="Add clips (opens the clip library)"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <span class="grow"></span><span id="tab-sum" class="hint"></span>
     </div>
 
@@ -74,7 +73,6 @@
           <div id="file-meta" class="num"></div>
         </div>
         <button id="info-btn" class="ov-btn" title="Show file info"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="7.3" y="7" width="1.4" height="4.5" rx=".7" fill="currentColor"/><circle cx="8" cy="4.9" r=".9" fill="currentColor"/></svg></button>
-        <button id="close-btn" class="ov-btn" title="Close file"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
         <div id="ptime" class="num"><span id="t-now">0:00.00</span> <span class="dim">/ <span id="t-dur">0:00.00</span></span></div>
         <div id="notes"><div id="norm-note" hidden></div><div id="preview-note" hidden></div></div>
       </div>
@@ -201,10 +199,7 @@
     </div>
   </main>
   <div id="shot-ed" hidden>
-    <div id="se-tabs"><div id="se-tablist"></div><button id="se-tabadd" title="Open another screenshot from the library"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><span class="grow"></span><span id="se-tabsum" class="hint"></span></div>
     <div id="se-top" class="panel">
-      <button id="se-back" title="Back to the library (Esc)">← Library</button>
-      <span class="se-sep"></span>
       <div id="se-tools"></div>
       <span class="se-sep"></span>
       <div id="se-cols"></div>
