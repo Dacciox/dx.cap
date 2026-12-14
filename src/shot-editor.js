@@ -119,14 +119,21 @@
     const v = view();
     return Math.max(MIN_SCALE, Math.min((v.w - 32) / S.base.width, (v.h - 32) / S.base.height, 1));
   }
+  // The picture can be moved anywhere inside the view (a small one up to the view's edges, a large one until
+  // KEEP px of it remain), never further, so it can't get lost.
   function clampPan() {
     const v = view(), iw = S.base.width * S.scale, ih = S.base.height * S.scale;
-    S.px = iw <= v.w ? (v.w - iw) / 2 : Math.min(v.w - KEEP, Math.max(KEEP - iw, S.px));
-    S.py = ih <= v.h ? (v.h - ih) / 2 : Math.min(v.h - KEEP, Math.max(KEEP - ih, S.py));
+    const lim = (pos, size, room) => size <= room ? Math.min(room - size, Math.max(0, pos)) : Math.min(room - KEEP, Math.max(KEEP - size, pos));
+    S.px = lim(S.px, iw, v.w);
+    S.py = lim(S.py, ih, v.h);
   }
   function applyZoom() {
     if (!S) return;
-    if (S.fit) { S.scale = fitScale(); S.px = S.py = 0; }
+    if (S.fit) { // fit-to-screen: centred
+      const v = view();
+      S.scale = fitScale();
+      S.px = (v.w - S.base.width * S.scale) / 2; S.py = (v.h - S.base.height * S.scale) / 2;
+    }
     clampPan();
     Object.assign(cv.style, {
       left: S.px + "px", top: S.py + "px",
@@ -158,7 +165,7 @@
       else zoomTo(S.scale * Math.exp(-e.deltaY * 0.01), cx, cy);
       return;
     }
-    if (S.fit) return; // nothing to pan until zoomed
+    if (S.fit) S.fit = false; // moving the view leaves fit mode where it is
     if (e.altKey) S.px -= e.deltaY || e.deltaX;
     else { S.py -= e.deltaY; S.px -= e.deltaX; }
     applyZoom();
