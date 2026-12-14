@@ -970,10 +970,8 @@ listen("progress", ({ payload }) => {
   const elapsed = (Date.now() - exportStart) / 1000;
   if (pct > 0.03 && elapsed > 2) eta = `~${fmtShort((elapsed / pct) * (1 - pct))} left`;
   runClip.prog = pct;
-  const mini = document.querySelector(`.it[data-id="${runClip.id}"] .mini i`);
-  if (mini) mini.style.width = `${pct * 100}%`;
-  const it = document.querySelector(`.it[data-id="${runClip.id}"] .st`);
-  if (it) it.textContent = `Exporting ${Math.floor(pct * 100)}%`;
+  const pg = document.querySelector(`.tab[data-id="${runClip.id}"] .pg`);
+  if (pg) pg.style.width = `${pct * 100}%`;
   if (runInfo.total > 1) {
     setStatus("busy", {
       stage: `Exporting ${runClip.name} · ${payload.stage}`, eta, pct, fill: 0,
@@ -1226,42 +1224,31 @@ $("info-btn").onclick = () => setInfoHidden(false);
 
 $("close-btn").onclick = () => removeClip(state.cur);
 
-// ------------------------------------------------------------ clip list
-const clipsEl = $("clips");
-function setRail(r) {
-  clipsEl.classList.toggle("rail", r);
-  localStorage.setItem("clipsRail", r ? "1" : "");
+// ------------------------------------------------------------ clip tabs
+function clipDot(c) {
+  if (c.status === "running") return "run";
+  if (c.status === "done") return "ok";
+  if (c.status === "error") return "err";
+  return state.exporting ? "wait" : "ready";
 }
-const toggleRail = () => setRail(!clipsEl.classList.contains("rail"));
-setRail(!!localStorage.getItem("clipsRail"));
-$("clips-collapse").onclick = toggleRail;
-$("clips-expand").onclick = toggleRail;
-
-const STATUS_TEXT = { ready: "Ready", running: "Exporting", done: "", error: "Failed" };
-function clipStatus(c) {
-  if (c.status === "running") return `Exporting ${Math.floor((c.prog || 0) * 100)}%`;
-  if (c.status === "done") return `✓ ${fmtMb(c.result.size / 1e6)}`;
-  if (c.status === "ready" && state.exporting) return "Waiting";
-  return STATUS_TEXT[c.status];
+function clipTip(c) {
+  const n = c.cuts.length, size = c.targetMb === "" ? "Original" : `${c.targetMb} MB`;
+  const st = c.status === "running" ? `exporting ${Math.floor((c.prog || 0) * 100)}%`
+    : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : state.exporting ? "waiting" : "ready";
+  return `${c.path}\n${n} cut${n === 1 ? "" : "s"} · ${size} · ${st}`;
 }
 
 function renderClipList() {
-  const list = $("clip-list");
+  const list = $("tab-list");
   list.innerHTML = "";
   state.clips.forEach((c, i) => {
-    const d = c.probe.duration || 1;
     const el = document.createElement("div");
-    el.className = `it ${c.status}${c.status === "ready" && state.exporting ? " waiting" : ""}${i === state.cur ? " sel" : ""}`;
+    el.className = `tab${i === state.cur ? " sel" : ""}`;
     el.dataset.id = c.id;
-    el.title = c.path;
-    const n = c.cuts.length;
-    el.innerHTML = `<div class="th"><img alt="" /><span class="d num">${fmtShort(c.probe.duration)}</span>
-        <div class="cuts">${c.cuts.map((x) => `<i style="left:${(x.a / d) * 100}%;width:${((x.b - x.a) / d) * 100}%"></i>`).join("")}</div>
-        <div class="mini"><i style="width:${(c.prog || 0) * 100}%"></i></div></div>
-      <div class="tx"><div class="nm">${escapeHtml(fileName(c.path))}</div>
-        <div class="mt"><span>${n} cut${n === 1 ? "" : "s"}</span><span class="num">${c.targetMb === "" ? "Original" : `${c.targetMb} MB`}</span></div>
-        <div><span class="st">${clipStatus(c)}</span></div></div>
-      <button class="rm" title="Remove from the list">✕</button>`;
+    el.title = clipTip(c);
+    el.innerHTML = `<div class="t"><img alt="" /></div><span class="nm">${escapeHtml(stemOf(c.path))}</span>
+      <span class="dot ${clipDot(c)}"></span><button class="x" title="Remove from the list">✕</button>
+      <div class="pg" style="width:${c.status === "running" ? (c.prog || 0) * 100 : 0}%"></div>`;
     const img = el.querySelector("img");
     const setThumb = (u) => { img.onload = () => img.classList.add("ok"); img.src = u; };
     if (c.thumb) setThumb(c.thumb);
@@ -1270,12 +1257,13 @@ function renderClipList() {
       invoke("thumbnail", { path: c.path }).then((t) => {
         if (!t.path) return;
         c.thumb = convertFileSrc(t.path);
-        const live = document.querySelector(`.it[data-id="${c.id}"] img`);
+        const live = document.querySelector(`.tab[data-id="${c.id}"] img`);
         if (live) { live.onload = () => live.classList.add("ok"); live.src = c.thumb; }
       }).catch(() => {});
     }
-    el.onclick = (ev) => { if (!ev.target.closest(".rm")) switchTo(state.clips.indexOf(c)); };
-    el.querySelector(".rm").onclick = (ev) => { ev.stopPropagation(); removeClip(state.clips.indexOf(c)); };
+    el.onclick = (ev) => { if (!ev.target.closest(".x")) switchTo(state.clips.indexOf(c)); };
+    el.onauxclick = (ev) => { if (ev.button === 1) removeClip(state.clips.indexOf(c)); };
+    el.querySelector(".x").onclick = (ev) => { ev.stopPropagation(); removeClip(state.clips.indexOf(c)); };
     el.oncontextmenu = (ev) => {
       ev.preventDefault();
       const idx = state.clips.indexOf(c);
@@ -1289,7 +1277,7 @@ function renderClipList() {
     };
     list.appendChild(el);
   });
-  $("clips-n").textContent = state.clips.length;
+  list.querySelector(".tab.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   const cc = state.clips[state.cur];
   $("close-btn").style.visibility = cc?.status === "running" ? "hidden" : "";
   $("close-btn").title = state.clips.length > 1 ? "Remove this clip from the list" : "Close file";
@@ -1298,12 +1286,15 @@ function renderClipList() {
 
 function renderClipFoot() {
   const n = state.clips.length;
-  const done = state.clips.filter((c) => c.status === "done");
-  const mb = done.reduce((t, c) => t + c.result.size, 0) / 1e6;
-  $("clips-sum").innerHTML = state.exporting
-    ? `<span><b>${state.clips.filter((c) => c.status === "done").length}</b> of ${n} done</span>`
-    : `<span><b>${n}</b> clip${n === 1 ? "" : "s"}</span>${done.length ? `<span class="num">${fmtMb(mb)} exported</span>` : ""}`;
-  $("clips-hint").hidden = !state.exporting;
+  const done = state.clips.filter((c) => c.status === "done").length;
+  const left = n - done;
+  $("tab-sum").textContent = state.exporting ? `${done} of ${n} done`
+    : n === 1 ? "" : done === n ? `${n} clips · all exported` : done ? `${n} clips · ${left} to export` : `${n} clips · all ready`;
+}
+
+// Ctrl+Tab / Ctrl+Shift+Tab switch between clips.
+function cycleClip(d) {
+  if (state.clips.length > 1) switchTo((state.cur + d + state.clips.length) % state.clips.length);
 }
 
 // "+" in the list: pick more clips from the library (or a file dialog when no library folder is set).
@@ -1317,7 +1308,7 @@ function leaveAdd() {
   if (!state.probe) return;
   app.classList.remove("empty", "adding");
 }
-$("clips-pick").onclick = enterAdd;
+$("tab-add").onclick = enterAdd;
 $("back-btn").onclick = leaveAdd;
 $("apply-all").onclick = () => {
   saveCurrent();
@@ -1370,7 +1361,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !$("ctx").hidden) return hideCtx();
   if (e.ctrlKey && e.key.toLowerCase() === "o") return e.preventDefault(), pickFile();
-  if (e.ctrlKey && e.key.toLowerCase() === "b") return e.preventDefault(), toggleRail();
+  if (e.ctrlKey && e.key === "Tab" && state.probe && !app.classList.contains("empty")) return e.preventDefault(), cycleClip(e.shiftKey ? -1 : 1);
   if (e.key === "Escape" && app.classList.contains("adding")) return leaveAdd();
   if (!state.probe || app.classList.contains("empty")) return;
   const step = e.shiftKey ? 1 : frame();

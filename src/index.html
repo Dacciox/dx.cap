@@ -60,16 +60,11 @@
       </div>
     </section>
 
-    <aside id="clips" class="panel">
-      <div class="hd">
-        <button id="clips-expand" class="ib" title="Show the clip list (Ctrl+B)"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <h4>Clips</h4><span id="clips-n" class="n num"></span><span class="grow"></span>
-        <button id="clips-collapse" class="ib" title="Hide the clip list (Ctrl+B)"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      </div>
-      <div id="clip-list"></div>
-      <div id="clips-drop"><button id="clips-pick" class="link" title="Add more clips (or drop videos on the window)"><span class="plus">+</span><span class="lbl">Drop more videos here</span></button></div>
-      <div class="ft"><div id="clips-sum" class="sum"></div><div id="clips-hint" class="sum" hidden>Edits to waiting clips are used when their turn starts</div></div>
-    </aside>
+    <div id="tabs">
+      <div id="tab-list"></div>
+      <button id="tab-add" title="Add clips (opens the clip library)"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <span class="grow"></span><span id="tab-sum" class="hint"></span>
+    </div>
 
     <section id="editor">
       <div id="player-wrap">
@@ -206,6 +201,7 @@
     </div>
   </main>
   <div id="shot-ed" hidden>
+    <div id="se-tabs"><div id="se-tablist"></div><button id="se-tabadd" title="Open another screenshot from the library"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><span class="grow"></span><span id="se-tabsum" class="hint"></span></div>
     <div id="se-top" class="panel">
       <button id="se-back" title="Back to the library (Esc)">← Library</button>
       <span class="se-sep"></span>
