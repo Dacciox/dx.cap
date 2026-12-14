@@ -1848,6 +1848,7 @@ function syncDialog() {
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
   $("rp-block").checked = !!d.block_key;
+  $("rp-tray").checked = d.keep_in_tray !== false;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer (pick a clip folder on the start screen to change this)";
 }
@@ -1891,6 +1892,7 @@ for (const id of ["rp-len-min", "rp-len-sec"]) {
 }
 $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
+$("rp-tray").onchange = (e) => { rp.draft.keep_in_tray = e.target.checked; };
 $("rp-block").onchange = (e) => { rp.draft.block_key = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 function finishKey(hotkey) {
