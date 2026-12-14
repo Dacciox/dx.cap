@@ -154,11 +154,9 @@
         <header>Settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
         <div class="body">
           <div class="sect">Keybinds</div>
-          <div class="row"><div class="l">Save instant replay<small>Works while a game is focused, and any key can be used, including dead keys like ´</small></div>
+          <div class="row"><div class="l">Save instant replay<small>Saves the last stretch of play. Works while a game is focused</small></div>
             <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
-          <div class="row"><div class="l">Or type a key<small id="rp-hk-diag">A key name like Equal, OEM_6, or a raw code: VK:0xDD or SC:0x0D. Add Ctrl+, Alt+ or Shift+ in front</small></div>
-            <input id="rp-hk-manual" class="rp-len-in" style="width:150px" placeholder="e.g. OEM_6" /></div>
-          <div class="row"><div class="l">Hide the replay key from the game<small>Stops the key reaching the game and other apps, so it can't type a dead-key accent. Turn off if another app (like NVIDIA) should still get it</small></div>
+          <div class="row"><div class="l">Hide the replay key from other apps<small>The key only saves the replay and isn't passed on to the focused app</small></div>
             <label class="rp-sw"><input type="checkbox" id="rp-block" /><span></span></label></div>
           <div class="row"><div class="l">Screenshot of this monitor<small>The monitor the mouse is on, saved at once</small></div>
             <span class="kbd" id="cap-full"></span><button data-k="full_key" class="cap-ch">Change</button></div>
@@ -177,9 +175,9 @@
             <input id="rp-len-min" class="rp-len-in" type="number" min="0" max="15" step="1" /> <span class="dim">min</span> <input id="rp-len-sec" class="rp-len-in" type="number" min="0" max="59" step="1" /> <span class="dim">sec</span></div>
           <div class="row"><div class="l">Quality<small>Uses your GPU encoder when there is one</small></div>
             <div class="rseg" data-key="quality"><span data-v="720p30">720p30</span><span data-v="1080p60">1080p60</span><span data-v="native">Native</span></div></div>
-          <div class="row"><div class="l">Record only the game I am playing<small>Captures the focused fullscreen (or borderless) game and just its audio, so Discord and music stay out</small></div>
+          <div class="row"><div class="l">Record only the game I am playing<small>Captures the focused fullscreen or borderless game and only its audio, leaving other apps out</small></div>
             <label class="rp-sw"><input type="checkbox" id="rp-game-only" /><span></span></label></div>
-          <div class="row" id="rp-fb-row"><div class="l">When no game is detected<small>Fallback</small></div>
+          <div class="row" id="rp-fb-row"><div class="l">When no game is detected<small>What to record while no game is focused</small></div>
             <div class="rseg" data-key="fallback_desktop"><span data-v="false">Don't record</span><span data-v="true">Whole desktop</span></div></div>
           <div class="row" id="rp-mon-row"><div class="l">Monitor to record<small>Used when recording the desktop. The main monitor by default</small></div>
             <select id="rp-monitor"></select></div>
@@ -187,7 +185,7 @@
             <label class="rp-sw"><input type="checkbox" id="rp-tray" /><span></span></label></div>
           <div class="row"><div class="l">Notify when saved<small>A small toast in the screen corner</small></div>
             <label class="rp-sw"><input type="checkbox" id="rp-notify" /><span></span></label></div>
-          <div class="row"><div class="l">Saved to<small id="rp-folder" class="num"></small></div></div>
+          <div class="row"><div class="l">Saved to<small id="rp-folder" class="num"></small></div><button id="rp-folder-pick">Change…</button></div>
         </div>
         <footer><button id="rp-cancel">Cancel</button><button id="rp-ok" class="primary">Save</button></footer>
       </div>
