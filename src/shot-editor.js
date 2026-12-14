@@ -108,9 +108,42 @@
     for (const o of S.objs) drawObj(c, o);
     if (S.drag?.obj) drawObj(c, S.drag.obj);
   }
+  // ---- zoom: Ctrl+wheel zooms at the pointer, wheel scrolls up/down, Alt+wheel scrolls sideways
+  const stage = $("se-stage");
+  function fitScale() {
+    const sw = stage.clientWidth - 24, sh = stage.clientHeight - 24;
+    return Math.max(0.02, Math.min(sw / S.base.width, sh / S.base.height, 1));
+  }
+  function applyZoom() {
+    if (!S) return;
+    if (S.fit) S.scale = fitScale();
+    cv.style.width = Math.round(S.base.width * S.scale) + "px";
+    cv.style.height = Math.round(S.base.height * S.scale) + "px";
+    $("se-zoom").textContent = `${Math.round(S.scale * 100)}%`;
+  }
+  stage.addEventListener("wheel", (e) => {
+    if (!S) return;
+    if (e.ctrlKey) {
+      e.preventDefault();
+      const r = cv.getBoundingClientRect(), st = stage.getBoundingClientRect();
+      const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height; // point under the pointer, 0..1
+      const next = Math.max(0.05, Math.min(16, S.scale * Math.pow(1.0015, -e.deltaY)));
+      if (next === S.scale) return;
+      S.scale = next; S.fit = false;
+      applyZoom();
+      const r2 = cv.getBoundingClientRect();
+      stage.scrollLeft += r2.left + fx * r2.width - e.clientX;
+      stage.scrollTop += r2.top + fy * r2.height - e.clientY;
+    } else if (e.altKey) {
+      e.preventDefault();
+      stage.scrollLeft += e.deltaY || e.deltaX;
+    }
+    // plain wheel: the stage scrolls vertically by itself when the picture is taller than the view
+  }, { passive: false });
+
   function draw() {
     if (!S) return;
-    if (cv.width !== S.base.width || cv.height !== S.base.height) { cv.width = S.base.width; cv.height = S.base.height; }
+    if (cv.width !== S.base.width || cv.height !== S.base.height) { cv.width = S.base.width; cv.height = S.base.height; applyZoom(); }
     render(ctx);
     const r = S.crop;
     if (r) {
@@ -253,11 +286,12 @@
       await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej("Couldn't read this image"); img.src = url; });
       const base = newCanvas(img.naturalWidth, img.naturalHeight);
       base.getContext("2d").drawImage(img, 0, 0);
-      S = { path, base, objs: [], undo: [], redo: [], tool: "arrow", color: COLORS[0], width: 4, drag: null, crop: null, dirty: false };
+      S = { path, base, objs: [], undo: [], redo: [], tool: "arrow", color: COLORS[0], width: 4, drag: null, crop: null, dirty: false, fit: true, scale: 1 };
       $("se-name").textContent = path.split(/[\\/]/).pop();
       root.hidden = false;
       setColor(S.color); setWidth(4); setTool("arrow"); syncBtns();
       cv.width = base.width; cv.height = base.height;
+      applyZoom();
       draw();
     } catch (e) { alert(String(e)); }
   }
@@ -286,6 +320,7 @@
     else if (e.key === "Enter" && S.crop) applyCrop();
     else if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); redo(); }
+    else if ((e.ctrlKey || e.metaKey) && k === "0") { e.preventDefault(); S.fit = true; applyZoom(); }
     else if ((e.ctrlKey || e.metaKey) && k === "c") { e.preventDefault(); copy(); }
     else if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); save(e.shiftKey); }
     else if (!e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -293,6 +328,7 @@
       if (t) setTool(t);
     }
   }, true);
-  window.addEventListener("resize", draw);
+  window.addEventListener("resize", () => { applyZoom(); draw(); });
+  $("se-zoom").onclick = () => { if (S) { S.fit = true; applyZoom(); } };
   window.openShot = open;
 })();
