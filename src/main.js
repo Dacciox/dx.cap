@@ -1867,6 +1867,65 @@ function selectClip(card, ev) {
   }
   paintSel();
 }
+// Drag across cards to select them (a marquee); Shift/Ctrl at the start keeps the current selection.
+let marqueeMoved = false;
+$("lib-grid").addEventListener("dragstart", (e) => e.preventDefault());
+$("lib-grid").addEventListener("click", (e) => {
+  if (!marqueeMoved) return;
+  marqueeMoved = false;
+  e.stopPropagation();
+  e.preventDefault();
+}, true);
+$("lib-grid").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || e.target.closest("input, button, .edit-btn")) return;
+  const grid = $("lib-grid");
+  const card0 = e.target.closest(".clip");
+  const rect0 = grid.getBoundingClientRect();
+  const sx = e.clientX - rect0.left + grid.scrollLeft, sy = e.clientY - rect0.top + grid.scrollTop;
+  const base = e.shiftKey || e.ctrlKey || e.metaKey ? new Set(lib.sel) : new Set();
+  let cx = e.clientX, cy = e.clientY, started = false, box = null, timer = 0;
+  const apply = () => {
+    const r = grid.getBoundingClientRect();
+    const x = cx - r.left + grid.scrollLeft, y = cy - r.top + grid.scrollTop;
+    const l = Math.min(sx, x), t = Math.min(sy, y), rr = Math.max(sx, x), b = Math.max(sy, y);
+    if (!box) { box = document.createElement("div"); box.id = "lib-marquee"; document.body.appendChild(box); }
+    box.style.cssText = `left:${l - grid.scrollLeft + r.left}px;top:${t - grid.scrollTop + r.top}px;width:${rr - l}px;height:${b - t}px`;
+    const next = new Set(base);
+    for (const el of grid.querySelectorAll(".clip")) {
+      const c = el.getBoundingClientRect();
+      const cl = c.left - r.left + grid.scrollLeft, ct = c.top - r.top + grid.scrollTop;
+      if (cl < rr && cl + c.width > l && ct < b && ct + c.height > t) next.add(el.dataset.path);
+    }
+    lib.sel = next;
+    paintSel();
+  };
+  const move = (ev) => {
+    cx = ev.clientX; cy = ev.clientY;
+    if (!started) {
+      if (Math.hypot(cx - e.clientX, cy - e.clientY) < 6) return;
+      started = true;
+      marqueeMoved = true;
+      lastSel = card0?.dataset.path ?? lastSel;
+      timer = setInterval(() => { // scroll while the pointer is near the top or bottom edge
+        const r = grid.getBoundingClientRect();
+        const d = cy < r.top + 36 ? -14 : cy > r.bottom - 36 ? 14 : 0;
+        if (d) { grid.scrollTop += d; apply(); }
+      }, 16);
+    }
+    apply();
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    clearInterval(timer);
+    box?.remove();
+    if (started) setTimeout(() => { marqueeMoved = false; }, 60);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+});
 $("lib-grid").addEventListener("click", (e) => {
   if (e.target.closest(".clip")) return;
   lib.sel.clear();

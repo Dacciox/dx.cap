@@ -418,7 +418,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 @keyframes viewIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* ---------- tabs */
-#tabs { border-bottom-color: #333336; background: linear-gradient(180deg, transparent, rgba(0,0,0,.12)); }
+#tabs { border-bottom-color: #333336; }
 .tab { border-radius: 8px 8px 0 0; transition: background-color .18s var(--ease), color .18s, border-color .18s, transform .18s var(--ease), box-shadow .2s; }
 .tab:hover:not(.sel) { background: #222224; transform: translateY(-1px); }
 .tab.sel { border-top-color: var(--accent); background: linear-gradient(180deg, #2c2d2f, var(--panel)); box-shadow: none; }
@@ -427,8 +427,8 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 .tab .t { border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
 .tab.new { animation: tabIn .35s var(--spring) both; }
 @keyframes tabIn { from { opacity: 0; transform: translateY(10px) scale(.92); } to { opacity: 1; transform: none; } }
-.tab-plus { border-radius: 50%; transition: transform .25s var(--spring), background .15s, border-color .15s; }
-.tab-plus:hover:not(:disabled) { transform: rotate(90deg); background: rgba(61,191,178,.14); border-color: var(--accent); }
+.tab-plus { border-radius: 6px; transition: background .15s, border-color .15s, transform .12s var(--ease); }
+.tab-plus:hover:not(:disabled) { background: rgba(61,191,178,.14); border-color: var(--accent); }
 .tab .dot.run { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(61,191,178,0); opacity: .75; } }
 
@@ -631,3 +631,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 
 #pfill, #pseg .s i, .tab .pg { transition: none; }
 #play-btn svg { display: block; }
+
+/* drag-select marquee in the library */
+#lib-marquee { position: fixed; z-index: 60; pointer-events: none; border: 1px solid var(--accent); background: rgba(61,191,178,.12); border-radius: 3px; }
+#lib-grid img { -webkit-user-drag: none; }
