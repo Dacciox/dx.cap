@@ -1804,3 +1804,5 @@ window.addEventListener("keydown", (e) => {
   $("rp-hotkey").classList.remove("listening");
   syncDialog();
 }, true);
+
+window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; }).catch(() => {});
