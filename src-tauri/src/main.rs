@@ -525,6 +525,17 @@ fn main() {
                 viewer::track(window, event);
             } else if window.label() == "main" {
                 winstate::track(window, event);
+                // With instant replay staying in the tray, X only hides the editor: the webview stays loaded, so the tray
+                // brings it back at once, exactly as it was (the page pauses playback when told it was hidden).
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let app = window.app_handle();
+                    let cfg = app.state::<replay::Replay>().config();
+                    if cfg.enabled && cfg.keep_in_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                        let _ = app.emit("main-hidden", ());
+                    }
+                }
             }
             if let tauri::WindowEvent::Destroyed = event {
                 let app = window.app_handle();
