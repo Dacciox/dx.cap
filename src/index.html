@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <title>dx.cap</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="texted.css" />
 </head>
 <body>
   <main id="app" class="empty">
@@ -227,6 +228,7 @@
       <button id="se-copy" class="primary">Copy (Ctrl+C)</button>
     </div>
   </div>
+  <div id="text-ed" hidden></div>
   <div id="confirm" hidden>
     <div class="box">
       <div id="confirm-msg"></div>
@@ -245,6 +247,8 @@
   <div id="ctx" hidden></div>
   <div id="toast" role="status"><span class="ti"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b id="toast-t"></b><small id="toast-s" class="num"></small></div><a id="toast-a" hidden></a><i class="tbar"></i></div>
   <script src="shot-editor.js"></script>
+  <script src="texted.js"></script>
+  <script src="text-tabs.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
