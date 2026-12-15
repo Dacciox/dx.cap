@@ -1908,7 +1908,7 @@ function renderMoreClips() {
     c.dataset.key = `${e.path}|${e.mtime}`;
     c.dataset.kind = e.kind;
     const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : (e.kind === "doc" && TEXTY_RE.test(e.path)) ? '<pre class="tx"></pre>' : e.kind === "doc" ? `<div class="ph doc"><b>${escapeHtml(extOf(e.path))}</b>${ICON_DOC}</div>` : "";
-    const special = e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : ""; // CLIP: exported from the editor (default name "<name>_clip")
+    const special = /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
     // Recordings and exports carry their teal marker alone (obviously videos); everything else gets a tag coloured by type.
     const tag = special ? `<span class="rp-tag">${special}</span>`
       : e.kind === "video" ? '<span class="rp-tag t t-video">VIDEO</span>'
