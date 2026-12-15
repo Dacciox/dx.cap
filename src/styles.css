@@ -346,7 +346,7 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #confirm button.primary.ok { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
 /* ---------------------------------------------------------------- screenshot editor */
-#shot-ed { position: fixed; inset: 48px 0 0 0; z-index: 1000; background: var(--bg); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; padding: 10px 14px 14px; }
+#shot-ed { position: fixed; inset: 40px 0 0 0; z-index: 1000; background: var(--bg); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; padding: 10px 14px 14px; }
 #se-top, #se-foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; min-width: 0; }
 #se-top button, #se-foot button { height: 34px; }
 .se-sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; flex: none; }
@@ -701,7 +701,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #upd-prog .row[hidden], #upd-prog-x[hidden] { display: none; }
 
 /* ---------------------------------------------------------------- text tabs (texted.css has the editor itself) */
-#text-ed { position: fixed; inset: 48px 0 0 0; z-index: 1000; background: var(--bg); display: flex; flex-direction: column; animation: viewIn .3s var(--ease) both; }
+#text-ed { position: fixed; inset: 40px 0 0 0; z-index: 1000; background: var(--bg); display: flex; flex-direction: column; animation: viewIn .3s var(--ease) both; }
 #text-ed .te-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tab .t.txt { display: flex; align-items: center; justify-content: center; color: var(--muted); background: #161618; }
 
@@ -779,7 +779,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #tabs .wc button.x:hover { background: #c42b1c; }
 
 /* ---------------------------------------------------------------- link downloads */
-.xpop { position: fixed; z-index: 150; background: #242427; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 14px 40px rgba(0,0,0,.55); }
+.xpop { position: fixed; z-index: 1200; background: #242427; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 14px 40px rgba(0,0,0,.55); }
 .xpop[hidden] { display: none !important; }
 #plus-menu { left: 50px; top: 40px; width: 250px; padding: 6px; }
 #plus-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; text-align: left; }
@@ -829,3 +829,12 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #tab-lib { position: relative; }
 #tab-lib .dlline { position: absolute; left: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, #24887e, #8ef0e4); }
 #dl-url, #dl-url:focus { border: 0 !important; box-shadow: none !important; outline: 0 !important; background: transparent !important; padding: 0 !important; height: auto !important; }
+
+/* many tabs: shrink to a minimum, then scroll; + and the window buttons stay put */
+#tab-list { flex: 0 1 auto; }
+#tabs .tab-arrow { flex: none; width: 22px; height: 28px; margin-bottom: 3px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center; border-radius: 6px; }
+#tabs .tab-arrow[hidden] { display: none; }
+#tabs .tab-arrow:hover:not(:disabled) { background: rgba(255,255,255,.08); color: var(--text); border: 0; }
+#tabs .tab-arrow:disabled { opacity: .3; }
+#tabs .hint { min-width: 0; flex: 0 100 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tabs .tab-plus, #tabs .wc { flex: none; }
