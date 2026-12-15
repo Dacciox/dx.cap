@@ -285,7 +285,7 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 .clip .rp-tag { position: absolute; left: 5px; top: 5px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 3px; letter-spacing: .04em; }
 
 /* ---------------------------------------------------------------- clip tabs */
-#tabs { display: flex; align-items: flex-end; gap: 4px; padding: 0 14px; height: 42px; flex: none; border-bottom: 1px solid var(--line); margin-top: 6px; }
+#tabs { display: flex; align-items: flex-end; gap: 4px; padding: 0 0 0 10px; height: 40px; flex: none; border-bottom: 1px solid var(--line); }
 #tab-list { display: flex; align-items: flex-end; gap: 4px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 #tab-list::-webkit-scrollbar { display: none; }
 .tab { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 5px; flex: 0 1 200px; min-width: 112px; max-width: 220px;
@@ -763,3 +763,17 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 .lv .clip .edit-btn { display: none !important; }
 #vw-pop select { -webkit-appearance: none; appearance: none; height: 30px; padding: 0 28px 0 10px; color: var(--text); background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 9px; border: 1px solid var(--line); border-radius: 6px; }
 #vw-pop select option { background: #2a2a2d; color: #e8e8ea; }
+
+/* the tab row is the title bar (window has no native frame) */
+#tabs { background: #1c1c1e; }
+#tabs .tab { height: 33px; }
+#tabs .tab.sel { height: 36px; }
+#tabs .tab.lib { padding: 0 11px; margin-right: 2px; }
+#tabs .tab.lib .logo { width: 16px; height: 16px; display: block; pointer-events: none; }
+#tabs .tab-plus { margin-bottom: 5px; }
+#tabs .hint { margin-bottom: 14px; margin-right: 8px; }
+#tabs .wc { display: flex; align-self: stretch; margin-bottom: -1px; }
+#tabs .wc button { width: 46px; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: #cfcfd4; display: flex; align-items: center; justify-content: center; }
+#tabs .wc button svg { width: 11px; height: 11px; pointer-events: none; }
+#tabs .wc button:hover:not(:disabled) { background: rgba(255,255,255,.08); border: 0; color: #fff; }
+#tabs .wc button.x:hover { background: #c42b1c; }

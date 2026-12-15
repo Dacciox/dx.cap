@@ -1552,6 +1552,14 @@ function startTabDrag(ev, el) {
 }
 
 $("tab-lib").onclick = showLibrary;
+// window controls (the window has no native title bar; the tab row is the title bar)
+{
+  const win = window.__TAURI__.window.getCurrentWindow();
+  $("wmin").onclick = () => win.minimize();
+  $("wmax").onclick = () => win.toggleMaximize();
+  $("wclose").onclick = () => win.close();
+  $("tabs").addEventListener("dblclick", (e) => { if (e.target.id === "tabs" || e.target.classList.contains("grow")) win.toggleMaximize(); });
+}
 
 // Screenshot editor events keep the tab row in step.
 window.addEventListener("shot-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "shot", ref: e.detail }));
@@ -1836,7 +1844,7 @@ lib.group = localStorage.getItem("libGroup") || "date"; // none | date | folder 
 lib.view = localStorage.getItem("libView") || "grid";
 lib.shut = new Set(); // collapsed group titles
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const SORT_LABEL = { date: "Date", opened: "Recently opened", name: "Name", type: "Type", size: "Size", folder: "Folder" };
+const SORT_LABEL = { date: "Date", opened: "Recent", name: "Name", type: "Type", size: "Size", folder: "Folder" };
 const KIND_LABEL = { video: "Videos", image: "Screenshots", audio: "Audio", doc: "Documents" };
 const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
 function dateBucket(ms) {
