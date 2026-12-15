@@ -2337,6 +2337,8 @@ async function initReplay() {
 }
 initReplay();
 
+// The window was hidden to the tray (it stays loaded): stop playback, so it comes back paused.
+listen("main-hidden", () => { video.pause(); if (typeof persistSession === "function") persistSession(); });
 listen("replay-status", ({ payload }) => { rp.status = payload; renderReplay(); });
 listen("replay-saved", () => { if (lib.root) refreshLibrary(); });
 
