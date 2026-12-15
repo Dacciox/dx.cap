@@ -464,8 +464,17 @@ pub(crate) fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<At
 
     #[cfg(windows)]
     {
-        if capture_wasapi(&mut out, pid, &stop).is_ok() {
-            return;
+        match capture_wasapi(&mut out, pid, &stop) {
+            Ok(()) => return,
+            Err(e) => log(&format!("replay audio: capture for pid {pid:?} failed: {e}")),
+        }
+        // The game's own audio could not be tapped (protected or odd audio setup): record what the
+        // PC plays instead of silence, so the clip is never mute.
+        if pid.is_some() && !stop.load(Ordering::SeqCst) {
+            match capture_wasapi(&mut out, None, &stop) {
+                Ok(()) => return,
+                Err(e) => log(&format!("replay audio: system capture failed too: {e}")),
+            }
         }
     }
     let _ = pid;
@@ -508,6 +517,7 @@ fn capture_wasapi(out: &mut TcpStream, pid: Option<u32>, stop: &AtomicBool) -> R
 
     let start = Instant::now();
     let mut written = 0u64; // frames
+    let mut real = 0u64; // frames that came from the device (the rest is padding silence)
     let mut queue: VecDeque<u8> = VecDeque::new();
     while !stop.load(Ordering::SeqCst) {
         let _ = event.wait_for_event(50);
@@ -517,6 +527,7 @@ fn capture_wasapi(out: &mut TcpStream, pid: Option<u32>, stop: &AtomicBool) -> R
         if !queue.is_empty() {
             let bytes: Vec<u8> = queue.drain(..).collect();
             written += (bytes.len() / 8) as u64;
+            real += (bytes.len() / 8) as u64;
             out.write_all(&bytes).map_err(|e| e.to_string())?;
         }
         // Silent sources deliver no packets: pad with zeros to keep pace with the video.
@@ -528,6 +539,7 @@ fn capture_wasapi(out: &mut TcpStream, pid: Option<u32>, stop: &AtomicBool) -> R
         }
     }
     let _ = client.stop_stream();
+    log(&format!("replay audio: pid {pid:?} delivered {:.1}s of sound in {:.1}s", real as f64 / 48000.0, start.elapsed().as_secs_f64()));
     Ok(())
 }
 
