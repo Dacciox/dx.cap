@@ -1342,7 +1342,6 @@ async function takeSnapshot() {
 $("snap-btn").onclick = takeSnapshot;
 
 $("export-btn").onclick = () => (state.exporting ? invoke("cancel") : doExport());
-$("tab-open").onclick = pickFile;
 function setInfoHidden(h) {
   $("player-wrap").classList.toggle("info-hidden", h);
   localStorage.setItem("infoHidden", h ? "1" : "");
@@ -1426,7 +1425,6 @@ const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><re
 const TXT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 15.5h6M9 8.5h2"/></svg>';
 const seenTabs = new Set();
 function renderTabs() {
-  $("tab-open").hidden = state.order.length > 0;
   const act = activeUid();
   $("tab-lib").classList.toggle("sel", act === null);
   const list = $("tab-list");
@@ -2693,3 +2691,197 @@ renderTabs();
 for (const t of ["keydown", "keyup"]) {
   window.addEventListener(t, (e) => { if (e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight") e.preventDefault(); }, true);
 }
+
+// ------------------------------------------------------------ link downloads (yt-dlp, see dl.rs)
+// "+" menu -> "Download from link…" (or Ctrl+V with a link on the clipboard). Jobs queue one after another; each shows as a card
+// above the library with progress, and when it finishes the file is just a clip in the library folder.
+const dl = { jobs: [], seq: 0, info: null, infoFor: "", timer: 0, kind: localStorage.getItem("dlKind") || "video", q: localStorage.getItem("dlQ") || "0" };
+const isUrl = (s) => /^https?:\/\/\S+$/i.test((s || "").trim());
+const placePop = (el) => { const r = $("tab-open").getBoundingClientRect(); el.style.top = Math.round(r.bottom + 6) + "px"; el.style.left = Math.max(8, Math.min(Math.round(r.left - 4), innerWidth - 430)) + "px"; };
+const closeMenus = () => { $("plus-menu").hidden = true; $("dl-pop").hidden = true; };
+const fmtClock = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+$("tab-open").onclick = (e) => {
+  e.stopPropagation();
+  const open = !$("plus-menu").hidden;
+  closeMenus();
+  placePop($("plus-menu"));
+  $("plus-menu").hidden = open;
+};
+$("pm-file").onclick = () => { closeMenus(); pickFile(); };
+$("pm-link").onclick = () => openDl("");
+document.addEventListener("mousedown", (e) => { if (!e.target.closest("#plus-menu, #dl-pop, #tab-open")) closeMenus(); });
+$("dl-cancel").onclick = closeMenus;
+
+async function openDl(url) {
+  closeMenus();
+  if (!lib.root) {
+    await chooseLibFolder(); // downloads are saved into the library folder
+    if (!lib.root) return;
+  }
+  $("dl-url").value = url || "";
+  $("dl-dest").textContent = "Saves to " + lib.root;
+  $("dl-dest").title = lib.root;
+  setDlKind(dl.kind); setDlQ(dl.q);
+  $("dl-meta").hidden = true; $("dl-err").hidden = true;
+  placePop($("dl-pop"));
+  $("dl-pop").hidden = false;
+  dl.infoFor = "";
+  $("dl-go").disabled = !isUrl(url);
+  $("dl-url").focus();
+  if (isUrl(url)) fetchDlInfo();
+  else navigator.clipboard?.readText?.().then((t) => { if (isUrl(t) && !$("dl-url").value) { $("dl-url").value = t.trim(); onDlUrl(); } }).catch(() => {});
+}
+function setDlKind(k) {
+  dl.kind = k; localStorage.setItem("dlKind", k);
+  for (const b of $("dl-kind").children) b.classList.toggle("on", b.dataset.v === k);
+  $("dl-qrow").hidden = k === "audio";
+}
+function setDlQ(q) {
+  dl.q = q; localStorage.setItem("dlQ", q);
+  for (const b of $("dl-q").children) b.classList.toggle("on", b.dataset.v === q);
+}
+$("dl-kind").onclick = (e) => e.target.dataset?.v && setDlKind(e.target.dataset.v);
+$("dl-q").onclick = (e) => e.target.dataset?.v && setDlQ(e.target.dataset.v);
+
+function onDlUrl() {
+  const u = $("dl-url").value.trim();
+  $("dl-go").disabled = !isUrl(u);
+  clearTimeout(dl.timer);
+  dl.info = null; dl.infoFor = "";
+  $("dl-meta").hidden = true; $("dl-err").hidden = true;
+  if (isUrl(u)) dl.timer = setTimeout(fetchDlInfo, 350);
+}
+async function fetchDlInfo() {
+  const u = $("dl-url").value.trim();
+  if (!isUrl(u)) return;
+  dl.infoFor = u;
+  $("dl-sub").textContent = "Looking it up…";
+  $("dl-tt").textContent = "";
+  $("dl-th").removeAttribute("src");
+  $("dl-meta").hidden = false; $("dl-err").hidden = true;
+  try {
+    const i = await invoke("dl_info", { url: u });
+    if (dl.infoFor !== u) return;
+    dl.info = i;
+    $("dl-tt").textContent = i.title || u;
+    $("dl-sub").textContent = [i.site, i.duration ? fmtClock(i.duration) : ""].filter(Boolean).join(" · ");
+    if (i.thumbnail) $("dl-th").src = i.thumbnail; else $("dl-th").removeAttribute("src");
+  } catch (err) {
+    if (dl.infoFor !== u) return;
+    $("dl-meta").hidden = true;
+    $("dl-err").textContent = String(err);
+    $("dl-err").hidden = false;
+  }
+}
+$("dl-url").oninput = onDlUrl;
+$("dl-url").onkeydown = (e) => {
+  if (e.key === "Enter" && !$("dl-go").disabled) $("dl-go").click();
+  if (e.key === "Escape") closeMenus();
+};
+$("dl-go").onclick = () => {
+  const url = $("dl-url").value.trim();
+  if (!isUrl(url)) return;
+  const i = dl.infoFor === url ? dl.info : null;
+  let site = "";
+  try { site = new URL(url).hostname.replace(/^www\./, ""); } catch {}
+  dl.jobs.push({ id: "dl" + ++dl.seq, url, title: i?.title || url, thumb: i?.thumbnail || "", site: (i?.site || site).toUpperCase(), audio: dl.kind === "audio", height: +dl.q, state: "wait", pct: 0 });
+  closeMenus();
+  renderDl();
+  pumpDl();
+};
+
+// Ctrl+V with a link on the clipboard (outside any text box) opens the download popover.
+document.addEventListener("paste", (e) => {
+  const t = e.target;
+  if (t && (t.closest?.("input, textarea, select, [contenteditable]") || t.isContentEditable)) return;
+  const text = e.clipboardData?.getData("text") || "";
+  if (isUrl(text)) { e.preventDefault(); openDl(text.trim()); }
+});
+
+function pumpDl() {
+  if (dl.jobs.some((j) => j.state === "run")) return;
+  const j = dl.jobs.find((x) => x.state === "wait");
+  if (!j) return;
+  j.state = "run"; j.phase = "prepare"; j.pct = -1;
+  invoke("dl_start", { id: j.id, url: j.url, folder: lib.root, audio: j.audio, height: j.height }).catch((err) => failDl(j.id, String(err)));
+  renderDl();
+}
+function failDl(id, msg) {
+  const j = dl.jobs.find((x) => x.id === id);
+  if (!j) return;
+  j.state = "err"; j.err = msg;
+  renderDl(); pumpDl();
+}
+listen("dl-progress", ({ payload: p }) => {
+  const j = dl.jobs.find((x) => x.id === p.id);
+  if (!j || j.state !== "run") return;
+  j.phase = p.phase; j.pct = p.pct; j.speed = p.speed; j.eta = p.eta; j.total = p.total;
+  if (p.phase === "download" && p.part > 1 && p.pct >= 0) j.pct = p.pct; // video and audio come as two parts; each runs 0-100%
+  renderDl();
+});
+listen("dl-error", ({ payload: p }) => { if (p.error !== "cancelled") failDl(p.id, p.error || "Download failed"); });
+listen("dl-done", async ({ payload: p }) => {
+  const j = dl.jobs.find((x) => x.id === p.id);
+  if (!j) return;
+  dl.jobs = dl.jobs.filter((x) => x !== j);
+  renderDl(); pumpDl();
+  await refreshLibrary();
+  const name = fileName(p.path);
+  for (const c of $("lib-grid").querySelectorAll(".clip")) if (c.dataset.path === p.path) { c.classList.add("just"); setTimeout(() => c.classList.remove("just"), 6000); c.scrollIntoView({ block: "nearest" }); }
+  const t = $("toast");
+  $("toast-t").textContent = "Saved " + name;
+  $("toast-s").textContent = "Downloaded to " + lib.root;
+  const a = $("toast-a");
+  a.hidden = false; a.textContent = "Open & trim";
+  a.onclick = () => { t.classList.remove("show"); openMany([p.path]); };
+  t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 8000);
+});
+
+function renderDl() {
+  const g = $("dl-grid");
+  g.hidden = !dl.jobs.length;
+  g.innerHTML = dl.jobs.map((j) => {
+    const run = j.state === "run", err = j.state === "err";
+    const ind = run && (j.pct < 0 || j.phase !== "download");
+    let a = "", b = "";
+    if (err) a = escapeHtml(j.err);
+    else if (j.state === "wait") a = "Waiting…";
+    else if (j.phase === "prepare") a = "Getting ready…";
+    else if (j.phase === "finishing") a = "Finishing…";
+    else {
+      a = j.pct >= 0 ? Math.round(j.pct * 100) + "%" : "Downloading…";
+      b = [j.speed ? (j.speed / 1e6).toFixed(1) + " MB/s" : "", j.eta != null && j.eta > 0 ? fmtClock(j.eta) + " left" : ""].filter(Boolean).join(" · ");
+    }
+    const img = j.thumb ? `<img src="${escapeHtml(j.thumb)}" alt="" />` : "";
+    return `<div class="clip dl${err ? " err" : ""}" data-id="${j.id}"><div class="th"><div class="scene"></div>${img}<span class="rp-tag src">${escapeHtml(j.site || "LINK")}</span><button class="dlx" title="${run || j.state === "wait" ? "Cancel" : "Dismiss"}">✕</button>`
+      + `<div class="dlov"><div class="st"><span>${a}</span><span class="num">${b}</span></div>${err ? "" : `<div class="bar${ind ? " ind" : ""}"><i style="width:${Math.max(0, (j.pct || 0) * 100)}%"></i></div>`}</div></div>`
+      + `<div class="nm">${escapeHtml(j.title)}</div><div class="mt"><span class="num">${j.audio ? "Audio" : j.height ? j.height + "p" : "Best quality"}</span></div></div>`;
+  }).join("");
+  g.querySelectorAll(".dlx").forEach((x) => x.onclick = () => {
+    const id = x.closest(".clip").dataset.id;
+    const j = dl.jobs.find((y) => y.id === id);
+    if (j?.state === "run") invoke("dl_cancel", { id });
+    dl.jobs = dl.jobs.filter((y) => y.id !== id);
+    renderDl(); pumpDl();
+  });
+  updateDlChip();
+}
+// While another tab is on screen, a small chip next to the window buttons (and a line on the Library tab) shows the progress.
+function updateDlChip() {
+  const live = dl.jobs.filter((j) => j.state === "run" || j.state === "wait");
+  const away = $("library").offsetParent === null;
+  const chip = $("dl-chip");
+  chip.hidden = !(live.length && away);
+  const cur = live.find((j) => j.state === "run");
+  const pct = cur && cur.pct >= 0 && cur.phase === "download" ? Math.round(cur.pct * 100) : -1;
+  $("dl-chip-t").textContent = "Downloading" + (pct >= 0 ? " · " + pct + "%" : "") + (live.length > 1 ? ` (${live.length})` : "");
+  let line = $("tab-lib").querySelector(".dlline");
+  if (live.length && away) {
+    if (!line) { line = document.createElement("i"); line.className = "dlline"; $("tab-lib").appendChild(line); }
+    line.style.width = Math.max(pct, 8) + "%";
+  } else line?.remove();
+}
+$("dl-chip").onclick = showLibrary;
+setInterval(updateDlChip, 1000);

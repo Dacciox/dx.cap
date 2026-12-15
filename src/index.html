@@ -39,6 +39,7 @@
             <button id="lib-pick">Choose folder…</button>
           </div>
         </div>
+        <div id="dl-grid" hidden></div>
         <div id="lib-grid"></div>
         <div id="lib-empty">
           <div>Pick the folder your clips are saved to, and they'll show up here, newest first.</div>
@@ -68,8 +69,8 @@
     <div id="tabs" data-tauri-drag-region>
       <button id="tab-lib" class="tab lib" title="Library"><svg class="logo" viewBox="0 0 16 16" width="16" height="16"><rect width="16" height="16" rx="4" fill="#3dbfb2"/><path d="M5 4l7 4-7 4z" fill="#0c2422"/></svg></button>
       <div id="tab-list"></div>
-      <button id="tab-open" class="tab-plus" title="Open a video or screenshot (Ctrl+O)"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-      <span class="grow" data-tauri-drag-region></span><span id="tab-sum" class="hint"></span>
+      <button id="tab-open" class="tab-plus" title="Open a file or a link"><svg viewBox="0 0 16 16" width="12" height="12"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button id="dl-chip" hidden title="Show downloads"><i></i><span class="num" id="dl-chip-t"></span></button><span class="grow" data-tauri-drag-region></span><span id="tab-sum" class="hint"></span>
       <div class="wc"><button id="wmin" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg></button><button id="wmax" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" stroke="currentColor" stroke-width="1.2" fill="none"/></svg></button><button id="wclose" class="x" title="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.2" fill="none"/></svg></button></div>
     </div>
 
@@ -253,6 +254,18 @@
     </div>
   </div>
   <div id="ctx" hidden></div>
+  <div id="plus-menu" class="xpop" hidden>
+    <button id="pm-file"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M1.8 4.3a1 1 0 011-1h3.1l1.4 1.6h5.9a1 1 0 011 1v6.1a1 1 0 01-1 1H2.8a1 1 0 01-1-1z"/></svg>Open file…<kbd>Ctrl O</kbd></button>
+    <button id="pm-link"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a3 3 0 004.2 0l2-2a3 3 0 00-4.2-4.2l-.8.8M9.5 6.5a3 3 0 00-4.2 0l-2 2a3 3 0 004.2 4.2l.8-.8"/></svg>Download from link…<kbd>Ctrl V</kbd></button>
+  </div>
+  <div id="dl-pop" class="xpop" hidden>
+    <div class="dpurl"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a3 3 0 004.2 0l2-2a3 3 0 00-4.2-4.2l-.8.8M9.5 6.5a3 3 0 00-4.2 0l-2 2a3 3 0 004.2 4.2l.8-.8"/></svg><input id="dl-url" type="text" spellcheck="false" placeholder="Paste a link" /></div>
+    <div class="dpmeta" id="dl-meta" hidden><div class="dpth"><img id="dl-th" alt="" /></div><div><div class="dptt" id="dl-tt"></div><div class="dpsub num" id="dl-sub"></div></div></div>
+    <div id="dl-err" class="dperr" hidden></div>
+    <div class="dprow"><label>Get</label><div class="dpseg" id="dl-kind"><button data-v="video">Video</button><button data-v="audio">Audio only</button></div></div>
+    <div class="dprow" id="dl-qrow"><label>Quality</label><div class="dpseg" id="dl-q"><button data-v="0">Best</button><button data-v="1080">1080p</button><button data-v="720">720p</button><button data-v="480">480p</button></div></div>
+    <div class="dpfoot"><span class="hint" id="dl-dest"></span><button id="dl-cancel">Cancel</button><button id="dl-go" class="primary" disabled>Download</button></div>
+  </div>
   <div id="toast" role="status"><span class="ti"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b id="toast-t"></b><small id="toast-s" class="num"></small></div><a id="toast-a" hidden></a><i class="tbar"></i></div>
   <script src="shot-editor.js"></script>
   <script src="texted.js"></script>
