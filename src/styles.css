@@ -41,7 +41,7 @@ main.empty #editor, main:not(.empty) #drop { display: none; }
 main:not(.empty) > #editor { padding-top: 10px; }
 
 /* ---------------------------------------------------------------- start screen */
-#drop { height: 100%; padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; gap: 12px; }
+#drop { height: 100%; padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
 main.dragover #library, main.dragover #player-wrap { border-color: var(--accent); background: rgba(61,191,178,.08); }
 .hint { color: var(--muted); font-size: 12px; }
 #start-foot { display: flex; align-items: center; gap: 14px; min-height: 18px; color: var(--muted); font-size: 12px; }
@@ -674,3 +674,15 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 .clip .rp-tag.t-image { color: #f5c04a; }
 .clip .rp-tag.t-audio { color: #b9a2ff; }
 .clip .rp-tag.t-doc { color: #b4b9be; }
+
+/* ---- slim instant-replay strip (one line, version number on the same row) */
+#rp-row { align-items: center; }
+#replay { padding: 0 12px; height: 34px; gap: 9px; border-radius: 8px; }
+#replay .rp-main { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; font-size: 12.5px; }
+#replay .rp-main > div { display: inline; }
+#rp-sub { font-size: 11px; }
+#replay #rp-save { height: 24px; padding: 0 10px; font-size: 12px; }
+#replay .rp-sw { transform: scale(.88); }
+#replay .rp-dot { width: 8px; height: 8px; }
+#gen-settings button { height: 34px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
+#rp-row #ver { font-size: 11px; padding-left: 4px; }

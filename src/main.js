@@ -1610,15 +1610,12 @@ listen("open-file", ({ payload }) => {
 invoke("initial_file").then((p) => p && load(p));
 
 // ------------------------------------------------------------ right-click menu toggle
+const CTX_NOTE = "Also in the “Open with” list for videos, images and audio";
 async function renderCtxMenu(st) {
   st ??= await invoke("context_menu_status");
-  $("ctx-menu").hidden = !st.supported;
+  $("ctx-menu").hidden = $("ctx-sect").hidden = !st.supported;
   $("ctx-toggle").checked = st.enabled;
-  $("ctx-note").textContent = st.stale
-    ? "The menu entry points to an old location of this app. Tick the box to update it."
-    : st.enabled
-      ? "On Windows 11 it's under “Show more options”. If you move this app, tick it again."
-      : "";
+  $("ctx-note").textContent = st.stale ? "The menu entry points to an old location of this app. Switch it off and on to update it." : CTX_NOTE;
 }
 $("ctx-toggle").onchange = async (e) => {
   try {

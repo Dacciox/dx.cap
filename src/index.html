@@ -54,16 +54,9 @@
         <label class="rp-sw" title="Instant replay on/off"><input type="checkbox" id="rp-toggle" /><span></span></label>
       </div>
       <div id="gen-settings"><button id="rp-settings" title="Keybinds and instant replay settings"><span class="gear">⚙</span> Settings</button></div>
+      <span id="ver" class="dim num"></span>
       </div>
 
-      <div id="start-foot">
-        <label id="ctx-menu" class="check" hidden>
-          <input type="checkbox" id="ctx-toggle" />
-          <span>Add dx.cap to the right-click menu and the “Open with” list (videos, images, audio)</span>
-        </label>
-        <span id="ctx-note" class="hint"></span>
-        <span class="grow"></span><span id="ver" class="dim num"></span>
-      </div>
     </section>
 
     <div id="tabs">
@@ -181,6 +174,9 @@
           <div class="sect">Sound</div>
           <div class="row"><div class="l">Soft camera sound<small>A quiet click and ding when a screenshot is taken or a replay is saved</small></div>
             <label class="rp-sw"><input type="checkbox" id="cap-sound" /><span></span></label></div>
+          <div class="sect" id="ctx-sect">Windows</div>
+          <div class="row" id="ctx-menu"><div class="l">Add dx.cap to the right-click menu<small id="ctx-note">Also in the “Open with” list for videos, images and audio</small></div>
+            <label class="rp-sw"><input type="checkbox" id="ctx-toggle" /><span></span></label></div>
           <div class="sect">Instant replay</div>
           <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
             <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span><span data-v="custom">Custom</span></div></div>
