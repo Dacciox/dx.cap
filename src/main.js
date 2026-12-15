@@ -1059,6 +1059,21 @@ function setBusy(b) {
 }
 
 // Fraction of the clip being exported; drives the bar and the clip's thumbnail.
+// Windows taskbar progress: the update beats an export, which beats a link download.
+let tbLast = "";
+function refreshTaskbar() {
+  let status = "none", pct = 0;
+  if (upd.installing) { status = upd.pct >= 0 ? "normal" : "indeterminate"; pct = Math.max(0, upd.pct || 0); }
+  else if (state.exporting && runClip) { status = "normal"; pct = runClip.prog || 0; }
+  else {
+    const cur = dl.jobs.find((j) => j.state === "run");
+    if (cur) { const p = cur.phase === "download" && cur.pct >= 0 ? cur.pct : -1; status = p >= 0 ? "normal" : "indeterminate"; pct = Math.max(0, p); }
+  }
+  const key = status + ":" + Math.round(pct * 100);
+  if (key === tbLast) return;
+  tbLast = key;
+  try { window.__TAURI__.window.getCurrentWindow().setProgressBar({ status, progress: Math.round(pct * 100) }).catch(() => {}); } catch {}
+}
 let runInfo = null; // { name, done, total }
 let runClip = null;
 listen("progress", ({ payload }) => {
@@ -1073,6 +1088,7 @@ listen("progress", ({ payload }) => {
   const elapsed = (Date.now() - exportStart) / 1000;
   if (pct > 0.03 && elapsed > 2) eta = `~${fmtShort((elapsed / pct) * (1 - pct))} left`;
   runClip.prog = pct;
+  refreshTaskbar();
   const pg = document.querySelector(`.tab[data-uid="c${runClip.id}"] .pg`);
   if (pg) setBar(pg, pct);
   if (runInfo.total > 1) {
@@ -1150,6 +1166,7 @@ async function doExport() {
   } finally {
     state.exporting = false;
     runClip = null;
+    refreshTaskbar();
     state.clips.forEach((c) => { delete c.tried; delete c.hold; });
     renderClipList();
     renderExportBtn();
@@ -2567,7 +2584,7 @@ window.addEventListener("keydown", (e) => {
 window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; $("upd-ver").textContent = `v${v}`; }).catch(() => {});
 
 // ------------------------------------------------------------ updates
-const upd = { busy: false };
+const upd = { busy: false, pct: -1 };
 const autoUpdate = () => localStorage.getItem("autoUpdate") !== "0";
 $("upd-auto").checked = autoUpdate();
 $("upd-auto").onchange = (e) => localStorage.setItem("autoUpdate", e.target.checked ? "1" : "0");
@@ -2582,6 +2599,8 @@ const updUi = (title, sub, pct, err) => {
 $("upd-prog-x").onclick = () => { $("upd-prog").hidden = true; };
 listen("update-progress", ({ payload: p }) => {
   if (!upd.installing) return;
+  upd.pct = p.phase === "download" ? p.pct : -1;
+  refreshTaskbar();
   if (p.phase === "download") updUi("Updating dx.cap", p.pct >= 0 ? `Downloading… ${Math.round(p.pct * 100)}%` : "Downloading…", p.pct);
   else if (p.phase === "installing") updUi("Updating dx.cap", "Installing…", -1);
   else updUi("Updating dx.cap", "Restarting…", -1);
@@ -2603,11 +2622,14 @@ async function promptUpdate(info, manual) {
     note.textContent = "Downloading the update…";
     $("upd-check").disabled = true;
     upd.installing = true;
+    upd.pct = 0;
+    refreshTaskbar();
     updUi("Updating dx.cap", "Downloading… 0%", 0);
     try {
       await invoke("update_install", { url: info.url, size: info.size || 0 });
     } catch (err) {
       upd.installing = false;
+      refreshTaskbar();
       updUi("Update failed", String(err), 0, true);
       note.textContent = `Update failed: ${err}`;
     }
@@ -2906,4 +2928,4 @@ function updateDlChip() {
   } else line?.remove();
 }
 $("dl-chip").onclick = showLibrary;
-setInterval(updateDlChip, 1000);
+setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);
