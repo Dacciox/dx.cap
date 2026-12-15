@@ -769,7 +769,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #tabs .tab { height: 33px; }
 #tabs .tab.sel { height: 36px; }
 #tabs .tab.lib { padding: 0 11px; margin-right: 2px; }
-#tabs .tab.lib .logo { width: 16px; height: 16px; display: block; pointer-events: none; }
+#tabs .tab.lib .logo { width: 20px; height: 20px; object-fit: contain; display: block; pointer-events: none; }
 #tabs .tab-plus { margin-bottom: 5px; }
 #tabs .hint { margin-bottom: 14px; margin-right: 8px; }
 #tabs .wc { display: flex; align-self: stretch; margin-bottom: -1px; }
