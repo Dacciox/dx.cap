@@ -2607,25 +2607,20 @@ listen("update-progress", ({ payload: p }) => {
   else if (p.phase === "installing") updUi("Updating dx.cap", "Installing…", -1);
   else updUi("Updating dx.cap", "Restarting…", -1);
 });
-async function checkForUpdate(manual) {
-  if (upd.busy) return;
+// Declining only silences that version until the next launch; the check repeats while the app stays open (it can sit in the tray for days).
+const updWindowShown = async () => {
+  try { return await window.__TAURI__.window.getCurrentWindow().isVisible(); } catch { return true; }
+};
+async function promptUpdate(info, manual) {
+  if (upd.busy || upd.installing) return;
   upd.busy = true;
   const note = $("upd-note");
-  if (manual) { $("upd-check").disabled = true; note.textContent = "Checking…"; }
   try {
-    const info = await invoke("update_check");
-    if (!info.available) {
-      if (manual) note.textContent = `You're on the latest version (v${info.current})`;
-      return;
-    }
-    if (manual) note.textContent = `v${info.latest} is available`;
-    else if (localStorage.getItem("skipUpdate") === info.latest) return;
     const notes = (info.notes || "").replace(/\s+/g, " ").trim();
     $("confirm-yes").classList.add("ok");
     const yes = await askConfirm(`dx.cap v${info.latest} is available`, `You have v${info.current}. dx.cap will download it, restart and open again.${notes ? " " + notes.slice(0, 160) : ""}`, "Update and restart");
     $("confirm-yes").classList.remove("ok");
-    if (!yes) { if (!manual) localStorage.setItem("skipUpdate", info.latest); return; }
-    localStorage.removeItem("skipUpdate");
+    if (!yes) { upd.declined.add(info.latest); return; }
     note.textContent = "Downloading the update…";
     $("upd-check").disabled = true;
     upd.installing = true;
@@ -2635,18 +2630,47 @@ async function checkForUpdate(manual) {
     } catch (err) {
       upd.installing = false;
       updUi("Update failed", String(err), 0, true);
-      throw err;
+      note.textContent = `Update failed: ${err}`;
     }
-  } catch (err) {
-    if (manual) note.textContent = `Update failed: ${err}`;
-    else console.warn("update check failed", err);
   } finally {
     upd.busy = false;
     $("upd-check").disabled = false;
   }
 }
+async function checkForUpdate(manual) {
+  if (upd.busy || upd.installing) return;
+  const note = $("upd-note");
+  let info;
+  if (manual) { $("upd-check").disabled = true; note.textContent = "Checking…"; }
+  try {
+    info = await invoke("update_check");
+  } catch (err) {
+    if (manual) note.textContent = `Update failed: ${err}`;
+    else console.warn("update check failed", err);
+    return;
+  } finally {
+    if (manual) $("upd-check").disabled = false;
+  }
+  if (!info.available) {
+    if (manual) note.textContent = `You're on the latest version (v${info.current})`;
+    return;
+  }
+  if (manual) { note.textContent = `v${info.latest} is available`; return promptUpdate(info, true); }
+  if (upd.declined.has(info.latest)) return;
+  // Hidden in the tray (or autostart): don't prompt into a window nobody sees, wait until it is shown again.
+  if (!(await updWindowShown())) { upd.pending = info; return; }
+  upd.pending = null;
+  return promptUpdate(info, false);
+}
+window.addEventListener("focus", () => {
+  const info = upd.pending;
+  if (info && autoUpdate() && !upd.declined.has(info.latest) && $("confirm").hidden) { upd.pending = null; promptUpdate(info, false); }
+});
 $("upd-check").onclick = () => { checkForUpdate(true); };
-if (autoUpdate()) setTimeout(() => checkForUpdate(false), 4000);
+upd.declined = new Set();
+const autoCheck = () => { if (autoUpdate()) checkForUpdate(false); };
+setTimeout(autoCheck, 4000);
+setInterval(autoCheck, 6 * 60 * 60 * 1000);
 
 // ------------------------------------------------------------ screenshot / recording keys (rows live in the settings dialog)
 const cap = { cfg: null, draft: null, key: null };

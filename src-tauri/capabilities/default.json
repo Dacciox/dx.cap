@@ -7,6 +7,7 @@
     "dialog:allow-open",
     "opener:allow-reveal-item-in-dir",
     "core:window:allow-set-title",
+    "core:window:allow-is-visible",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
