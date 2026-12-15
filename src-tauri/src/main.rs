@@ -358,9 +358,7 @@ fn open_path(app: AppHandle, path: String) {
 /// exist (closing it unloads the whole editor), so it is created again.
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        viewer::raise(&w);
     } else if let Some(cfg) = app.config().app.windows.first() {
         if let Ok(b) = tauri::WebviewWindowBuilder::from_config(app, cfg) {
             let _ = b.build();
@@ -464,6 +462,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn main() {
+    viewer::allow_foreground();
     let app = tauri::Builder::default()
         // Opening another clip from Explorer while the app is open reuses this window.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
