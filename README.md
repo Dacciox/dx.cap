@@ -85,8 +85,8 @@ winget install Git.Git
 Then (in a new PowerShell window):
 
 ```
-git clone https://github.com/Dacciox/clip-trimmer
-cd clip-trimmer
+git clone https://github.com/Dacciox/dx.cap
+cd dx.cap
 npm install
 npm run ffmpeg    # downloads FFmpeg to src-tauri/binaries/
 npm run dev       # runs the app; HTML/CSS/JS changes reload instantly

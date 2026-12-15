@@ -1,7 +1,7 @@
 [package]
 name = "dxcap"
 version = "0.9.4"
-description = "Lightweight clip trimmer and target-size compressor"
+description = "Lightweight clip trimmer and target-size compressor (dx.cap)"
 edition = "2021"
 
 [build-dependencies]
