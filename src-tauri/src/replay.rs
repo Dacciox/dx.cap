@@ -254,7 +254,14 @@ pub(crate) fn encoder_args(kbps: u32) -> Vec<String> {
     v
 }
 
-static USE_GDI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// While set (and in the future), capture uses GDI instead of Desktop Duplication. GDI makes the mouse
+/// cursor flicker, so it is only a short-lived fallback for when Desktop Duplication is busy.
+static GDI_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+const GDI_SECS: u64 = 30;
+
+fn gdi_active() -> bool {
+    matches!(*GDI_UNTIL.lock().unwrap(), Some(t) if Instant::now() < t)
+}
 
 fn ffmpeg_log() -> PathBuf {
     std::env::temp_dir().join("cliptrimmer-replay-ffmpeg.log")
@@ -270,7 +277,7 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u
     let (max_h, fps, kbps) = scale_for(&cfg.quality);
     let mut c = ffmpeg::command();
     // Desktop Duplication (ddagrab) instead of gdigrab: no cursor flicker, and it sees fullscreen games.
-    let gdi = USE_GDI.load(std::sync::atomic::Ordering::SeqCst);
+    let gdi = gdi_active();
     let idx = output_index(cfg, target);
     if gdi {
         // Fallback when Desktop Duplication is busy (another app holds it): classic GDI capture of that monitor.
@@ -363,6 +370,7 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             let s = audio_stop.clone();
             std::thread::spawn(move || audio_thread(listener, pid, s))
         };
+        let used_gdi = gdi_active();
         let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, port) {
             Ok(c) => c,
             Err(e) => {
@@ -383,6 +391,10 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             }
             if let Ok(Some(_)) = child.try_wait() {
                 ended_by_exit = true;
+                break;
+            }
+            // The fallback is short-lived: restart to try the flicker-free capture again.
+            if used_gdi && !gdi_active() {
                 break;
             }
             // The game closed, or another fullscreen game came to the front.
@@ -421,8 +433,9 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 
         if ended_by_exit && started.elapsed() < Duration::from_secs(8) {
             // FFmpeg died right away: capture is probably blocked (anti-cheat, protected window).
-            if ffmpeg_error().to_lowercase().contains("busy") && !USE_GDI.swap(true, Ordering::SeqCst) {
-                log("Desktop Duplication busy: switching replay to GDI capture");
+            if !used_gdi && ffmpeg_error().to_lowercase().contains("busy") {
+                *GDI_UNTIL.lock().unwrap() = Some(Instant::now() + Duration::from_secs(GDI_SECS));
+                log("Desktop Duplication busy: using GDI capture for a while (cursor may flicker)");
             }
             fails.push(Instant::now());
             fails.retain(|t| t.elapsed() < Duration::from_secs(60));
