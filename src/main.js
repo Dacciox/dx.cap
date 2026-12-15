@@ -73,6 +73,8 @@ const TEXTY_RE = /\.(txt|md|log|srt|csv|json)$/i; // documents we can show the f
 const extOf = (p) => (p.match(/\.([^.\\/]+)$/)?.[1] || "").toUpperCase();
 // Images, audio and video go to the built-in viewers (several audio files become a playlist); everything else to Windows' default app.
 const AUDIO_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff)$/i;
+// Text files open in the built-in text editor (one window per file).
+const TEXT_VIEW_RE = /\.(txt|md|log|srt|csv|json|ini|cfg|conf|ya?ml|toml|xml|nfo|bat|cmd|ps1|sh|py|js|css|html?)$/i;
 const VIEW_RE = /\.(png|jpe?g|webp|bmp|gif|avif|mp4|mov|mkv|webm|avi|m4v|ts|mts|m2ts|flv|wmv|3gp)$/i;
 const openDefault = (paths) => {
   const audio = paths.filter((p) => AUDIO_RE.test(p));
@@ -81,7 +83,8 @@ const openDefault = (paths) => {
     const first = paths.find((p) => VIEW_RE.test(p));
     if (first) invoke("open_viewer", { paths: [first] });
   }
-  paths.filter((p) => !AUDIO_RE.test(p) && !VIEW_RE.test(p)).forEach((p) => invoke("open_path", { path: p }));
+  paths.filter((p) => TEXT_VIEW_RE.test(p)).forEach((p) => invoke("open_viewer", { paths: [p] }));
+  paths.filter((p) => !AUDIO_RE.test(p) && !VIEW_RE.test(p) && !TEXT_VIEW_RE.test(p)).forEach((p) => invoke("open_path", { path: p }));
 };
 const editable = (e) => e && (e.kind === "video" || e.kind === "image");
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
@@ -112,8 +115,9 @@ async function openMany(paths) {
   let first = null;
   for (const p of paths) {
     let e;
+    if (TEXT_VIEW_RE.test(p)) { invoke("open_viewer", { paths: [p] }); continue; } // text: the built-in editor
     if (PLAIN_RE.test(p)) {
-      if (!AUDIO_RE.test(p)) invoke("open_path", { path: p }); // text and documents: the default app for the file
+      if (!AUDIO_RE.test(p)) invoke("open_path", { path: p }); // documents: the default app for the file
       continue;
     }
     if (IMAGE_RE.test(p)) {
@@ -1610,7 +1614,7 @@ listen("open-file", ({ payload }) => {
 invoke("initial_file").then((p) => p && load(p));
 
 // ------------------------------------------------------------ right-click menu toggle
-const CTX_NOTE = "Also in the “Open with” list for videos, images and audio";
+const CTX_NOTE = "Also in the “Open with” list for videos, images, audio and text files";
 async function renderCtxMenu(st) {
   st ??= await invoke("context_menu_status");
   $("ctx-menu").hidden = $("ctx-sect").hidden = !st.supported;

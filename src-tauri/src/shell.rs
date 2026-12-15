@@ -97,7 +97,7 @@ mod imp {
     }
 
     /// Right-click entries for the viewers, plus an "Applications" entry so dx.cap also shows up in
-    /// Explorer's "Open with" list (and can be picked as the default app) for images, audio and video.
+    /// Explorer's "Open with" list (and can be picked as the default app) for images, audio, video and text files.
     fn set_viewers(hkcu: &RegKey, exe: &str, enable: bool) -> Result<(), String> {
         let view_cmd = format!("\"{exe}\" --view \"%1\"");
         let exts: Vec<(&str, &str)> = IMAGE_EXT
@@ -106,6 +106,7 @@ mod imp {
             .chain(AUDIO_EXT.iter().map(|e| (*e, "Open with dx.cap")))
             .chain(VIDEO_EXT.iter().map(|e| (*e, "Open with dx.cap")))
             .collect();
+        // Right-click entries only for media. Text files just join the "Open with" list below, so dx.cap does not clutter every .txt menu.
         for (ext, label) in &exts {
             let path = view_key_path(ext);
             if enable {
@@ -118,6 +119,7 @@ mod imp {
                 let _ = hkcu.delete_subkey_all(&path);
             }
         }
+        let exts: Vec<(&str, &str)> = exts.into_iter().chain(crate::viewer::TEXT_EXT.iter().map(|e| (*e, "Open with dx.cap"))).collect();
         let app_path = app_key_path(exe);
         if enable {
             let (k, _) = hkcu.create_subkey(&app_path).map_err(|e| e.to_string())?;
@@ -149,7 +151,7 @@ mod imp {
             c.set_value("", &view_cmd).map_err(e)?;
             let (caps, _) = hkcu.create_subkey(CAPS).map_err(e)?;
             caps.set_value("ApplicationName", &"dx.cap").map_err(e)?;
-            caps.set_value("ApplicationDescription", &"Lightweight viewer and clip trimmer for images, audio and video").map_err(e)?;
+            caps.set_value("ApplicationDescription", &"Lightweight viewer and clip trimmer for images, audio, video and text").map_err(e)?;
             let (fa, _) = caps.create_subkey("FileAssociations").map_err(e)?;
             for (ext, _) in exts {
                 fa.set_value(format!(".{ext}"), &PROGID).map_err(e)?;

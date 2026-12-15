@@ -10,8 +10,9 @@ const fileName = (p) => p.split(/[\\/]/).pop();
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|avif)$/i;
 const AUDIO_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff)$/i;
 const VIDEO_RE = /\.(mp4|mov|mkv|webm|avi|m4v|ts|mts|m2ts|flv|wmv|3gp)$/i;
+const TEXT_RE = /\.(txt|md|log|srt|csv|json|ini|cfg|conf|ya?ml|toml|xml|nfo|bat|cmd|ps1|sh|py|js|css|html?)$/i;
 const EDITABLE_IMAGE_RE = /\.(png|jpe?g|webp|bmp)$/i; // what the screenshot editor takes
-const kindOf = (p) => (IMAGE_RE.test(p) ? "image" : AUDIO_RE.test(p) ? "audio" : VIDEO_RE.test(p) ? "video" : null);
+const kindOf = (p) => (IMAGE_RE.test(p) ? "image" : AUDIO_RE.test(p) ? "audio" : VIDEO_RE.test(p) ? "video" : TEXT_RE.test(p) ? "text" : null);
 const fmt = (t) => {
   t = Math.max(0, Math.floor(t || 0));
   const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
@@ -33,6 +34,11 @@ const I = {
   vol: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
   mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
   snap: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.3-2h5.4L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.3"/>',
+  find: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
+  wrap: '<path d="M3 5h18M3 19h6M3 12h14a3 3 0 0 1 0 6h-4"/><path d="M15 15.5l-2.5 2.5L15 20.5"/>',
+  nums: '<path d="M11 6h10M11 12h10M11 18h10M4 5l2-1v5M3.5 14.5c.4-1.2 2.6-1.3 2.6.2 0 1.2-2.4 1.8-2.6 3.3h2.9"/>',
+  save: '<path d="M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h8V3M8 21v-7h8v7"/>',
+  up: '<path d="M5 15l7-7 7 7"/>', down: '<path d="M5 9l7 7 7-7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/>',
 };
 const ico = (n, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[n]}</svg>`;
@@ -62,9 +68,9 @@ const setTitle = (text) => {
 const editInApp = (path) => invoke("open_clip", { path });
 
 let current = null; // "image" | "audio" | "video"
-const views = { image: $("v-image"), audio: $("v-audio"), video: $("v-video") };
+const views = { image: $("v-image"), audio: $("v-audio"), video: $("v-video"), text: $("v-text") };
 function show(kind) {
-  if (current && current !== kind) { audio.stop(); video.stop(); }
+  if (current && current !== kind) { audio.stop(); video.stop(); text.stop(); }
   current = kind;
   for (const [k, el] of Object.entries(views)) el.hidden = k !== kind;
 }
@@ -77,6 +83,7 @@ async function openPaths(paths) {
   show(kind);
   if (kind === "image") await image.open(paths[0]);
   else if (kind === "audio") await audio.openMany(paths);
+  else if (kind === "text") await text.open(paths[0]);
   else await video.open(paths[0]);
 }
 
@@ -690,6 +697,249 @@ const video = (() => {
   return { open, stop, key };
 })();
 
+// ============================================================ TEXT
+// A small plain-text editor (modelled on Notepad): opens ready to type in, keeps the file's encoding and line endings,
+// keeps unsaved edits as a draft so closing never asks "Save changes?", and offers find, word wrap, line numbers and zoom.
+const text = (() => {
+  const ed = $("ted"), mirror = $("tmirror"), body = $("tbody"), gut = $("tgut"), q = $("tq");
+  const MAX_FS = 32, MIN_FS = 8, BASE_FS = 13;
+  const draftKey = (p) => "textDraft:" + p.toLowerCase();
+  let path = "", saved = "", encoding = "utf-8", eol = "lf", size = 0;
+  let matches = [], cur = 0, matchCase = false, fs = clamp(+localStorage.getItem("textFs") || BASE_FS, MIN_FS, MAX_FS);
+  let wrap = localStorage.getItem("textWrap") !== "0", nums = localStorage.getItem("textNums") !== "0";
+  let raf = 0, draftT = 0, loaded = false, scrollToCaret = false;
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const dirty = () => loaded && ed.value !== saved;
+
+  function findOn() { return !$("tfindbar").hidden && q.value !== ""; }
+  function computeMatches() {
+    matches = [];
+    const term = q.value.replace(/\n/g, "");
+    if (!findOn() || !term) return;
+    const hay = matchCase ? ed.value : ed.value.toLowerCase(), nd = matchCase ? term : term.toLowerCase();
+    let k = 0;
+    while ((k = hay.indexOf(nd, k)) >= 0 && matches.length < 5000) { matches.push(k); k += nd.length || 1; }
+    if (cur >= matches.length) cur = 0;
+  }
+  // Rebuild the mirror (what you see: highlights, caret marker) and the gutter from the textarea's content.
+  function render() {
+    raf = 0;
+    const value = ed.value, lines = value.split("\n");
+    const term = q.value.replace(/\n/g, ""), tl = term.length;
+    computeMatches();
+    const caret = ed.selectionStart;
+    let off = 0, mi = 0, html = "";
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i], end = off + l.length;
+      let out = "", pos = 0;
+      const marks = [];
+      while (mi < matches.length && matches[mi] <= end) { if (matches[mi] >= off) marks.push(mi); mi++; }
+      const cut = (a, b) => esc(l.slice(a, b));
+      const events = marks.map((m) => [matches[m] - off, m]);
+      if (document.activeElement === ed && caret >= off && caret <= end) events.push([caret - off, -1]);
+      events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      for (const [at, m] of events) {
+        if (m === -1) { out += cut(pos, at) + '<i class="cm"></i>'; pos = Math.max(pos, at); }
+        else if (at >= pos) { out += cut(pos, at) + `<mark${m === cur ? ' class="cur"' : ""}>` + cut(at, at + tl) + "</mark>"; pos = at + tl; }
+      }
+      html += `<span class="ln">${out + cut(pos)}</span>`;
+      off = end + 1;
+    }
+    mirror.innerHTML = html;
+    layoutGutter(lines.length);
+    $("tchars").textContent = value.length.toLocaleString("en-US") + " characters";
+    $("tcnt").textContent = findOn() ? (matches.length ? `${cur + 1} of ${matches.length}` : "No results") : "";
+    status();
+    if (scrollToCaret) { scrollToCaret = false; keepCaretVisible(); }
+    const d = dirty();
+    $("titlebar").classList.toggle("mod", d);
+    $("tmeta").textContent = d ? "Unsaved changes" : fmtSize(size);
+  }
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(render); };
+  const fmtSize = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB") + " · saved";
+  function layoutGutter(n) {
+    if (!nums) return;
+    if (!wrap) { gut.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n"); return; }
+    // wrapped lines are taller, so each number gets its line's height
+    const spans = mirror.children;
+    let g = "";
+    for (let i = 0; i < n; i++) g += `<div style="height:${spans[i].offsetHeight}px">${i + 1}</div>`;
+    gut.innerHTML = g;
+  }
+  function keepCaretVisible() {
+    const cm = mirror.querySelector("i.cm");
+    if (!cm) return;
+    const r = cm.getBoundingClientRect(), b = body.getBoundingClientRect(), g = nums ? gut.offsetWidth : 0, m = 24;
+    if (r.bottom > b.bottom - m) body.scrollTop += r.bottom - b.bottom + m;
+    else if (r.top < b.top + m) body.scrollTop -= b.top + m - r.top;
+    if (r.right > b.right - m) body.scrollLeft += r.right - b.right + m;
+    else if (r.left < b.left + g + m) body.scrollLeft -= b.left + g + m - r.left;
+  }
+  function status() {
+    const before = ed.value.slice(0, ed.selectionStart).split("\n");
+    $("tpos").textContent = `Ln ${before.length}, Col ${before[before.length - 1].length + 1}`;
+  }
+
+  // ---- draft: unsaved edits survive closing the window
+  function flushDraft() {
+    clearTimeout(draftT);
+    if (!loaded) return;
+    try {
+      if (ed.value !== saved) localStorage.setItem(draftKey(path), JSON.stringify({ text: ed.value }));
+      else localStorage.removeItem(draftKey(path));
+    } catch {}
+  }
+  const queueDraft = () => { clearTimeout(draftT); draftT = setTimeout(flushDraft, 300); };
+
+  async function open(p) {
+    if (loaded && p !== path) flushDraft();
+    loaded = false;
+    path = p;
+    $("tmsg").hidden = true;
+    $("trestore").hidden = true;
+    $("tname").textContent = fileName(p);
+    setTitle(fileName(p));
+    let f;
+    try { f = await invoke("read_text", { path: p }); }
+    catch (e) {
+      ed.value = ""; ed.disabled = true; mirror.textContent = ""; gut.textContent = "";
+      $("tmsg-t").textContent = String(e);
+      $("tmsg").hidden = false;
+      return;
+    }
+    ed.disabled = false;
+    saved = f.text; encoding = f.encoding; eol = f.eol; size = f.size;
+    let draft = null;
+    try { draft = JSON.parse(localStorage.getItem(draftKey(p)) || "null"); } catch {}
+    ed.value = draft && typeof draft.text === "string" && draft.text !== saved ? draft.text : saved;
+    $("trestore").hidden = ed.value === saved;
+    $("tenc").textContent = { "utf-8": "UTF-8", "utf-8-bom": "UTF-8 with BOM", "utf-16le": "UTF-16 LE", "utf-16be": "UTF-16 BE", "windows-1252": "ANSI" }[encoding] || encoding;
+    $("teol").textContent = eol === "crlf" ? "Windows (CRLF)" : "Unix (LF)";
+    loaded = true;
+    ed.setSelectionRange(0, 0);
+    body.scrollTop = body.scrollLeft = 0;
+    applyView();
+    render();
+    ed.focus();
+  }
+
+  async function save() {
+    if (!loaded) return;
+    try {
+      const r = await invoke("write_text", { path, text: ed.value, encoding, eol });
+      saved = ed.value; encoding = r.encoding; size = r.size;
+      $("tenc").textContent = { "utf-8": "UTF-8", "utf-8-bom": "UTF-8 with BOM", "utf-16le": "UTF-16 LE", "utf-16be": "UTF-16 BE", "windows-1252": "ANSI" }[encoding] || encoding;
+      try { localStorage.removeItem(draftKey(path)); } catch {}
+      $("trestore").hidden = true;
+      render();
+      toast("Saved");
+    } catch (e) { toast(String(e)); }
+  }
+
+  // ---- view options
+  function applyView() {
+    body.classList.toggle("nowrap", !wrap);
+    body.style.setProperty("--fs", fs + "px");
+    ed.setAttribute("wrap", wrap ? "soft" : "off");
+    gut.classList.toggle("off", !nums);
+    $("twrap").classList.toggle("on", wrap);
+    $("tnums").classList.toggle("on", nums);
+    $("tfind").classList.toggle("on", !$("tfindbar").hidden);
+    $("tzoom").textContent = Math.round((fs / BASE_FS) * 100) + "%";
+  }
+  function setWrap(v) { wrap = v; localStorage.setItem("textWrap", v ? "1" : "0"); applyView(); render(); }
+  function setNums(v) { nums = v; localStorage.setItem("textNums", v ? "1" : "0"); applyView(); render(); }
+  function zoom(d) { fs = d === 0 ? BASE_FS : clamp(fs + d, MIN_FS, MAX_FS); localStorage.setItem("textFs", String(fs)); applyView(); render(); }
+
+  // ---- find
+  function openFind() {
+    const s = ed.value.slice(ed.selectionStart, ed.selectionEnd);
+    if (s && !s.includes("\n")) q.value = s;
+    $("tfindbar").hidden = false;
+    applyView();
+    q.focus(); q.select();
+    cur = 0; render();
+  }
+  function closeFind() {
+    $("tfindbar").hidden = true;
+    applyView();
+    if (matches[cur] != null) ed.setSelectionRange(matches[cur], matches[cur] + q.value.length);
+    ed.focus();
+    render();
+  }
+  function go(d) {
+    if (!matches.length) return;
+    cur = (cur + d + matches.length) % matches.length;
+    render();
+    const m = mirror.querySelector("mark.cur");
+    if (m) m.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+
+  // ---- wiring
+  const ICONS = { tfind: ["find", 16], twrap: ["wrap", 16], tnums: ["nums", 16], tcopy: ["copy", 16], tprev: ["up", 14], tnext: ["down", 14], tfclose: ["close", 13] };
+  for (const [id, [n, s]] of Object.entries(ICONS)) put(id, n, s);
+  $("tsave").innerHTML = ico("save", 15) + '<span style="margin-left:6px;font-size:12px">Save</span>';
+  $("tsave").style.cssText = "width:auto;padding:0 10px";
+  ed.addEventListener("input", () => { scrollToCaret = true; schedule(); queueDraft(); });
+  for (const ev of ["keyup", "mouseup", "focus"]) ed.addEventListener(ev, () => { scrollToCaret = ev === "keyup"; schedule(); });
+  ed.addEventListener("blur", () => schedule());
+  ed.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Enter") { // auto-indent: the new line starts with the same whitespace as this one
+      e.preventDefault();
+      const v = ed.value, p = ed.selectionStart, ls = v.lastIndexOf("\n", p - 1) + 1;
+      const ind = v.slice(ls, p).match(/^[ \t]*/)[0];
+      document.execCommand("insertText", false, "\n" + ind);
+    } else if (e.key === "Tab") { // indent / outdent the selected lines, or insert four spaces
+      e.preventDefault();
+      const a = ed.selectionStart, b = ed.selectionEnd, v = ed.value;
+      if (e.shiftKey || (a !== b && v.slice(a, b).includes("\n"))) {
+        const ls = v.lastIndexOf("\n", a - 1) + 1;
+        const out = v.slice(ls, b).split("\n").map((l) => (e.shiftKey ? l.replace(/^( {1,4}|\t)/, "") : "    " + l)).join("\n");
+        ed.setSelectionRange(ls, b);
+        document.execCommand("insertText", false, out);
+        ed.setSelectionRange(ls, ls + out.length);
+      } else document.execCommand("insertText", false, "    ");
+    }
+  });
+  body.addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); zoom(e.deltaY < 0 ? 1 : -1); } }, { passive: false });
+  body.addEventListener("mousedown", (e) => { if (e.target === body || e.target === gut) { e.preventDefault(); ed.focus(); } });
+  window.addEventListener("resize", schedule);
+  $("tfind").onclick = () => ($("tfindbar").hidden ? openFind() : closeFind());
+  $("twrap").onclick = () => setWrap(!wrap);
+  $("tnums").onclick = () => setNums(!nums);
+  $("tcopy").onclick = () => { navigator.clipboard?.writeText(ed.value).then(() => toast("Copied")).catch(() => {}); };
+  $("tsave").onclick = save;
+  $("tzoom").onclick = () => zoom(0);
+  $("tprev").onclick = () => go(-1);
+  $("tnext").onclick = () => go(1);
+  $("tfclose").onclick = closeFind;
+  $("tcase").onclick = () => { matchCase = !matchCase; $("tcase").classList.toggle("on", matchCase); cur = 0; render(); };
+  q.addEventListener("input", () => { cur = 0; render(); const m = mirror.querySelector("mark.cur"); if (m) m.scrollIntoView({ block: "center", inline: "nearest" }); });
+  q.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+    else if (e.key === "Escape") { e.preventDefault(); closeFind(); }
+  });
+  $("tdiscard").onclick = () => { ed.value = saved; $("trestore").hidden = true; try { localStorage.removeItem(draftKey(path)); } catch {} render(); ed.focus(); };
+  $("tkeep").onclick = () => { $("trestore").hidden = true; ed.focus(); };
+  $("tm-ext").onclick = () => invoke("open_path", { path });
+  window.addEventListener("beforeunload", flushDraft);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushDraft(); });
+
+  function key(e) {
+    const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && (k === "f" || k === "F")) { e.preventDefault(); openFind(); }
+    else if (ctrl && (k === "s" || k === "S")) { e.preventDefault(); save(); }
+    else if (ctrl && k === "0") { e.preventDefault(); zoom(0); }
+    else if (ctrl && (k === "=" || k === "+")) { e.preventDefault(); zoom(1); }
+    else if (ctrl && k === "-") { e.preventDefault(); zoom(-1); }
+    else if (e.altKey && (k === "z" || k === "Z")) { e.preventDefault(); setWrap(!wrap); }
+    else if (k === "F3") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+  }
+  function stop() { flushDraft(); }
+  return { open, key, stop, flushDraft, save };
+})();
+
 // ============================================================ window-level wiring
 // Own title bar: window buttons + always-on-top pin (remembered across viewers).
 {
@@ -699,19 +949,20 @@ const video = (() => {
   $("wpin").onclick = togglePin;
   $("wmin").onclick = () => win.minimize();
   $("wmax").onclick = () => win.toggleMaximize();
-  $("wclose").onclick = () => win.close();
+  $("wclose").onclick = () => { text.flushDraft(); win.close(); };
   $("titlebar").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) win.toggleMaximize(); });
   if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
   document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "t" || e.key === "T")) { e.preventDefault(); togglePin(); } });
 }
 
 document.addEventListener("keydown", (e) => {
+  if (current === "text") return text.key(e);
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   if (current === "image") image.key(e);
   else if (current === "audio") audio.key(e);
   else if (current === "video") video.key(e);
 });
-document.addEventListener("contextmenu", (e) => { if (!e.target.closest("#queue")) e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest("#queue, #ted, #tq")) e.preventDefault(); });
 
 // Dropped files (the webview reports real paths): audio dropped on the player may build a playlist, anything else opens.
 getCurrentWebview().onDragDropEvent((ev) => {

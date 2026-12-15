@@ -89,6 +89,36 @@
       </div>
     </div>
   </section>
+
+  <!-- TEXT -->
+  <section class="viewer" id="v-text" hidden>
+    <div class="bar" id="tbar">
+      <span class="name" id="tname"></span><span class="num count" id="tmeta"></span>
+      <button class="ib" id="tfind" title="Find (Ctrl+F)"></button>
+      <button class="ib" id="twrap" title="Word wrap (Alt+Z)"></button>
+      <button class="ib" id="tnums" title="Line numbers"></button>
+      <button class="ib" id="tcopy" title="Copy all"></button>
+      <span class="sep"></span>
+      <button class="ib edit" id="tsave" title="Save (Ctrl+S)"></button>
+    </div>
+    <div id="tfindbar" hidden>
+      <input id="tq" placeholder="Find" spellcheck="false" autocomplete="off" />
+      <span class="num count" id="tcnt"></span>
+      <button class="ib" id="tprev" title="Previous (Shift+Enter)"></button>
+      <button class="ib" id="tnext" title="Next (Enter)"></button>
+      <button class="ib" id="tcase" title="Match case">Aa</button>
+      <button class="ib" id="tfclose" title="Close (Esc)"></button>
+    </div>
+    <div id="trestore" hidden><span>Restored your unsaved changes from last time.</span><button id="tdiscard">Discard</button><button id="tkeep" class="k">Keep</button></div>
+    <div id="tbody">
+      <div id="tscroll">
+        <div id="tgut" class="num"></div>
+        <div id="tcode"><div id="tmirror"></div><textarea id="ted" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea></div>
+      </div>
+      <div id="tmsg" class="msg" hidden><div id="tmsg-t"></div><div class="row"><button id="tm-ext">Open in default app</button></div></div>
+    </div>
+    <div id="tstatus"><span class="num" id="tpos">Ln 1, Col 1</span><span class="num" id="tchars"></span><span class="grow"></span><button id="tzoom" class="num" title="Zoom (Ctrl+wheel, Ctrl+0 resets)">100%</button><span class="num" id="tenc"></span><span class="num" id="teol"></span></div>
+  </section>
 </div>
 <script src="viewer.js"></script>
 </body></html>

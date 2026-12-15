@@ -1,4 +1,4 @@
-//! Built-in viewers: one extra window (`viewer.html`) that shows an image, plays audio or plays a video.
+//! Built-in viewers: one extra window (`viewer.html`) that shows an image, plays audio, plays a video or edits a text file.
 //! It runs standalone (Explorer's "Open with", `dxcap.exe --view <file>`) and from the clip library.
 
 use crate::ffmpeg::command;
@@ -13,6 +13,11 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 #[allow(dead_code)] // the extension lists are used on Windows (registry) and by kind_of
 pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"];
 pub use crate::library::{AUDIO_EXT, VIDEO_EXT};
+/// Plain-text files the built-in editor opens. (No "ts": that is a video container here.)
+#[allow(dead_code)] // used on Windows (registry) and by kind_of
+pub const TEXT_EXT: &[&str] = &[
+    "txt", "md", "log", "srt", "csv", "json", "ini", "cfg", "conf", "yaml", "yml", "toml", "xml", "nfo", "bat", "cmd", "ps1", "sh", "py", "js", "css", "html", "htm",
+];
 
 fn has_ext(p: &Path, list: &[&str]) -> bool {
     p.extension()
@@ -21,7 +26,7 @@ fn has_ext(p: &Path, list: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-/// "image", "audio" or "video" for the files the viewers can open.
+/// "image", "audio", "video" or "text" for the files the viewers can open.
 pub fn kind_of(p: &Path) -> Option<&'static str> {
     if has_ext(p, IMAGE_EXT) {
         Some("image")
@@ -29,6 +34,8 @@ pub fn kind_of(p: &Path) -> Option<&'static str> {
         Some("audio")
     } else if has_ext(p, VIDEO_EXT) {
         Some("video")
+    } else if has_ext(p, TEXT_EXT) {
+        Some("text")
     } else {
         None
     }
@@ -323,6 +330,15 @@ pub fn open(app: &AppHandle, paths: Vec<String>) {
             }
         }
         "audio" => open_in(app, "viewer-audio".into(), "audio", paths),
+        // One editor window per file (opening the same file again brings its window forward).
+        "text" => {
+            for p in paths.iter().filter(|p| kind_of(Path::new(p)) == Some("text")).take(8) {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                p.to_lowercase().hash(&mut h);
+                open_in(app, format!("viewer-text-{:x}", h.finish()), "text", vec![p.clone()]);
+            }
+        }
         _ => open_in(app, "viewer-video".into(), "video", vec![first.clone()]),
     }
 }
@@ -335,6 +351,7 @@ fn default_size(kind: &str) -> (f64, f64) {
     match kind {
         "audio" => (960.0, 640.0),
         "image" => (1280.0, 800.0),
+        "text" => (900.0, 700.0),
         _ => (1280.0, 810.0),
     }
 }
@@ -524,6 +541,8 @@ mod tests {
         assert_eq!(kind_of(Path::new("x.JPG")), Some("image"));
         assert_eq!(kind_of(Path::new("x.flac")), Some("audio"));
         assert_eq!(kind_of(Path::new("x.mkv")), Some("video"));
-        assert_eq!(kind_of(Path::new("x.txt")), None);
+        assert_eq!(kind_of(Path::new("x.txt")), Some("text"));
+        assert_eq!(kind_of(Path::new("x.pdf")), None);
+        assert_eq!(kind_of(Path::new("x.ts")), Some("video"));
     }
 }
