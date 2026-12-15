@@ -327,6 +327,83 @@ pub fn open(app: &AppHandle, paths: Vec<String>) {
     }
 }
 
+// ---- window size: bigger defaults, and the last size the user left a viewer at is reused (like VLC)
+
+/// Size (logical px, whole window) a viewer opens at when nothing was remembered. The video one is
+/// ~1280x720 of picture plus the title and control bars, about a Twitch player on a 1080p screen.
+fn default_size(kind: &str) -> (f64, f64) {
+    match kind {
+        "audio" => (960.0, 640.0),
+        "image" => (1280.0, 800.0),
+        _ => (1280.0, 810.0),
+    }
+}
+
+fn size_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("viewer-size.json"))
+}
+
+fn load_sizes(app: &AppHandle) -> std::collections::HashMap<String, (f64, f64)> {
+    size_file(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Remembered or default size for this kind, kept within 95% of the main screen.
+fn start_size(app: &AppHandle, kind: &str) -> (f64, f64) {
+    let (mut w, mut h) = load_sizes(app).get(kind).copied().unwrap_or_else(|| default_size(kind));
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let sc = m.scale_factor().max(0.5);
+        let (mw, mh) = (m.size().width as f64 / sc, m.size().height as f64 / sc);
+        w = w.min(mw * 0.95);
+        h = h.min(mh * 0.95);
+    }
+    (w.max(560.0), h.max(420.0))
+}
+
+static LAST_SIZE: std::sync::Mutex<Vec<(String, (f64, f64))>> = std::sync::Mutex::new(Vec::new());
+
+fn kind_of_label(label: &str) -> &str {
+    label.strip_prefix("viewer-").map(|r| r.split('-').next().unwrap_or(r)).unwrap_or("video")
+}
+
+/// Called for every viewer window event: remembers the normal (not maximized / fullscreen) size,
+/// and writes it down when the window is closed.
+pub fn track(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let kind = kind_of_label(window.label()).to_string();
+    match event {
+        tauri::WindowEvent::Resized(_) => {
+            if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+                return;
+            }
+            if let (Ok(sz), Ok(sc)) = (window.inner_size(), window.scale_factor()) {
+                let v = (sz.width as f64 / sc, sz.height as f64 / sc);
+                if v.0 < 200.0 || v.1 < 200.0 {
+                    return;
+                }
+                let mut l = LAST_SIZE.lock().unwrap();
+                l.retain(|(k, _)| k != &kind);
+                l.push((kind, v));
+            }
+        }
+        tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+            let last = LAST_SIZE.lock().unwrap().iter().find(|(k, _)| k == &kind).map(|(_, v)| *v);
+            let Some(v) = last else { return };
+            let app = window.app_handle();
+            let mut all = load_sizes(app);
+            all.insert(kind, v);
+            if let Some(p) = size_file(app) {
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(p, serde_json::to_string(&all).unwrap_or_default());
+            }
+        }
+        _ => {}
+    }
+}
+
 fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.show();
@@ -337,11 +414,7 @@ fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
     }
     PENDING.lock().unwrap().push((label.clone(), paths));
     let first_window = !any_open(app, None);
-    let (w, h) = match kind {
-        "audio" => (960.0, 640.0),
-        "image" => (1100.0, 760.0),
-        _ => (1100.0, 700.0),
-    };
+    let (w, h) = start_size(app, kind);
     let mut b = WebviewWindowBuilder::new(app, label.as_str(), WebviewUrl::App("viewer.html".into()))
         .title("dx.cap")
         .inner_size(w, h)
