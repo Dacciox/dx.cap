@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::AppHandle;
 
-// Releases are read from this repo. While the source repo is private it is a public, releases-only mirror
-// (the build workflow copies each release there); once the source goes public this can point at it instead.
-const RELEASES_REPO: &str = "Dacciox/clip-trimmer-releases";
-const API: &str = "https://api.github.com/repos/Dacciox/clip-trimmer-releases/releases/latest";
-const DOWNLOAD_PREFIX: &str = "https://github.com/Dacciox/clip-trimmer-releases/releases/download/";
+// Releases come from this repo. While it is private, a read-only GitHub token (Contents: Read) saved in Settings
+// is needed; the token is only ever sent to api.github.com and never stored in the exe.
+const API: &str = "https://api.github.com/repos/Dacciox/clip-trimmer/releases/latest";
+const ASSET_PREFIX: &str = "https://api.github.com/repos/Dacciox/clip-trimmer/releases/assets/";
+const DOWNLOAD_PREFIX: &str = "https://github.com/Dacciox/clip-trimmer/releases/download/";
 
 #[derive(Serialize)]
 pub struct UpdateInfo {
@@ -40,11 +40,12 @@ fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn powershell(script: &str) -> Result<String, String> {
+fn powershell(script: &str, token: &str) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .env("DXCAP_TOKEN", token)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Could not start PowerShell: {e}"))?;
@@ -57,29 +58,43 @@ fn powershell(script: &str) -> Result<String, String> {
 }
 
 #[cfg(not(windows))]
-fn powershell(_script: &str) -> Result<String, String> {
+fn powershell(_script: &str, _token: &str) -> Result<String, String> {
     Err("Updating is only available on Windows".into())
 }
 
 #[tauri::command]
-pub async fn update_check() -> Result<UpdateInfo, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn update_check(token: Option<String>) -> Result<UpdateInfo, String> {
+    let token = token.unwrap_or_default().trim().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
         let script = format!(
             "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
-             $r=Invoke-RestMethod -Uri '{API}' -Headers @{{'User-Agent'='dxcap-updater'}} -TimeoutSec 15; \
+             $h=@{{'User-Agent'='dxcap-updater';'Accept'='application/vnd.github+json'}}; \
+             if($env:DXCAP_TOKEN){{$h['Authorization']='Bearer '+$env:DXCAP_TOKEN}}; \
+             $r=Invoke-RestMethod -Uri '{API}' -Headers $h -TimeoutSec 15; \
              $a=$r.assets | Where-Object {{ $_.name -like '*portable-win64.zip' }} | Select-Object -First 1; \
-             @{{tag=$r.tag_name;url=$a.browser_download_url;notes=$r.body}} | ConvertTo-Json -Compress"
+             @{{tag=$r.tag_name;api=$a.url;url=$a.browser_download_url;notes=$r.body}} | ConvertTo-Json -Compress"
         );
-        let out = powershell(&script).map_err(|e| format!("Could not reach {RELEASES_REPO} on GitHub ({e})"))?;
+        let out = powershell(&script, &token).map_err(|e| {
+            if e.contains("404") || e.contains("401") || e.contains("403") {
+                if token.is_empty() {
+                    "the repo is private: add a GitHub token in Settings".to_string()
+                } else {
+                    "GitHub refused the token: check it has Contents: Read on clip-trimmer and hasn't expired".to_string()
+                }
+            } else {
+                format!("Could not reach GitHub ({e})")
+            }
+        })?;
         let v: serde_json::Value = serde_json::from_str(&out).map_err(|_| "Unexpected reply from GitHub".to_string())?;
         let latest = v["tag"].as_str().unwrap_or("").trim_start_matches('v').to_string();
-        let url = v["url"].as_str().unwrap_or("").to_string();
         if latest.is_empty() {
             return Err("Could not read the latest version".into());
         }
+        // Private repos can only serve assets through the API url, with the token.
+        let url = if token.is_empty() { v["url"].as_str() } else { v["api"].as_str() }.unwrap_or("").to_string();
         let current = env!("CARGO_PKG_VERSION").to_string();
         Ok(UpdateInfo {
-            available: is_newer(&latest, &current) && url.starts_with(DOWNLOAD_PREFIX),
+            available: is_newer(&latest, &current) && url_ok(&url),
             current,
             latest,
             url,
@@ -88,6 +103,10 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn url_ok(u: &str) -> bool {
+    (u.starts_with(ASSET_PREFIX) || u.starts_with(DOWNLOAD_PREFIX)) && !u.contains('\'')
 }
 
 /// Moves `target` aside to `target.old` and puts `new` in its place; undoes the move if the copy fails.
@@ -110,8 +129,9 @@ fn swap(target: &Path, new: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn update_install(app: AppHandle, url: String) -> Result<(), String> {
-    if !url.starts_with(DOWNLOAD_PREFIX) || url.contains('\'') {
+pub async fn update_install(app: AppHandle, url: String, token: Option<String>) -> Result<(), String> {
+    let token = token.unwrap_or_default().trim().to_string();
+    if !url_ok(&url) {
         return Err("Refusing to download from an unexpected address".into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -132,7 +152,7 @@ pub async fn update_install(app: AppHandle, url: String) -> Result<(), String> {
             zip.display(),
             zip.display(),
             out.display()
-        ))
+        ), &token)
         .map_err(|e| format!("Download failed ({e})"))?;
         let new_exe = out.join("dxcap.exe");
         if !new_exe.exists() {

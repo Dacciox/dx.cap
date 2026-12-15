@@ -2356,6 +2356,10 @@ window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`;
 const upd = { busy: false };
 const autoUpdate = () => localStorage.getItem("autoUpdate") !== "0";
 $("upd-auto").checked = autoUpdate();
+$("upd-token").value = localStorage.getItem("updToken") || "";
+$("upd-token").onchange = (e) => { const t = e.target.value.trim(); t ? localStorage.setItem("updToken", t) : localStorage.removeItem("updToken"); };
+$("upd-token-x").onclick = () => { $("upd-token").value = ""; localStorage.removeItem("updToken"); };
+const updToken = () => localStorage.getItem("updToken") || null;
 $("upd-auto").onchange = (e) => localStorage.setItem("autoUpdate", e.target.checked ? "1" : "0");
 async function checkForUpdate(manual) {
   if (upd.busy) return;
@@ -2363,7 +2367,7 @@ async function checkForUpdate(manual) {
   const note = $("upd-note");
   if (manual) { $("upd-check").disabled = true; note.textContent = "Checking…"; }
   try {
-    const info = await invoke("update_check");
+    const info = await invoke("update_check", { token: updToken() });
     if (!info.available) {
       if (manual) note.textContent = `You're on the latest version (v${info.current})`;
       return;
@@ -2378,7 +2382,7 @@ async function checkForUpdate(manual) {
     localStorage.removeItem("skipUpdate");
     note.textContent = "Downloading the update…";
     $("upd-check").disabled = true;
-    await invoke("update_install", { url: info.url });
+    await invoke("update_install", { url: info.url, token: updToken() });
   } catch (err) {
     if (manual) note.textContent = `Update failed: ${err}`;
     else console.warn("update check failed", err);
@@ -2387,7 +2391,7 @@ async function checkForUpdate(manual) {
     $("upd-check").disabled = false;
   }
 }
-$("upd-check").onclick = () => checkForUpdate(true);
+$("upd-check").onclick = () => { $("upd-token").dispatchEvent(new Event("change")); checkForUpdate(true); };
 if (autoUpdate()) setTimeout(() => checkForUpdate(false), 4000);
 
 // ------------------------------------------------------------ screenshot / recording keys (rows live in the settings dialog)
