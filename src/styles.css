@@ -668,5 +668,9 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
   #lib-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--cell, 176px), calc((100cqw - 60px) / 2)), 1fr)); }
 }
 
-.clip .rp-tags { position: absolute; left: 5px; top: 5px; display: flex; gap: 4px; z-index: 2; }
-.clip .rp-tags .rp-tag { position: static; }
+/* type tags: dark glass chip, coloured outline + text per file type */
+.clip .rp-tag.t { background: rgba(18, 18, 19, .72); backdrop-filter: blur(4px); border: 1px solid currentColor; padding: 0 5px; }
+.clip .rp-tag.t-video { color: #7aa7ff; }
+.clip .rp-tag.t-image { color: #f5c04a; }
+.clip .rp-tag.t-audio { color: #b9a2ff; }
+.clip .rp-tag.t-doc { color: #b4b9be; }
