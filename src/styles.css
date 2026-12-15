@@ -687,5 +687,3 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #replay .rp-dot { width: 8px; height: 8px; }
 #gen-settings button { height: 34px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
 #rp-row #ver { font-size: 11px; padding-left: 4px; }
-
-#upd-token { width: 190px; flex: none; }
