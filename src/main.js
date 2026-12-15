@@ -2361,6 +2361,21 @@ const upd = { busy: false };
 const autoUpdate = () => localStorage.getItem("autoUpdate") !== "0";
 $("upd-auto").checked = autoUpdate();
 $("upd-auto").onchange = (e) => localStorage.setItem("autoUpdate", e.target.checked ? "1" : "0");
+const updUi = (title, sub, pct, err) => {
+  $("upd-prog").hidden = false;
+  $("upd-prog-t").textContent = title;
+  $("upd-prog-s").textContent = sub;
+  $("upd-bar").classList.toggle("busy", pct < 0);
+  $("upd-fill").style.width = `${Math.max(0, pct) * 100}%`;
+  $("upd-prog-x").hidden = !err;
+};
+$("upd-prog-x").onclick = () => { $("upd-prog").hidden = true; };
+listen("update-progress", ({ payload: p }) => {
+  if (!upd.installing) return;
+  if (p.phase === "download") updUi("Updating dx.cap", p.pct >= 0 ? `Downloading… ${Math.round(p.pct * 100)}%` : "Downloading…", p.pct);
+  else if (p.phase === "installing") updUi("Updating dx.cap", "Installing…", -1);
+  else updUi("Updating dx.cap", "Restarting…", -1);
+});
 async function checkForUpdate(manual) {
   if (upd.busy) return;
   upd.busy = true;
@@ -2382,7 +2397,15 @@ async function checkForUpdate(manual) {
     localStorage.removeItem("skipUpdate");
     note.textContent = "Downloading the update…";
     $("upd-check").disabled = true;
-    await invoke("update_install", { url: info.url });
+    upd.installing = true;
+    updUi("Updating dx.cap", "Downloading… 0%", 0);
+    try {
+      await invoke("update_install", { url: info.url, size: info.size || 0 });
+    } catch (err) {
+      upd.installing = false;
+      updUi("Update failed", String(err), 0, true);
+      throw err;
+    }
   } catch (err) {
     if (manual) note.textContent = `Update failed: ${err}`;
     else console.warn("update check failed", err);
