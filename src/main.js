@@ -1975,15 +1975,15 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Enter" && document.activeElement?.id !== "confirm-no") (e.preventDefault(), closeConfirm(true));
 }, true);
 
-// Deleted cards shrink away one after another (a ripple, never all at once), then the rest of the grid slides into the gaps.
+// Deleted cards dissolve (soft blur) one after another in reading order, a wave across the grid, then the rest slides into the gaps.
 async function animateRemoval(paths) {
-  const gone = [...$("lib-grid").querySelectorAll(".clip")].filter((el) => paths.includes(el.dataset.path));
+  const gone = [...$("lib-grid").querySelectorAll(".clip")].filter((el) => paths.includes(el.dataset.path)); // grid order = reading order
   if (!gone.length) return;
   const ease = "cubic-bezier(.2,.8,.2,1)";
-  const gap = Math.min(45, 700 / gone.length); // long selections keep the whole ripple under ~0.7 s
+  const gap = Math.min(55, 700 / gone.length); // long selections keep the whole wave under ~0.7 s
   await Promise.all(gone.map((el, i) => el.animate(
-    [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.6)" }],
-    { duration: 240, delay: i * gap, easing: ease, fill: "forwards" }).finished.catch(() => {})));
+    [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "scale(.97)", filter: "blur(6px)" }],
+    { duration: 320, delay: i * gap, easing: ease, fill: "forwards" }).finished.catch(() => {})));
   const stay = [...$("lib-grid").querySelectorAll(".clip")].filter((el) => !gone.includes(el));
   const first = new Map(stay.map((el) => [el, el.getBoundingClientRect()]));
   gone.forEach((el) => el.remove());
