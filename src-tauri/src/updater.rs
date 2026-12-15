@@ -69,8 +69,8 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
              @{{tag=$r.tag_name;url=$a.browser_download_url;notes=$r.body}} | ConvertTo-Json -Compress"
         );
         let out = powershell(&script).map_err(|e| {
-            if e.contains("404") {
-                "no public release found (is the repo public?)".to_string()
+            if e.contains("404") || e.contains("Not Found") {
+                "no public release found. The repo must be public (GitHub Settings > Danger Zone > Change visibility) and have a release".to_string()
             } else {
                 format!("Could not reach GitHub ({e})")
             }
