@@ -1,6 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod capture;
 mod ffmpeg;
 mod library;
@@ -109,6 +110,17 @@ fn context_menu_status() -> shell::MenuStatus {
 fn set_context_menu(enable: bool) -> Result<shell::MenuStatus, String> {
     shell::set(enable)?;
     Ok(shell::status())
+}
+
+#[tauri::command]
+fn autostart_status() -> autostart::Status {
+    autostart::status()
+}
+
+#[tauri::command]
+fn set_autostart(enable: bool) -> Result<autostart::Status, String> {
+    autostart::set(enable)?;
+    Ok(autostart::status())
 }
 
 #[tauri::command]
@@ -492,6 +504,12 @@ fn main() {
             if let Some(w) = handle.get_webview_window("main") {
                 winstate::restore(&handle, &w);
             }
+            // Launched at login: stay in the tray, no editor window.
+            if autostart::is_autostart(&std::env::args().collect::<Vec<_>>()) {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             // Started straight into a viewer ("Open with"): the editor window stays out of the way.
             if let Some(path) = shell::view_arg(&std::env::args().collect::<Vec<_>>()) {
                 if let Some(w) = handle.get_webview_window("main") {
@@ -529,7 +547,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {
