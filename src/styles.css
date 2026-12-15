@@ -859,3 +859,17 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 /* always keep a drag gap before the window buttons, however many tabs are open (the tab list scrolls instead) */
 #tabs .grow { flex: 1 0 48px; align-self: stretch; }
 #tabs .hint { align-self: stretch; display: flex; align-items: center; margin-bottom: 0; }
+
+/* narrow window: degrade gracefully */
+#est { flex-wrap: wrap; row-gap: 8px; }
+#est-spec { white-space: nowrap; }
+#outbox { flex: 0 1 auto; overflow: hidden; }
+#out-name { flex: 0 1 240px; width: auto; }
+#out-ext { flex: none; }
+#replay #rp-save { white-space: nowrap; }
+@media (max-width: 900px) {
+  #replay #rp-sub, #replay .rp-chip { display: none; }
+  #replay .rp-hk-wrap { font-size: 0; }
+  #replay .rp-hk-wrap .kbd { font-size: 11px; }
+  #outname > .dim { display: none; }
+}

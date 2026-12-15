@@ -1005,9 +1005,8 @@ function setStatus(kind, opts = {}) {
   link2.onclick = opts.onLink2 ?? null;
   $("details").hidden = true;
   if (kind === "idle") {
-    const n = state.clips.length;
     $("stage").textContent = state.probe
-      ? n > 1 ? `Ready · ${n} clips export one after another` : multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
+      ? multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
       : "";
     $("outname").hidden = !state.probe || !planOk;
   }
@@ -1039,21 +1038,16 @@ function setEst(text) {
 function renderExportBtn() {
   const b = $("export-btn");
   if (b.classList.contains("done") && !state.exporting) return;
-  const n = state.clips.length;
-  if (state.exporting) {
+  // Every tab exports on its own. One export runs at a time: the tab that is exporting shows Cancel, the others wait.
+  if (state.exporting && state.clips[state.cur] === runClip) {
     b.classList.remove("done");
     b.classList.add("cancel");
     b.innerHTML = "Cancel";
     b.disabled = false;
-  } else if (n > 1) {
-    const k = pending().length;
-    b.classList.remove("cancel");
-    b.innerHTML = `Export all<small>${k ? `${k} clip${k === 1 ? "" : "s"}` : "all exported"}</small>`;
-    b.disabled = state.busy || !k;
   } else {
     b.classList.remove("cancel");
     b.innerHTML = "Export";
-    b.disabled = state.busy || !planOk || !state.probe;
+    b.disabled = state.busy || state.exporting || !planOk || !state.probe;
   }
   renderClipFoot();
 }
@@ -1095,13 +1089,12 @@ function runSegs(frac) {
   return segs;
 }
 
-// Exports every clip that isn't done yet, one after another. `only` = just that clip.
-async function doExport(only = -1) {
+// Exports the clip of the current tab (each tab exports on its own).
+async function doExport() {
   if (state.exporting || !state.probe) return;
   saveCurrent();
-  const single = state.clips.length === 1;
-  if (single && !planOk) return;
-  if (only >= 0) state.clips.forEach((c, i) => i !== only && c.status === "ready" && (c.hold = true));
+  const single = true;
+  if (!planOk) return;
   video.pause();
   state.exporting = true;
   runInfo = { done: 0, total: 0, errs: new Set() };
@@ -1109,12 +1102,11 @@ async function doExport(only = -1) {
   renderClipList();
   const outs = [], failed = [];
   let cancelled = false;
-  const next = () => single
-    ? (runInfo.done === 0 ? state.clips[0] : undefined)
-    : state.clips.find((c) => !c.hold && (c.status === "ready" || (c.status === "error" && !c.tried)));
+  const cur = state.clips[state.cur];
+  const next = () => (runInfo.done === 0 ? cur : undefined);
   try {
     for (let c; (c = next()); ) {
-      runInfo.total = single ? 1 : runInfo.done + state.clips.filter((x) => !x.hold && (x.status === "ready" || (x.status === "error" && !x.tried))).length;
+      runInfo.total = 1;
       c.tried = true;
       runInfo.name = c.name = fileName(c.path);
       runClip = c;
@@ -1412,12 +1404,12 @@ function clipDot(c) {
   if (c.status === "running") return "run";
   if (c.status === "done") return "ok";
   if (c.status === "error") return "err";
-  return state.exporting ? "wait" : "ready";
+  return "ready";
 }
 function clipTip(c) {
   const n = c.cuts.length, size = c.targetMb === "" ? "Original" : `${c.targetMb} MB`;
   const st = c.status === "running" ? `exporting ${Math.floor((c.prog || 0) * 100)}%`
-    : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : state.exporting ? "waiting" : "ready";
+    : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : "ready";
   return `${c.path}\n${n} cut${n === 1 ? "" : "s"} · ${size} · ${st}`;
 }
 const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
@@ -1473,9 +1465,8 @@ function renderTabs() {
     el.oncontextmenu = (ev) => {
       ev.preventDefault();
       if (c) {
-        const idx = state.clips.indexOf(c);
         showCtx(ev.clientX, ev.clientY, [
-          { label: "Export only this clip", off: state.exporting, run: () => { showEntry(e); doExport(idx); } },
+          { label: "Export", off: state.exporting, run: () => { showEntry(e); doExport(); } },
           { label: "Export it again", off: c.status !== "done", run: () => { c.status = "ready"; renderTabs(); renderExportBtn(); } },
           "sep",
           { label: "Show in folder", run: () => revealItemInDir(c.path) },
@@ -1518,8 +1509,7 @@ function renderClipFoot() {
   const n = state.clips.length, shots = state.order.filter((e) => e.kind === "shot").length;
   const done = state.clips.filter((c) => c.status === "done").length;
   const parts = [];
-  if (state.exporting) parts.push(`${done} of ${n} done`);
-  else if (n > 1) parts.push(done === n ? `${n} clips · all exported` : done ? `${n} clips · ${n - done} to export` : `${n} clips · all ready`);
+  if (n > 1) parts.push(done === n ? `${n} clips · all exported` : done ? `${n} clips · ${n - done} to export` : `${n} clips · all ready`);
   if (shots) parts.push(`${shots} screenshot${shots === 1 ? "" : "s"}`);
   $("tab-sum").textContent = parts.join(" · ");
 }
@@ -1597,17 +1587,6 @@ window.addEventListener("shot-closed", (e) => {
   state.order.splice(at, 1);
   afterRemove(at, e.detail.wasActive);
 });
-
-$("apply-all").onclick = () => {
-  saveCurrent();
-  for (const c of state.clips) {
-    if (c.targetMb === state.targetMb) continue;
-    c.targetMb = state.targetMb;
-    if (c.status === "done") c.status = "ready";
-  }
-  renderClipList();
-  renderExportBtn();
-};
 
 function removeClip(i) {
   const c = state.clips[i];
