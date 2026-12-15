@@ -86,7 +86,7 @@ const openDefault = (paths) => {
   paths.filter((p) => TEXT_VIEW_RE.test(p)).forEach((p) => invoke("open_viewer", { paths: [p] }));
   paths.filter((p) => !AUDIO_RE.test(p) && !VIEW_RE.test(p) && !TEXT_VIEW_RE.test(p)).forEach((p) => invoke("open_path", { path: p }));
 };
-const editable = (e) => e && (e.kind === "video" || e.kind === "image");
+const editable = (e) => e && (e.kind === "video" || e.kind === "image" || (e.kind === "doc" && TEXT_VIEW_RE.test(e.path)));
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
 // The file dialogs start in the library's folder (or the sub-folder picked in its filter).
@@ -115,7 +115,12 @@ async function openMany(paths) {
   let first = null;
   for (const p of paths) {
     let e;
-    if (TEXT_VIEW_RE.test(p)) { invoke("open_viewer", { paths: [p] }); continue; } // text: the built-in editor
+    if (TEXT_VIEW_RE.test(p)) { // text: an editor tab (double-click in the library opens the standalone window instead)
+      const t = await window.textEd.open(p, { show: false });
+      e = t && entryOfText(t);
+      first ??= e;
+      continue;
+    }
     if (PLAIN_RE.test(p)) {
       if (!AUDIO_RE.test(p)) invoke("open_path", { path: p }); // documents: the default app for the file
       continue;
@@ -139,6 +144,7 @@ async function addClip(path, { show = true, replace = -1 } = {}) {
   if (show && !$("rp-dlg").hidden) closeDlg(); // a toast click can land while Settings is open
   // Screenshots open in the image editor.
   if (IMAGE_RE.test(path)) return void window.shotEd.open(path, { show });
+  if (TEXT_VIEW_RE.test(path)) return void window.textEd.open(path, { show });
   if (state.busy) return;
   if (replace < 0) {
     const ex = state.clips.findIndex((c) => c.path === path);
@@ -169,6 +175,7 @@ async function addClip(path, { show = true, replace = -1 } = {}) {
   renderClipList();
   if (show) {
     window.shotEd.hide();
+    window.textEd.hide();
     if (state.cur >= 0 && state.cur !== i) saveCurrent();
     state.cur = i;
     applyClip(clip);
@@ -1335,11 +1342,15 @@ $("info-btn").onclick = () => setInfoHidden(false);
 // ------------------------------------------------------------ tabs (clips and screenshots)
 const entryOfClip = (c) => state.order.find((e) => e.kind === "clip" && e.key === c.id);
 const entryOfShot = (t) => state.order.find((e) => e.kind === "shot" && e.ref === t);
+const entryOfText = (t) => state.order.find((e) => e.kind === "text" && e.ref === t);
 const shotOpen = () => !!window.shotEd.active && !window.shotEd.hidden();
+const textOpen = () => !!window.textEd.active && !window.textEd.hidden();
+const overlayOpen = () => shotOpen() || textOpen(); // a full-window editor tab covers the clip editor and the library
 
 // The tab on screen: a uid, or null while the library is shown.
 function activeUid() {
   if (shotOpen()) return window.shotEd.active.uid;
+  if (textOpen()) return window.textEd.active.uid;
   const c = state.clips[state.cur];
   return !app.classList.contains("empty") && c ? "c" + c.id : null;
 }
@@ -1348,6 +1359,7 @@ function showLibrary() {
   video.pause();
   saveCurrent();
   window.shotEd.hide();
+  window.textEd.hide();
   app.classList.add("empty");
   renderTabs();
   refreshLibrary();
@@ -1357,9 +1369,15 @@ function showEntry(e) {
   video.pause();
   if (e.kind === "shot") {
     saveCurrent();
+    window.textEd.hide();
     window.shotEd.activate(e.ref);
+  } else if (e.kind === "text") {
+    saveCurrent();
+    window.shotEd.hide();
+    window.textEd.activate(e.ref);
   } else {
     window.shotEd.hide();
+    window.textEd.hide();
     const i = state.clips.findIndex((c) => c.id === e.key);
     if (i >= 0) switchTo(i);
   }
@@ -1392,6 +1410,7 @@ function clipTip(c) {
 }
 const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 
+const TXT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 15.5h6M9 8.5h2"/></svg>';
 const seenTabs = new Set();
 function renderTabs() {
   $("tab-open").hidden = state.order.length > 0;
@@ -1404,8 +1423,13 @@ function renderTabs() {
     el.className = `tab${e.uid === act ? " sel" : ""}${seenTabs.has(e.uid) ? "" : " new"}`;
     seenTabs.add(e.uid);
     el.dataset.uid = e.uid;
-    let c = null, shot = null;
-    if (e.kind === "clip") {
+    let c = null, shot = null, tx = null;
+    if (e.kind === "text") {
+      tx = e.ref;
+      el.title = tx.path + (tx.dirty ? "\nUnsaved changes (kept as a draft)" : "");
+      el.innerHTML = `<div class="t txt">${TXT_ICON}</div><span class="nm">${escapeHtml(fileName(tx.path))}</span>
+        <span class="dot ${tx.dirty ? "dirty" : "none"}"></span><button class="x" title="Close (unsaved changes are kept as a draft)">✕</button>`;
+    } else if (e.kind === "clip") {
       c = state.clips.find((x) => x.id === e.key);
       if (!c) continue;
       el.title = clipTip(c);
@@ -1448,7 +1472,7 @@ function renderTabs() {
         ]);
       } else {
         showCtx(ev.clientX, ev.clientY, [
-          { label: "Show in folder", run: () => revealItemInDir(shot.path) },
+          { label: "Show in folder", run: () => revealItemInDir((shot || tx).path) },
           { label: "Close tab", run: () => closeEntry(e) },
         ]);
       }
@@ -1474,7 +1498,8 @@ function closeEntry(e) {
   if (e.kind === "clip") {
     const i = state.clips.findIndex((c) => c.id === e.key);
     if (i >= 0) removeClip(i);
-  } else window.shotEd.close(e.ref);
+  } else if (e.kind === "text") window.textEd.close(e.ref);
+  else window.shotEd.close(e.ref);
 }
 
 // ---- drag a tab sideways to reorder (pointer events; the webview's own file-drop would swallow HTML5 drag and drop)
@@ -1519,6 +1544,15 @@ $("tab-lib").onclick = showLibrary;
 window.addEventListener("shot-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "shot", ref: e.detail }));
 window.addEventListener("shot-change", renderTabs);
 window.addEventListener("shot-library", showLibrary);
+// Text tabs (text-tabs.js) the same way.
+window.addEventListener("text-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "text", ref: e.detail }));
+window.addEventListener("text-change", renderTabs);
+window.addEventListener("text-closed", (e) => {
+  const at = state.order.findIndex((x) => x.ref === e.detail.tab);
+  if (at < 0) return;
+  state.order.splice(at, 1);
+  afterRemove(at, e.detail.wasActive);
+});
 window.addEventListener("shot-closed", (e) => {
   const at = state.order.findIndex((x) => x.ref === e.detail.shot);
   if (at < 0) return;
@@ -1575,7 +1609,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.ctrlKey && e.key === "Tab" && !shotOpen()) return e.preventDefault(), cycleTab(e.shiftKey ? -1 : 1);
-  if (shotOpen() || !state.probe || app.classList.contains("empty")) return;
+  if (overlayOpen() || !state.probe || app.classList.contains("empty")) return;
   const step = e.shiftKey ? 1 : frame();
   switch (e.key) {
     case " ": e.preventDefault(); togglePlay(); break;
@@ -1827,7 +1861,7 @@ function renderMoreClips() {
       const n = lib.sel.size;
       showCtx(ev.clientX, ev.clientY, [
         { label: n > 1 ? `Open ${n} items` : "Open", run: () => openDefault(openTargets(c.dataset.path)) },
-        ...(editable(e) ? [{ label: "Edit in dx.cap", key: "E", run: () => openMany(openTargets(c.dataset.path).filter((p) => !PLAIN_RE.test(p))) }] : []),
+        ...(editable(e) ? [{ label: "Edit in dx.cap", key: "E", run: () => openMany(openTargets(c.dataset.path).filter((p) => !PLAIN_RE.test(p) || TEXT_VIEW_RE.test(p))) }] : []),
         { label: "Rename", key: "F2", run: () => renameClip(c) },
         { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
         "sep",
@@ -2027,7 +2061,7 @@ async function deleteSelected() {
   if (!lib.shown.length) filterLibrary();
 }
 document.addEventListener("keydown", (e) => {
-  if (!app.classList.contains("empty") || !$("confirm").hidden || shotOpen()) return;
+  if (!app.classList.contains("empty") || !$("confirm").hidden || overlayOpen()) return;
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
   if ((e.key === "Delete" || e.key === "Backspace") && lib.sel.size) {
     e.preventDefault();
@@ -2039,7 +2073,7 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "Enter" && lib.sel.size) {
     openDefault(selectedPaths());
   } else if ((e.key === "e" || e.key === "E") && !e.ctrlKey && !e.altKey && lib.sel.size) {
-    const ps = selectedPaths().filter((p) => !PLAIN_RE.test(p));
+    const ps = selectedPaths().filter((p) => !PLAIN_RE.test(p) || TEXT_VIEW_RE.test(p));
     if (ps.length) openMany(ps);
   }
 });
@@ -2087,7 +2121,7 @@ function renameClip(card) {
   input.addEventListener("blur", () => finish(true));
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "F2" && app.classList.contains("empty") && hoverClip && !shotOpen()) {
+  if (e.key === "F2" && app.classList.contains("empty") && hoverClip && !overlayOpen()) {
     e.preventDefault();
     renameClip(hoverClip);
   }
