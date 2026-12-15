@@ -36,6 +36,7 @@ const state = {
   order: [], // tab order: { uid, kind: "clip" | "shot", key | ref }
   clips: [], // every opened clip; the working copy of the selected one lives in this object
   cur: -1,
+  queue: [], // clips waiting for the running export to finish, in click order
   exporting: false, // the export queue is running (the editor stays usable meanwhile)
 };
 
@@ -1038,16 +1039,26 @@ function setEst(text) {
 function renderExportBtn() {
   const b = $("export-btn");
   if (b.classList.contains("done") && !state.exporting) return;
-  // Every tab exports on its own. One export runs at a time: the tab that is exporting shows Cancel, the others wait.
-  if (state.exporting && state.clips[state.cur] === runClip) {
+  // Every tab exports on its own, one at a time: while one runs, the other tabs can queue theirs (and unqueue again).
+  const cur = state.clips[state.cur];
+  const qi = state.queue.indexOf(cur);
+  if (state.exporting && cur === runClip) {
     b.classList.remove("done");
     b.classList.add("cancel");
     b.innerHTML = "Cancel";
     b.disabled = false;
+  } else if (state.exporting && qi >= 0) {
+    b.classList.add("cancel");
+    b.innerHTML = `Unqueue<small>queued #${qi + 1}</small>`;
+    b.disabled = false;
+  } else if (state.exporting) {
+    b.classList.remove("cancel");
+    b.innerHTML = "Queue";
+    b.disabled = !cur || !planOk || !state.probe;
   } else {
     b.classList.remove("cancel");
     b.innerHTML = "Export";
-    b.disabled = state.busy || state.exporting || !planOk || !state.probe;
+    b.disabled = state.busy || !planOk || !state.probe;
   }
   renderClipFoot();
 }
@@ -1106,11 +1117,11 @@ function runSegs(frac) {
 }
 
 // Exports the clip of the current tab (each tab exports on its own).
-async function doExport() {
-  if (state.exporting || !state.probe) return;
-  saveCurrent();
+async function doExport(queued) {
+  if (state.exporting) return;
+  if (!queued && (!state.probe || !planOk)) return;
+  if (!queued) saveCurrent();
   const single = true;
-  if (!planOk) return;
   video.pause();
   state.exporting = true;
   runInfo = { done: 0, total: 0, errs: new Set() };
@@ -1118,7 +1129,7 @@ async function doExport() {
   renderClipList();
   const outs = [], failed = [];
   let cancelled = false;
-  const cur = state.clips[state.cur];
+  const cur = queued || state.clips[state.cur];
   const next = () => (runInfo.done === 0 ? cur : undefined);
   try {
     for (let c; (c = next()); ) {
@@ -1177,6 +1188,19 @@ async function doExport() {
     pendingPreview = null;
     if (state.probe === probe) usePreview(remux);
   }
+  runNextQueued();
+}
+// Starts the next queued tab's export (queued tabs that were closed or already exported are skipped).
+function runNextQueued() {
+  while (state.queue.length) {
+    const c = state.queue.shift();
+    if (!state.clips.includes(c) || c.status === "running" || c.status === "done") continue;
+    renderClipList();
+    doExport(c);
+    return;
+  }
+  renderClipList();
+  renderExportBtn();
 }
 
 // Move the original to the Recycle Bin; the clip then points at the exported file.
@@ -1350,7 +1374,16 @@ async function takeSnapshot() {
 }
 $("snap-btn").onclick = takeSnapshot;
 
-$("export-btn").onclick = () => (state.exporting ? invoke("cancel") : doExport());
+$("export-btn").onclick = () => {
+  if (!state.exporting) return doExport();
+  const cur = state.clips[state.cur];
+  if (cur === runClip) return invoke("cancel");
+  const qi = state.queue.indexOf(cur);
+  if (qi >= 0) state.queue.splice(qi, 1);
+  else if (cur && planOk && state.probe) { saveCurrent(); state.queue.push(cur); }
+  renderExportBtn();
+  renderClipList();
+};
 function setInfoHidden(h) {
   $("player-wrap").classList.toggle("info-hidden", h);
   localStorage.setItem("infoHidden", h ? "1" : "");
@@ -1421,12 +1454,12 @@ function clipDot(c) {
   if (c.status === "running") return "run";
   if (c.status === "done") return "ok";
   if (c.status === "error") return "err";
-  return "ready";
+  return state.queue.includes(c) ? "wait" : "ready";
 }
 function clipTip(c) {
   const n = c.cuts.length, size = c.targetMb === "" ? "Original" : `${c.targetMb} MB`;
   const st = c.status === "running" ? `exporting ${Math.floor((c.prog || 0) * 100)}%`
-    : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : "ready";
+    : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : state.queue.includes(c) ? `queued #${state.queue.indexOf(c) + 1}` : "ready";
   return `${c.path}\n${n} cut${n === 1 ? "" : "s"} · ${size} · ${st}`;
 }
 const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
@@ -1608,6 +1641,7 @@ window.addEventListener("shot-closed", (e) => {
 function removeClip(i) {
   const c = state.clips[i];
   if (!c || c.status === "running") return;
+  state.queue = state.queue.filter((x) => x !== c);
   const e = entryOfClip(c), pos = state.order.indexOf(e);
   const wasActive = e.uid === activeUid();
   state.order.splice(pos, 1);
