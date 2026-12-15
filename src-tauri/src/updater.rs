@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::AppHandle;
 
-const API: &str = "https://api.github.com/repos/Dacciox/clip-trimmer/releases/latest";
-const DOWNLOAD_PREFIX: &str = "https://github.com/Dacciox/clip-trimmer/releases/download/";
+const API: &str = "https://api.github.com/repos/Dacciox/dx.cap/releases/latest";
+const DOWNLOAD_PREFIXES: [&str; 2] = ["https://github.com/Dacciox/dx.cap/releases/download/", "https://github.com/Dacciox/clip-trimmer/releases/download/"];
 
 #[derive(Serialize)]
 pub struct UpdateInfo {
@@ -95,7 +95,7 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
 }
 
 fn url_ok(u: &str) -> bool {
-    u.starts_with(DOWNLOAD_PREFIX) && !u.contains('\'')
+    DOWNLOAD_PREFIXES.iter().any(|p| u.starts_with(p)) && !u.contains('\'')
 }
 
 /// Moves `target` aside to `target.old` and puts `new` in its place; undoes the move if the copy fails.
