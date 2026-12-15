@@ -1975,6 +1975,25 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Enter" && document.activeElement?.id !== "confirm-no") (e.preventDefault(), closeConfirm(true));
 }, true);
 
+// Deleted cards shrink away one after another (a ripple, never all at once), then the rest of the grid slides into the gaps.
+async function animateRemoval(paths) {
+  const gone = [...$("lib-grid").querySelectorAll(".clip")].filter((el) => paths.includes(el.dataset.path));
+  if (!gone.length) return;
+  const ease = "cubic-bezier(.2,.8,.2,1)";
+  const gap = Math.min(45, 700 / gone.length); // long selections keep the whole ripple under ~0.7 s
+  await Promise.all(gone.map((el, i) => el.animate(
+    [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.6)" }],
+    { duration: 240, delay: i * gap, easing: ease, fill: "forwards" }).finished.catch(() => {})));
+  const stay = [...$("lib-grid").querySelectorAll(".clip")].filter((el) => !gone.includes(el));
+  const first = new Map(stay.map((el) => [el, el.getBoundingClientRect()]));
+  gone.forEach((el) => el.remove());
+  for (const el of stay) {
+    const a = first.get(el), b = el.getBoundingClientRect();
+    const dx = a.left - b.left, dy = a.top - b.top;
+    if (dx || dy) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 380, easing: ease });
+  }
+}
+
 async function deleteSelected() {
   const paths = [...lib.sel].filter((p) => lib.all.some((x) => x.path === p));
   if (!paths.length) return;
@@ -1986,17 +2005,19 @@ async function deleteSelected() {
   );
   if (!ok) return;
   const failed = [];
+  const done = [];
   for (const p of paths) {
     try {
       await invoke("recycle_file", { path: p });
-      lib.all = lib.all.filter((x) => x.path !== p);
-      lib.shown = lib.shown.filter((x) => x.path !== p);
-      lib.sel.delete(p);
-      for (const el of $("lib-grid").querySelectorAll(".clip")) if (el.dataset.path === p) el.remove();
+      done.push(p);
     } catch (err) {
       failed.push(`${fileName(p)}: ${err}`);
     }
   }
+  lib.all = lib.all.filter((x) => !done.includes(x.path));
+  lib.shown = lib.shown.filter((x) => !done.includes(x.path));
+  for (const p of done) lib.sel.delete(p);
+  await animateRemoval(done);
   const n = paths.length - failed.length;
   const count = $("lib-count");
   const base = countLabel();
