@@ -1698,9 +1698,8 @@ async function restoreSession() {
         c.t = clamp(+t.t || 0, 0, d);
       }
     }
-    const a = snap?.active;
-    const e = a && state.order.find((x) => x.kind === a.kind && (x.kind === "clip" ? state.clips.find((c) => c.id === x.key)?.path : x.ref?.path) === a.path);
-    if (e) showEntry(e);
+    // A fresh start always opens on the Library; the tabs are back in the tab row. (Closing with X only hides the window,
+    // so then the tab you were on is still showing.)
     video.pause();
     renderTabs();
   } finally {
