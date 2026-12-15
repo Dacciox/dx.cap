@@ -855,3 +855,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #lib-grid:not(.lv) .clip .nm { margin: 7px 3px 0; }
 #lib-grid:not(.lv) .clip .mt { padding: 0 3px 3px; }
 #lib-grid:not(.lv) .clip.sel, #lib-grid:not(.lv) .clip.sel:hover { background: #1f2b2a; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* always keep a drag gap before the window buttons, however many tabs are open (the tab list scrolls instead) */
+#tabs .grow { flex: 1 0 48px; align-self: stretch; }
+#tabs .hint { align-self: stretch; display: flex; align-items: center; margin-bottom: 0; }
