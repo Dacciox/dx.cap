@@ -2648,9 +2648,12 @@ async function promptUpdate(info, manual) {
   upd.busy = true;
   const note = $("upd-note");
   try {
-    const notes = (info.notes || "").replace(/\s+/g, " ").trim();
+    // Only the changes: drop the manual-install boilerplate after "---" (and old "Portable build." bodies).
+    const changes = (info.notes || "").split(/\r?\n---/)[0].split(/\r?\n/)
+      .map((l) => l.trim()).filter((l) => l && !/^#/.test(l) && !/^Portable build/i.test(l)).slice(0, 6)
+      .map((l) => (l.length > 90 ? l.slice(0, 89) + "…" : l));
     $("confirm-yes").classList.add("ok");
-    const yes = await askConfirm(`dx.cap v${info.latest} is available`, `You have v${info.current}. dx.cap will download it, restart and open again.${notes ? " " + notes.slice(0, 160) : ""}`, "Update and restart");
+    const yes = await askConfirm(`dx.cap v${info.latest} is available`, `You have v${info.current}. dx.cap will download it, restart and open again.${changes.length ? "\n\n" + changes.join("\n") : ""}`, "Update and restart");
     $("confirm-yes").classList.remove("ok");
     if (!yes) { upd.declined.add(info.latest); return; }
     note.textContent = "Downloading the update…";

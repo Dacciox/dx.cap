@@ -339,7 +339,7 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #confirm { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; }
 #confirm .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; width: 380px; max-width: 90vw; }
 #confirm-msg { font-weight: 700; font-size: 15px; margin-bottom: 4px; word-break: break-word; }
-#confirm-sub { font-size: 12.5px; margin-bottom: 16px; }
+#confirm-sub { font-size: 12.5px; margin-bottom: 16px; white-space: pre-line; }
 #confirm .row { display: flex; justify-content: flex-end; gap: 8px; }
 #confirm button { background: var(--bg); }
 #confirm button.primary { background: var(--danger); border-color: var(--danger); color: #fff; }

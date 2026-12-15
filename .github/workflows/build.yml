@@ -14,6 +14,24 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history and tags, for the changelog
+
+      - name: Changelog
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Set-Content release-notes.md "## Changes`n- Fixes and improvements" -Encoding utf8 # fallback if the below fails
+          # Commit subjects since the previous release tag; the in-app update prompt shows this.
+          $prev = git describe --tags --abbrev=0 --match "v*" 2>$null
+          $range = if ($prev) { "$prev..HEAD" } else { "-20" }
+          $lines = git log --no-merges --format=%s $range | ForEach-Object {
+            ($_ -replace '[;,.]?\s*\(?v?\d+\.\d+\.\d+\)?\s*$', '').Trim()
+          } | Where-Object { $_ -and $_ -notmatch '^(Merge|Release \d)' } | Select-Object -Unique -First 8
+          $body = "## Changes`n" + (($lines | ForEach-Object { "- $_" }) -join "`n")
+          if (-not $lines) { $body = "## Changes`n- Fixes and improvements" }
+          $body += "`n`n---`nPortable build. Unzip anywhere and run ``dxcap.exe`` (keep ``ffmpeg.exe`` next to it). The in-app updater does this for you."
+          Set-Content release-notes.md $body -Encoding utf8
 
       - name: Read version
         id: ver
@@ -75,6 +93,5 @@ jobs:
           tag_name: v${{ steps.ver.outputs.version }}
           name: dx.cap v${{ steps.ver.outputs.version }}
           target_commitish: ${{ github.sha }}
-          body: |
-            Portable build. Unzip anywhere and run `dxcap.exe` (keep `ffmpeg.exe` next to it).
+          body_path: release-notes.md
           files: dxcap-v${{ steps.ver.outputs.version }}-portable-win64.zip
