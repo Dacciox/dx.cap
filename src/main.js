@@ -140,7 +140,7 @@ async function openMany(paths) {
 const addClips = openMany;
 const load = (path) => addClip(path);
 
-async function addClip(path, { show = true, replace = -1 } = {}) {
+async function addClip(path, { show = true, replace = -1, quiet = false } = {}) {
   if (show && !$("rp-dlg").hidden) closeDlg(); // a toast click can land while Settings is open
   // Screenshots open in the image editor.
   if (IMAGE_RE.test(path)) return void window.shotEd.open(path, { show });
@@ -154,6 +154,7 @@ async function addClip(path, { show = true, replace = -1 } = {}) {
   try {
     p = await invoke("probe", { path });
   } catch (e) {
+    if (quiet) return; // restoring tabs: a file that is gone is just skipped
     if (state.clips.length) return setStatus("error", { stage: `✕ ${fileName(path)}: ${e}`, fill: 0.04 });
     app.classList.add("empty");
     const note = $("lib-count"), before = note.textContent;
@@ -1645,7 +1646,69 @@ getCurrentWebview().onDragDropEvent((ev) => {
 listen("open-file", ({ payload }) => {
   addClip(payload);
 });
-invoke("initial_file").then((p) => p && load(p));
+// ------------------------------------------------------------ keep the open tabs (window closed to the tray, or app restarted)
+// The window is destroyed when it is closed to the tray, so the tabs are written to localStorage as they change and
+// read back on the next start. Nothing is ever restored as playing: the video is paused and only its position comes back.
+const SESSION_KEY = "session.tabs";
+function sessionSnapshot() {
+  saveCurrent();
+  const tabs = [];
+  let active = null; // the tab on screen, by kind and path (null: the library)
+  const act = activeUid();
+  for (const e of state.order) {
+    if (e.uid === act) active = { kind: e.kind, path: e.kind === "clip" ? state.clips.find((x) => x.id === e.key)?.path : e.ref?.path };
+    if (e.kind === "clip") {
+      const c = state.clips.find((x) => x.id === e.key);
+      if (!c) continue;
+      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, t: c.t || 0 });
+    } else if (e.ref?.path) tabs.push({ kind: e.kind, path: e.ref.path });
+  }
+  return { tabs, active };
+}
+let sessionJson = "";
+function persistSession() {
+  try {
+    const snap = JSON.stringify(sessionSnapshot());
+    if (snap === sessionJson) return;
+    sessionJson = snap;
+    localStorage.setItem(SESSION_KEY, snap);
+  } catch {}
+}
+let sessionReady = false; // don't overwrite the saved tabs with an empty list before they are restored
+setInterval(() => { if (sessionReady) persistSession(); }, 1500);
+window.addEventListener("pagehide", () => { if (sessionReady) { video.pause(); persistSession(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden && sessionReady) { video.pause(); persistSession(); } });
+
+async function restoreSession() {
+  let snap = null;
+  try { snap = JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch {}
+  try {
+    for (const t of snap?.tabs || []) {
+      if (t.kind === "shot") await window.shotEd.open(t.path, { show: false }).catch(() => {});
+      else if (t.kind === "text") await window.textEd.open(t.path, { show: false }).catch(() => {});
+      else if (t.kind === "clip") {
+        await addClip(t.path, { show: false, quiet: true });
+        const c = state.clips.find((x) => x.path === t.path);
+        if (!c) continue; // the file is gone
+        const d = c.probe.duration;
+        const cuts = (t.cuts || []).map((k) => ({ a: clamp(+k.a || 0, 0, d), b: clamp(+k.b || 0, 0, d) })).filter((k) => k.b - k.a > 0.01);
+        if (cuts.length) { c.cuts = cuts; c.active = clamp(t.active | 0, 0, cuts.length - 1); }
+        c.outName = t.outName ?? null;
+        for (const k of ["targetMb", "exact", "mute", "normalize"]) if (t[k] !== undefined) c[k] = t[k];
+        c.t = clamp(+t.t || 0, 0, d);
+      }
+    }
+    const a = snap?.active;
+    const e = a && state.order.find((x) => x.kind === a.kind && (x.kind === "clip" ? state.clips.find((c) => c.id === x.key)?.path : x.ref?.path) === a.path);
+    if (e) showEntry(e);
+    video.pause();
+    renderTabs();
+  } finally {
+    sessionReady = true;
+  }
+}
+
+restoreSession().then(() => invoke("initial_file")).then((p) => p && load(p));
 
 // ------------------------------------------------------------ right-click menu toggle
 const CTX_NOTE = "Also in the “Open with” list for videos, images, audio and text files";
