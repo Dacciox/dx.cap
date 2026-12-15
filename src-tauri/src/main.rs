@@ -8,6 +8,7 @@ mod record;
 mod replay;
 mod shell;
 mod updater;
+mod textfile;
 mod viewer;
 
 use ffmpeg::{Job, Plan, Probe, Runner};
@@ -233,6 +234,16 @@ async fn list_siblings(path: String) -> Vec<String> {
 #[tauri::command]
 async fn expand_audio(paths: Vec<String>) -> Vec<String> {
     tauri::async_runtime::spawn_blocking(move || viewer::expand_audio(paths)).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn read_text(path: String) -> Result<textfile::TextFile, String> {
+    tauri::async_runtime::spawn_blocking(move || textfile::read(&path)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn write_text(path: String, text: String, encoding: String, eol: String) -> Result<textfile::Saved, String> {
+    tauri::async_runtime::spawn_blocking(move || textfile::write(&path, &text, &encoding, &eol)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -511,7 +522,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {
