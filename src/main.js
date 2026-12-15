@@ -1448,8 +1448,8 @@ function renderTabs() {
         <span class="dot ${clipDot(c)}"></span><button class="x" title="Close">✕</button>
         <div class="pg" style="width:${c.status === "running" ? (c.prog || 0) * 100 : 0}%"></div>`;
       const img = el.querySelector("img");
-      const setThumb = (u) => { img.onload = () => img.classList.add("ok"); img.src = u; };
-      if (c.thumb) setThumb(c.thumb);
+      const setThumb = (u, instant) => { img.onload = () => img.classList.add("ok"); if (instant) img.classList.add("ok"); img.decoding = "sync"; img.src = u; };
+      if (c.thumb) setThumb(c.thumb, true); // already loaded once: show it at once, no fade (the row is rebuilt on every tab switch)
       else if (c.thumb === null) {
         c.thumb = "";
         invoke("thumbnail", { path: c.path }).then((t) => {

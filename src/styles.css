@@ -838,3 +838,14 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #tabs .tab-arrow:disabled { opacity: .3; }
 #tabs .hint { min-width: 0; flex: 0 100 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tabs .tab-plus, #tabs .wc { flex: none; }
+
+/* tab row: darker strip, the active tab is the page colour and flows into the page (no line) */
+#tabs { background: #111112; border-bottom: 0; }
+#tabs .tab { background: transparent; border-color: transparent; }
+#tabs .tab:hover:not(.sel) { background: #1a1a1b; }
+#tabs .tab.lib:not(.sel) { background: transparent; }
+#tabs .tab.sel { background: var(--bg); border: 0; border-top: 2px solid var(--accent); height: 36px; margin-bottom: 0; box-shadow: none; overflow: visible; }
+#tabs .tab.sel::before, #tabs .tab.sel::after { content: ""; position: absolute; bottom: 0; width: 8px; height: 8px; pointer-events: none; }
+#tabs .tab.sel::before { left: -8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--bg) 8px); }
+#tabs .tab.sel::after { right: -8px; background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--bg) 8px); }
+#tabs .tab.sel .pg { bottom: 0; }
