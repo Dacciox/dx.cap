@@ -404,11 +404,46 @@ pub fn track(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 
+/// Let any process take the foreground. Called first thing in main(): the process Explorer just started
+/// is allowed to, and without this Windows keeps a window that another instance shows behind the rest.
+#[cfg(windows)]
+pub fn allow_foreground() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn allow_foreground() {}
+
+/// Bring a window to the very front and focus it. Windows' foreground lock often leaves a window that was
+/// opened by another instance (Explorer double-click) behind other windows, so this also uses the
+/// "briefly topmost" trick, unless the user pinned the window on top already.
+pub fn raise(w: &tauri::WebviewWindow) {
+    let _ = w.show();
+    let _ = w.unminimize();
+    let pinned = w.is_always_on_top().unwrap_or(false);
+    if !pinned {
+        let _ = w.set_always_on_top(true);
+    }
+    let _ = w.set_focus();
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{BringWindowToTop, SetForegroundWindow};
+        unsafe {
+            BringWindowToTop(h.0 as _);
+            SetForegroundWindow(h.0 as _);
+        }
+    }
+    if !pinned {
+        let _ = w.set_always_on_top(false);
+    }
+}
+
 fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
     if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        raise(&w);
         let _ = app.emit_to(label.as_str(), "viewer-open", paths);
         return;
     }
@@ -432,6 +467,7 @@ fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
             if let Ok(h) = win.hwnd() {
                 set_aumid(h.0 as isize, "dx.cap.viewer");
             }
+            raise(&win);
         });
     }
     #[cfg(not(windows))]
