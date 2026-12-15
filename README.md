@@ -2,6 +2,22 @@
 
 A small Windows app for two jobs: **cut a clip** and **shrink it to a target size** (Discord's 10/20/50/500 MB limits, or any custom size).
 
+## What it can do
+
+- **Trim** clips with one or several cuts, joined into one file, lossless or frame-exact.
+- **Shrink to a target size** (Discord 10/20/50/500 MB or custom), with GPU encoding where available.
+- **Batch**: open several clips as tabs and export them all in one go.
+- **Normalize audio**, take full-res snapshots, copy the result to the clipboard, optionally delete the original.
+- **Clip library** with thumbnails, browsing of your clip folder, renaming and Recycle Bin delete.
+- **Built-in viewers** for images, audio (with playlist) and video.
+- **Screenshots** (full screen, region or window) with a small annotation editor.
+- **Region recording** of any screen area with desktop audio.
+- **Instant replay**: a background buffer you save with a hotkey, game-only video and audio, lives in the tray.
+- **Explorer integration**: "Open with" and "Edit with dx.cap" in the right-click menu.
+- **In-app updates**: checks for a new release on start (can be turned off in Settings), then downloads, installs and restarts.
+
+Windows only. Details below.
+
 ## Use it
 
 1. Drop a video on the window (or Ctrl+O), or pick one from the **Clips** panel on the start screen. Choose your clip folder there once, and every video in it and its subfolders shows up with a thumbnail, newest first. Thumbnails are cached in `%TEMP%\cliptrim-thumbs`.
@@ -40,7 +56,7 @@ Options: **Normalize audio** evens out loudness (-14 LUFS, only the audio is re-
 
 ## Download
 
-Grab the latest zip from **Releases**. Every version bump in `src-tauri/tauri.conf.json` pushed to `main` publishes a new release automatically (other pushes still leave a test build under **Actions**). Unzip it anywhere and run `dxcap.exe` (keep `ffmpeg.exe` next to it).
+Grab the latest zip from **Releases**. After that the app can update itself from **Settings > Updates**. Every version bump in `src-tauri/tauri.conf.json` pushed to `main` publishes a new release automatically (other pushes still leave a test build under **Actions**). Unzip it anywhere and run `dxcap.exe` (keep `ffmpeg.exe` next to it).
 
 ## Viewers (image, audio, video)
 
