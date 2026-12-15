@@ -5,7 +5,9 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::AppHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter};
 
 const API: &str = "https://api.github.com/repos/Dacciox/dx.cap/releases/latest";
 const DOWNLOAD_PREFIXES: [&str; 2] = ["https://github.com/Dacciox/dx.cap/releases/download/", "https://github.com/Dacciox/clip-trimmer/releases/download/"];
@@ -16,6 +18,7 @@ pub struct UpdateInfo {
     pub latest: String,
     pub available: bool,
     pub url: String,
+    pub size: u64,
     pub notes: String,
 }
 
@@ -66,7 +69,7 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
              $h=@{{'User-Agent'='dxcap-updater';'Accept'='application/vnd.github+json'}}; \
              $r=Invoke-RestMethod -Uri '{API}' -Headers $h -TimeoutSec 15; \
              $a=$r.assets | Where-Object {{ $_.name -like '*portable-win64.zip' }} | Select-Object -First 1; \
-             @{{tag=$r.tag_name;url=$a.browser_download_url;notes=$r.body}} | ConvertTo-Json -Compress"
+             @{{tag=$r.tag_name;url=$a.browser_download_url;size=$a.size;notes=$r.body}} | ConvertTo-Json -Compress"
         );
         let out = powershell(&script).map_err(|e| {
             if e.contains("404") || e.contains("Not Found") {
@@ -87,6 +90,7 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
             current,
             latest,
             url,
+            size: v["size"].as_u64().unwrap_or(0),
             notes: v["notes"].as_str().unwrap_or("").to_string(),
         })
     })
@@ -117,8 +121,12 @@ fn swap(target: &Path, new: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn progress(app: &AppHandle, phase: &str, pct: f64) {
+    let _ = app.emit("update-progress", serde_json::json!({ "phase": phase, "pct": pct }));
+}
+
 #[tauri::command]
-pub async fn update_install(app: AppHandle, url: String) -> Result<(), String> {
+pub async fn update_install(app: AppHandle, url: String, size: u64) -> Result<(), String> {
     if !url_ok(&url) {
         return Err("Refusing to download from an unexpected address".into());
     }
@@ -127,21 +135,43 @@ pub async fn update_install(app: AppHandle, url: String) -> Result<(), String> {
     let work = std::env::temp_dir().join(format!("dxcap-update-{}", std::process::id()));
     let work2 = work.clone();
     let dir2 = dir.clone();
+    let app2 = app.clone();
     let exe2 = exe.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _ = std::fs::remove_dir_all(&work2);
         std::fs::create_dir_all(&work2).map_err(|e| e.to_string())?;
         let zip = work2.join("update.zip");
         let out = work2.join("out");
-        powershell(&format!(
+        // Report the download by watching the file grow while PowerShell fetches it.
+        let done = Arc::new(AtomicBool::new(false));
+        let watcher = {
+            let (done, zip, app) = (done.clone(), zip.clone(), app2.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+                    let pct = if size > 0 { (got as f64 / size as f64).min(1.0) } else { -1.0 };
+                    progress(&app, "download", pct);
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+            })
+        };
+        progress(&app2, "download", 0.0);
+        let r = powershell(&format!(
             "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
-             Invoke-WebRequest -Uri '{url}' -OutFile '{}' -Headers @{{'User-Agent'='dxcap-updater'}}; \
-             Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            zip.display(),
+             Invoke-WebRequest -Uri '{url}' -OutFile '{}' -Headers @{{'User-Agent'='dxcap-updater'}}",
+            zip.display()
+        ))
+        .map_err(|e| format!("Download failed ({e})"));
+        done.store(true, Ordering::Relaxed);
+        let _ = watcher.join();
+        r?;
+        progress(&app2, "installing", 1.0);
+        powershell(&format!(
+            "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
             zip.display(),
             out.display()
         ))
-        .map_err(|e| format!("Download failed ({e})"))?;
+        .map_err(|e| format!("Could not unpack the update ({e})"))?;
         let new_exe = out.join("dxcap.exe");
         if !new_exe.exists() {
             return Err("The download didn't contain dxcap.exe".to_string());
@@ -158,6 +188,7 @@ pub async fn update_install(app: AppHandle, url: String) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())??;
     let _ = std::fs::remove_dir_all(&work);
+    progress(&app, "restarting", 1.0);
     // Start the new copy once this process is gone (the single-instance lock would otherwise hand it over to us).
     #[cfg(windows)]
     {
