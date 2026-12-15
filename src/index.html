@@ -182,6 +182,8 @@
             <label class="rp-sw"><input type="checkbox" id="upd-auto" /><span></span></label></div>
           <div class="row"><div class="l">Version <span id="upd-ver" class="num"></span><small id="upd-note">Updates download from the GitHub releases page</small></div>
             <button id="upd-check">Check now</button></div>
+          <div class="row"><div class="l">GitHub token<small>Only needed while the repo is private. A read-only token (Contents: Read), kept on this computer and sent only to GitHub. Remove it when the repo goes public</small></div>
+            <input id="upd-token" type="password" spellcheck="false" autocomplete="off" placeholder="github_pat_…" /><button id="upd-token-x">Remove</button></div>
           <div class="sect">Instant replay</div>
           <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
             <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span><span data-v="custom">Custom</span></div></div>
