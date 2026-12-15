@@ -743,8 +743,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #lib-grid:not(.lv) { gap: 16px 14px; }
 #lib-grid:not(.lv) .clip { background: transparent; border-color: transparent; border-radius: 12px; overflow: visible; }
 #lib-grid:not(.lv) .clip .th { aspect-ratio: 1 / 1; border-radius: 12px; }
-#lib-grid:not(.lv) .clip:hover { box-shadow: none; border-color: transparent; }
-#lib-grid:not(.lv) .clip:hover .th { box-shadow: 0 0 0 2px var(--accent); }
+#lib-grid:not(.lv) .clip:hover { box-shadow: none; border-color: var(--accent); background: rgba(61,191,178,.07); }
 #lib-grid:not(.lv) .clip .nm { margin: 6px 2px 0; height: auto; -webkit-line-clamp: 1; }
 #lib-grid:not(.lv) .clip .mt { padding: 0 2px 2px; }
 #lib-grid:not(.lv) .clip.sel { background: #1f2b2a; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -849,3 +848,10 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #tabs .tab.sel::before { left: -8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--bg) 8px); }
 #tabs .tab.sel::after { right: -8px; background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--bg) 8px); }
 #tabs .tab.sel .pg { bottom: 0; }
+
+/* grid cards: one outline around the whole card (thumbnail + title + info) for hover and selection */
+#lib-grid:not(.lv) .clip { padding: 5px; }
+#lib-grid:not(.lv) .clip .th { border-radius: 8px; }
+#lib-grid:not(.lv) .clip .nm { margin: 7px 3px 0; }
+#lib-grid:not(.lv) .clip .mt { padding: 0 3px 3px; }
+#lib-grid:not(.lv) .clip.sel, #lib-grid:not(.lv) .clip.sel:hover { background: #1f2b2a; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
