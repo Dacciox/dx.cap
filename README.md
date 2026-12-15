@@ -96,6 +96,8 @@ npm run build     # portable exe in src-tauri/target/release/
 
 Tests: `cd src-tauri && cargo test` (add `-- --include-ignored` for end-to-end runs with a real `ffmpeg` on PATH).
 
+**Download from a link:** the **+** button (or Ctrl+V with a link copied) fetches a video or its audio with [yt-dlp](https://github.com/yt-dlp/yt-dlp) into your library folder. yt-dlp is downloaded next to the app on first use and kept up to date. Only for content you have the right to save; DRM-protected services are not supported.
+
 Built with [Tauri 2](https://tauri.app) and a plain HTML/JS front end. Fonts: Monda and Azeret Mono (SIL Open Font License, see `src/fonts/`). Bundles a GPL build of [FFmpeg](https://ffmpeg.org) from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds).
 
 ## Instant replay (experimental)
