@@ -487,6 +487,9 @@ fn main() {
         })
         // Closing the editor quits unless replay is staying in the tray (a toast window could otherwise keep the app alive).
         .on_window_event(|window, event| {
+            if viewer::is_viewer(window.label()) {
+                viewer::track(window, event);
+            }
             if let tauri::WindowEvent::Destroyed = event {
                 let app = window.app_handle();
                 let cfg = app.state::<replay::Replay>().config();
