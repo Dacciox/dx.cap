@@ -76,7 +76,18 @@ const AUDIO_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff)$/i;
 // Text files open in the built-in text editor (one window per file).
 const TEXT_VIEW_RE = /\.(txt|md|log|srt|csv|json|ini|cfg|conf|ya?ml|toml|xml|nfo|bat|cmd|ps1|sh|py|js|css|html?)$/i;
 const VIEW_RE = /\.(png|jpe?g|webp|bmp|gif|avif|mp4|mov|mkv|webm|avi|m4v|ts|mts|m2ts|flv|wmv|3gp)$/i;
+// When each file was last opened (for sorting by "Recently opened").
+let libOpened = {};
+try { libOpened = JSON.parse(localStorage.getItem("libOpened") || "{}"); } catch {}
+function markOpened(paths) {
+  const now = Date.now();
+  for (const p of paths) libOpened[p] = now;
+  const keys = Object.keys(libOpened);
+  if (keys.length > 2000) for (const k of keys.sort((a, b) => libOpened[a] - libOpened[b]).slice(0, keys.length - 2000)) delete libOpened[k];
+  try { localStorage.setItem("libOpened", JSON.stringify(libOpened)); } catch {}
+}
 const openDefault = (paths) => {
+  markOpened(paths);
   const audio = paths.filter((p) => AUDIO_RE.test(p));
   if (audio.length) invoke("open_viewer", { paths: audio });
   else {
@@ -110,6 +121,7 @@ async function pickFile() {
 let clipSeq = 0;
 // Open files as tabs (videos into the clip editor, images into the screenshot editor); the first one is shown.
 async function openMany(paths) {
+  markOpened(paths);
   const songs = paths.filter((p) => AUDIO_RE.test(p));
   if (songs.length) invoke("open_viewer", { paths: songs });
   let first = null;
@@ -1781,7 +1793,7 @@ async function chooseLibFolder() {
 async function refreshLibrary() {
   const has = !!lib.root;
   $("library").classList.toggle("has-folder", has);
-  for (const id of ["lib-search", "lib-open", "lib-size-wrap", "lib-live", "lib-sort", "lib-dir"]) $(id).hidden = !has;
+  for (const id of ["lib-search", "lib-open", "lib-size-wrap", "lib-live", "vw-wrap", "lib-dir", "lib-view"]) $(id).hidden = !has;
   $("lib-pick").textContent = has ? "Change folder…" : "Choose folder…";
   $("lib-path").textContent = lib.root;
   $("lib-path").title = lib.root;
@@ -1817,37 +1829,90 @@ function renderFolderSelect() {
   sel.value = subs.includes(cur) ? cur : "*";
 }
 
-// ---- sorting (like a file browser): Date / Name / Type / Size / Folder, either way round
+// ---- sorting (like a file browser): Date / Recently opened / Name / Type / Size / Folder, either way round; plus optional grouping
 lib.sort = localStorage.getItem("libSort") || "date";
 lib.desc = localStorage.getItem("libDesc") !== "0"; // newest / biggest first by default
+lib.group = localStorage.getItem("libGroup") || "date"; // none | date | folder | type | tag
+lib.view = localStorage.getItem("libView") || "grid";
+lib.shut = new Set(); // collapsed group titles
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const SORT_LABEL = { date: "Date", opened: "Recently opened", name: "Name", type: "Type", size: "Size", folder: "Folder" };
+const KIND_LABEL = { video: "Videos", image: "Screenshots", audio: "Audio", doc: "Documents" };
+const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
+function dateBucket(ms) {
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(new Date()) - day(new Date(ms))) / 86400000);
+  return diff <= 0 ? [0, "Today"] : diff < 7 ? [1, "This week"] : diff < 31 ? [2, "This month"] : [3, "Older"];
+}
+// [rank, title] of the group a file falls in (rank orders the groups)
+function groupOf(e) {
+  switch (lib.group) {
+    case "date": return dateBucket(e.mtime);
+    case "folder": return [e.folder ? 0 : 1, e.folder || "Top folder"];
+    case "type": return [["video", "image", "audio", "doc"].indexOf(e.kind), KIND_LABEL[e.kind] || "Other"];
+    case "tag": { const t = specialTag(e); return [t ? 0 : 1, t || "Untagged"]; }
+    default: return [0, ""];
+  }
+}
 function sortLibrary() {
   const dir = lib.desc ? -1 : 1;
   const typeKey = (e) => `${e.kind}\u0000${extOf(e.path)}`;
   const cmp = {
     date: (a, b) => a.mtime - b.mtime,
+    opened: (a, b) => (libOpened[a.path] || 0) - (libOpened[b.path] || 0),
     name: (a, b) => collator.compare(a.name, b.name),
     type: (a, b) => collator.compare(typeKey(a), typeKey(b)),
     size: (a, b) => a.size_bytes - b.size_bytes,
     folder: (a, b) => collator.compare(a.folder, b.folder),
   }[lib.sort] || ((a, b) => a.mtime - b.mtime);
+  const flip = lib.group === "date" && lib.sort === "date" && !lib.desc ? -1 : 1; // oldest-first also turns the date groups around
+  const g = new Map();
+  if (lib.group !== "none") for (const e of lib.shown) g.set(e, groupOf(e));
   // Ties fall back to newest first so the order is stable.
-  lib.shown.sort((a, b) => dir * cmp(a, b) || b.mtime - a.mtime || collator.compare(a.name, b.name));
-  $("lib-sort").value = lib.sort;
+  lib.shown.sort((a, b) => {
+    if (lib.group !== "none") {
+      const ga = g.get(a), gb = g.get(b);
+      const r = flip * (ga[0] - gb[0]) || (lib.group === "folder" || lib.group === "tag" ? collator.compare(ga[1], gb[1]) : 0);
+      if (r) return r;
+    }
+    return dir * cmp(a, b) || b.mtime - a.mtime || collator.compare(a.name, b.name);
+  });
+  lib.groups = new Map();
+  if (lib.group !== "none") for (const e of lib.shown) { const t = g.get(e)[1]; lib.groups.set(t, (lib.groups.get(t) || 0) + 1); }
+  lib.groupOf = g;
   $("lib-dir").textContent = lib.desc ? "↓" : "↑";
   $("lib-dir").title = lib.desc ? "Descending (click for ascending)" : "Ascending (click for descending)";
+  syncViewUI();
 }
-$("lib-sort").onchange = (e) => {
-  lib.sort = e.target.value;
-  // Name and type read naturally A→Z, the rest biggest/newest first.
-  lib.desc = !["name", "type", "folder"].includes(lib.sort);
-  localStorage.setItem("libSort", lib.sort);
-  localStorage.setItem("libDesc", lib.desc ? "1" : "0");
+function syncViewUI() {
+  const sub = $("lib-folder").hidden ? "*" : $("lib-folder").value;
+  const parts = [];
+  if (sub !== "*") parts.push(sub || "Top folder");
+  parts.push((lib.group === "none" ? "Ungrouped" : "By " + lib.group) + " · " + SORT_LABEL[lib.sort]);
+  $("vw-sum").textContent = parts.join(" · ");
+  $("vw-btn").classList.toggle("mod", sub !== "*" || lib.group !== "date" || lib.sort !== "date");
+  for (const b of $("vp-group").children) b.classList.toggle("on", b.dataset.v === lib.group);
+  for (const b of $("vp-sort").children) b.classList.toggle("on", b.dataset.v === lib.sort);
+  for (const b of $("lib-view").children) b.classList.toggle("on", b.dataset.v === lib.view);
+  $("lib-grid").classList.toggle("lv", lib.view === "list");
+}
+const saveView = () => { localStorage.setItem("libSort", lib.sort); localStorage.setItem("libDesc", lib.desc ? "1" : "0"); localStorage.setItem("libGroup", lib.group); localStorage.setItem("libView", lib.view); };
+const setSort = (s) => { lib.sort = s; lib.desc = !["name", "type", "folder"].includes(s); }; // name and type read naturally A→Z, the rest biggest/newest first
+$("vp-sort").onclick = (e) => { const v = e.target.dataset?.v; if (!v) return; setSort(v); saveView(); filterLibrary(); };
+$("vp-group").onclick = (e) => { const v = e.target.dataset?.v; if (!v) return; lib.group = v; lib.shut.clear(); saveView(); filterLibrary(); };
+$("vp-reset").onclick = () => {
+  setSort("date"); lib.group = "date"; lib.shut.clear(); saveView();
+  localStorage.setItem("libSub", "*");
+  $("lib-folder").value = "*";
   filterLibrary();
 };
+$("lib-view").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.dataset.v === lib.view) return; lib.view = b.dataset.v; saveView(); filterLibrary(); };
+$("vw-btn").onclick = (e) => { e.stopPropagation(); $("vw-pop").hidden = !$("vw-pop").hidden; };
+document.addEventListener("mousedown", (e) => { if (!e.target.closest("#vw-wrap")) $("vw-pop").hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("vw-pop").hidden) { $("vw-pop").hidden = true; e.stopPropagation(); } }, true);
 $("lib-dir").onclick = () => {
   lib.desc = !lib.desc;
-  localStorage.setItem("libDesc", lib.desc ? "1" : "0");
+  saveView();
   filterLibrary();
 };
 
@@ -1877,6 +1942,7 @@ function filterLibrary() {
   grid.innerHTML = "";
   grid.scrollTop = 0;
   lib.rendered = 0;
+  lib.lastG = null;
   lib.queue = [];
   if (!lib.shown.length) {
     grid.innerHTML = `<div class="lib-msg">${lib.all.length ? "Nothing matches." : "No clips in this folder yet."}</div>`;
@@ -1898,26 +1964,51 @@ function renderMoreClips() {
   const grid = $("lib-grid");
   $("lib-more")?.remove();
   const frag = document.createDocumentFragment();
+  const list = lib.view === "list";
+  if (list && !lib.rendered) {
+    const hr = document.createElement("div");
+    hr.className = "lib-head-row";
+    hr.innerHTML = "<span></span><span>Name</span><span>Tag</span><span>Length</span><span>Size</span><span>Date</span>";
+    frag.appendChild(hr);
+  }
   for (const e of lib.shown.slice(lib.rendered, lib.rendered + LIB_PAGE)) {
+    const grp = lib.group === "none" ? "" : lib.groupOf.get(e)[1];
+    if (lib.group !== "none" && grp !== lib.lastG) {
+      lib.lastG = grp;
+      const hd = document.createElement("div");
+      hd.className = "lib-sec" + (lib.shut.has(grp) ? " shut" : "");
+      hd.innerHTML = `<span class="car">▾</span><b>${escapeHtml(grp)}</b><span class="n num">${lib.groups.get(grp)}</span>`;
+      hd.onclick = () => {
+        const shut = !lib.shut.has(grp);
+        shut ? lib.shut.add(grp) : lib.shut.delete(grp);
+        hd.classList.toggle("shut", shut);
+        for (const el of $("lib-grid").querySelectorAll(".clip")) if (el.dataset.g === grp) el.classList.toggle("gshut", shut);
+      };
+      frag.appendChild(hd);
+    }
     const c = document.createElement("div");
+    if (grp) { c.dataset.g = grp; if (lib.shut.has(grp)) c.classList.add("gshut"); }
     const isShot = e.kind === "image";
-    c.className = e.name.startsWith("Replay ") ? "clip rp" : "clip";
+    c.className = (e.name.startsWith("Replay ") ? "clip rp" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
     c.title = e.path;
     c.dataset.path = e.path;
     c.dataset.key = `${e.path}|${e.mtime}`;
     c.dataset.kind = e.kind;
     const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : (e.kind === "doc" && TEXTY_RE.test(e.path)) ? '<pre class="tx"></pre>' : e.kind === "doc" ? `<div class="ph doc"><b>${escapeHtml(extOf(e.path))}</b>${ICON_DOC}</div>` : "";
-    const special = /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
+    const special = specialTag(e);
     // Recordings and exports carry their teal marker alone (obviously videos); everything else gets a tag coloured by type.
     const tag = special ? `<span class="rp-tag">${special}</span>`
       : e.kind === "video" ? '<span class="rp-tag t t-video">VIDEO</span>'
       : isShot ? '<span class="rp-tag t t-image">SHOT</span>'
       : e.kind === "audio" ? '<span class="rp-tag t t-audio">AUDIO</span>'
       : e.kind === "doc" ? `<span class="rp-tag t t-doc">${escapeHtml(extOf(e.path))}</span>` : "";
-    c.innerHTML = `<div class="th">${ph}<img alt="" /><span class="d num"></span>${tag}</div>
+    const dateTxt = fmtDate(e.mtime), sizeTxt = fmtMb(e.size_bytes / 1e6);
+    c.innerHTML = list
+      ? `<div class="th">${ph}<img alt="" /></div><div class="nm">${escapeHtml(e.name)}</div><div class="tg">${tag}</div><span class="d num"></span><span class="sz num">${sizeTxt}</span><span class="dt num">${dateTxt}</span>`
+      : `<div class="th">${ph}<img alt="" /><span class="d num"></span>${tag}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
-      <div class="mt"><span class="num">${fmtDate(e.mtime)}</span><span>·</span><span class="num">${fmtMb(e.size_bytes / 1e6)}</span>${
-        e.folder ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
+      <div class="mt">${lib.group === "date" ? "" : `<span class="num">${dateTxt}</span><span>·</span>`}<span class="num">${sizeTxt}</span>${
+        e.folder && lib.group !== "folder" ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
     if (lib.sel.has(e.path)) c.classList.add("sel");
     c.onclick = (ev) => {
       if (ev.target.closest("input")) return;
