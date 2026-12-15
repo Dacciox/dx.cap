@@ -2184,6 +2184,12 @@ const rp = { cfg: null, draft: null, status: null, listening: false };
 
 const fmtLen = (s) => (s >= 60 ? `${s / 60} min` : `${s}s`);
 const fmtBuf = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+// The recorder reports the buffer in 2 s segments every ~2 s; show it moving in 1 s steps by adding the seconds since the last report.
+const bufShown = () => {
+  const { cfg, status: st } = rp;
+  const extra = Math.min(1, Math.floor((Date.now() - (rp.statusAt || 0)) / 1000));
+  return Math.min(cfg.length_secs, st.buffered + extra);
+};
 
 function renderReplay() {
   const { cfg, status: st } = rp;
@@ -2194,7 +2200,7 @@ function renderReplay() {
   const names = { off: "off", waiting: "waiting for a game", recording: "recording", saving: "saving…", blocked: "paused: capture blocked" };
   $("rp-state").textContent = "· " + (names[state] ?? state);
   let sub = "";
-  if (state === "recording") sub = `buffer ${fmtBuf(st.buffered)} / ${fmtBuf(cfg.length_secs)}`;
+  if (state === "recording") sub = `buffer ${fmtBuf(bufShown())} / ${fmtBuf(cfg.length_secs)}`;
   else if (state === "waiting") sub = "Start a fullscreen or borderless game and it begins recording on its own.";
   else if (state === "blocked") sub = st.message;
   else if (state === "off") sub = "Turn on to keep the last " + fmtLen(cfg.length_secs) + " of your game ready to save.";
@@ -2212,6 +2218,7 @@ async function initReplay() {
   const info = await invoke("replay_get");
   rp.cfg = info.config;
   rp.status = info.status;
+  rp.statusAt = Date.now();
   // New installs save replays into the clip library folder.
   if (!rp.cfg.folder && lib.root) {
     rp.cfg.folder = lib.root;
@@ -2221,7 +2228,8 @@ async function initReplay() {
 }
 initReplay();
 
-listen("replay-status", ({ payload }) => { rp.status = payload; renderReplay(); });
+listen("replay-status", ({ payload }) => { rp.status = payload; rp.statusAt = Date.now(); renderReplay(); });
+setInterval(() => { if (rp.cfg && rp.status?.state === "recording") renderReplay(); }, 1000);
 listen("replay-saved", () => { if (lib.root) refreshLibrary(); });
 
 $("rp-toggle").onchange = (e) => {
