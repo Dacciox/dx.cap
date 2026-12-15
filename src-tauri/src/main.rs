@@ -7,6 +7,7 @@ mod library;
 mod record;
 mod replay;
 mod shell;
+mod updater;
 mod viewer;
 
 use ffmpeg::{Job, Plan, Probe, Runner};
@@ -469,6 +470,7 @@ fn main() {
         .manage(Runner::default())
         .manage(replay::Replay::default())
         .setup(|app| {
+            std::thread::spawn(updater::cleanup);
             build_tray(app)?;
             let handle = app.handle().clone();
             let cfg = replay::load_config(&handle);
@@ -506,7 +508,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set])
+        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {

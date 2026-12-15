@@ -2350,7 +2350,45 @@ window.addEventListener("keydown", (e) => {
   finishKey([...mods, key].join("+"));
 }, true);
 
-window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; }).catch(() => {});
+window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; $("upd-ver").textContent = `v${v}`; }).catch(() => {});
+
+// ------------------------------------------------------------ updates
+const upd = { busy: false };
+const autoUpdate = () => localStorage.getItem("autoUpdate") !== "0";
+$("upd-auto").checked = autoUpdate();
+$("upd-auto").onchange = (e) => localStorage.setItem("autoUpdate", e.target.checked ? "1" : "0");
+async function checkForUpdate(manual) {
+  if (upd.busy) return;
+  upd.busy = true;
+  const note = $("upd-note");
+  if (manual) { $("upd-check").disabled = true; note.textContent = "Checking…"; }
+  try {
+    const info = await invoke("update_check");
+    if (!info.available) {
+      if (manual) note.textContent = `You're on the latest version (v${info.current})`;
+      return;
+    }
+    if (manual) note.textContent = `v${info.latest} is available`;
+    else if (localStorage.getItem("skipUpdate") === info.latest) return;
+    const notes = (info.notes || "").replace(/\s+/g, " ").trim();
+    $("confirm-yes").classList.add("ok");
+    const yes = await askConfirm(`dx.cap v${info.latest} is available`, `You have v${info.current}. dx.cap will download it, restart and open again.${notes ? " " + notes.slice(0, 160) : ""}`, "Update and restart");
+    $("confirm-yes").classList.remove("ok");
+    if (!yes) { if (!manual) localStorage.setItem("skipUpdate", info.latest); return; }
+    localStorage.removeItem("skipUpdate");
+    note.textContent = "Downloading the update…";
+    $("upd-check").disabled = true;
+    await invoke("update_install", { url: info.url });
+  } catch (err) {
+    if (manual) note.textContent = `Update failed: ${err}`;
+    else console.warn("update check failed", err);
+  } finally {
+    upd.busy = false;
+    $("upd-check").disabled = false;
+  }
+}
+$("upd-check").onclick = () => checkForUpdate(true);
+if (autoUpdate()) setTimeout(() => checkForUpdate(false), 4000);
 
 // ------------------------------------------------------------ screenshot / recording keys (rows live in the settings dialog)
 const cap = { cfg: null, draft: null, key: null };

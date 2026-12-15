@@ -343,6 +343,7 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #confirm .row { display: flex; justify-content: flex-end; gap: 8px; }
 #confirm button { background: var(--bg); }
 #confirm button.primary { background: var(--danger); border-color: var(--danger); color: #fff; }
+#confirm button.primary.ok { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
 /* ---------------------------------------------------------------- screenshot editor */
 #shot-ed { position: fixed; inset: 48px 0 0 0; z-index: 1000; background: var(--bg); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; padding: 10px 14px 14px; }
