@@ -1727,6 +1727,23 @@ $("ctx-toggle").onchange = async (e) => {
 };
 renderCtxMenu();
 
+const AUTO_NOTE = "Starts minimized in the tray, without opening the window";
+async function renderAutostart(st) {
+  st ??= await invoke("autostart_status");
+  $("auto-menu").hidden = !st.supported;
+  $("auto-toggle").checked = st.enabled;
+  $("auto-note").textContent = st.stale ? "The startup entry points to an old location of this app. Switch it off and on to update it." : AUTO_NOTE;
+}
+$("auto-toggle").onchange = async (e) => {
+  try {
+    renderAutostart(await invoke("set_autostart", { enable: e.target.checked }));
+  } catch (err) {
+    $("auto-note").textContent = String(err);
+    e.target.checked = !e.target.checked;
+  }
+};
+renderAutostart();
+
 // ------------------------------------------------------------ clip library (start screen)
 const lib = {
   thumbs: new Map(), // "path|mtime" -> { url, duration }
