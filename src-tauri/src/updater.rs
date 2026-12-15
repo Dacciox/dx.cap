@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::AppHandle;
 
-const API: &str = "https://api.github.com/repos/Dacciox/clip-trimmer/releases/latest";
-const DOWNLOAD_PREFIX: &str = "https://github.com/Dacciox/clip-trimmer/releases/download/";
+// Releases are read from this repo. While the source repo is private it is a public, releases-only mirror
+// (the build workflow copies each release there); once the source goes public this can point at it instead.
+const RELEASES_REPO: &str = "Dacciox/clip-trimmer-releases";
+const API: &str = "https://api.github.com/repos/Dacciox/clip-trimmer-releases/releases/latest";
+const DOWNLOAD_PREFIX: &str = "https://github.com/Dacciox/clip-trimmer-releases/releases/download/";
 
 #[derive(Serialize)]
 pub struct UpdateInfo {
@@ -62,12 +65,12 @@ fn powershell(_script: &str) -> Result<String, String> {
 pub async fn update_check() -> Result<UpdateInfo, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let script = format!(
-            "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
+            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
              $r=Invoke-RestMethod -Uri '{API}' -Headers @{{'User-Agent'='dxcap-updater'}} -TimeoutSec 15; \
              $a=$r.assets | Where-Object {{ $_.name -like '*portable-win64.zip' }} | Select-Object -First 1; \
              @{{tag=$r.tag_name;url=$a.browser_download_url;notes=$r.body}} | ConvertTo-Json -Compress"
         );
-        let out = powershell(&script).map_err(|e| format!("Could not reach GitHub ({e})"))?;
+        let out = powershell(&script).map_err(|e| format!("Could not reach {RELEASES_REPO} on GitHub ({e})"))?;
         let v: serde_json::Value = serde_json::from_str(&out).map_err(|_| "Unexpected reply from GitHub".to_string())?;
         let latest = v["tag"].as_str().unwrap_or("").trim_start_matches('v').to_string();
         let url = v["url"].as_str().unwrap_or("").to_string();
@@ -123,7 +126,7 @@ pub async fn update_install(app: AppHandle, url: String) -> Result<(), String> {
         let zip = work2.join("update.zip");
         let out = work2.join("out");
         powershell(&format!(
-            "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
+            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
              Invoke-WebRequest -Uri '{url}' -OutFile '{}' -Headers @{{'User-Agent'='dxcap-updater'}}; \
              Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
             zip.display(),
