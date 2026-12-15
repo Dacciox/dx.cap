@@ -2361,6 +2361,28 @@ const upd = { busy: false };
 const autoUpdate = () => localStorage.getItem("autoUpdate") !== "0";
 $("upd-auto").checked = autoUpdate();
 $("upd-auto").onchange = (e) => localStorage.setItem("autoUpdate", e.target.checked ? "1" : "0");
+// Progress card while an update downloads and installs (the app otherwise looks frozen).
+function updProgress(p) {
+  const ov = $("upd-ov"), fill = $("upd-fill"), txt = $("upd-ptxt");
+  ov.hidden = false;
+  ov.classList.remove("err");
+  $("upd-close").hidden = true;
+  const mb = (n) => (n / 1048576).toFixed(1);
+  if (p.stage === "download") {
+    const f = p.total ? Math.min(1, p.done / p.total) : 0;
+    ov.classList.toggle("ind", !p.total);
+    fill.style.width = (p.total ? Math.round(f * 100) : 100) + "%";
+    $("upd-ptitle").textContent = "Downloading the update";
+    txt.textContent = p.total ? `${mb(p.done)} of ${mb(p.total)} MB · ${Math.round(f * 100)}%` : `${mb(p.done)} MB`;
+  } else {
+    ov.classList.add("ind");
+    fill.style.width = "100%";
+    $("upd-ptitle").textContent = p.stage === "install" ? "Installing the update" : "Restarting dx.cap";
+    txt.textContent = p.stage === "install" ? "Unpacking and replacing the files…" : "Back in a moment";
+  }
+}
+$("upd-close").onclick = () => ($("upd-ov").hidden = true);
+window.__TAURI__.event.listen("update-progress", ({ payload }) => updProgress(payload));
 async function checkForUpdate(manual) {
   if (upd.busy) return;
   upd.busy = true;
@@ -2382,9 +2404,17 @@ async function checkForUpdate(manual) {
     localStorage.removeItem("skipUpdate");
     note.textContent = "Downloading the update…";
     $("upd-check").disabled = true;
-    await invoke("update_install", { url: info.url });
+    updProgress({ stage: "download", done: 0, total: info.size || 0 });
+    await invoke("update_install", { url: info.url, size: info.size || 0 });
   } catch (err) {
-    if (manual) note.textContent = `Update failed: ${err}`;
+    if (!$("upd-ov").hidden) { // failed while the progress card was up: say so on the card
+      $("upd-ov").classList.remove("ind");
+      $("upd-ov").classList.add("err");
+      $("upd-ptitle").textContent = "Update failed";
+      $("upd-ptxt").textContent = String(err);
+      $("upd-close").hidden = false;
+      note.textContent = `Update failed: ${err}`;
+    } else if (manual) note.textContent = `Update failed: ${err}`;
     else console.warn("update check failed", err);
   } finally {
     upd.busy = false;

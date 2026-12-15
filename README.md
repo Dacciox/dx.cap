@@ -14,7 +14,7 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 - **Region recording** of any screen area with desktop audio.
 - **Instant replay**: a background buffer you save with a hotkey, game-only video and audio, lives in the tray.
 - **Explorer integration**: "Open with" and "Edit with dx.cap" in the right-click menu.
-- **In-app updates**: checks for a new release on start (can be turned off in Settings), then downloads, installs and restarts.
+- **In-app updates**: checks for a new release on start (can be turned off in Settings), then downloads (with a progress bar), installs and restarts.
 
 Windows only. Details below.
 
