@@ -36,6 +36,7 @@ const state = {
   order: [], // tab order: { uid, kind: "clip" | "shot", key | ref }
   clips: [], // every opened clip; the working copy of the selected one lives in this object
   cur: -1,
+  queue: [], // clips waiting for the running export to finish, in click order
   exporting: false, // the export queue is running (the editor stays usable meanwhile)
 };
 
@@ -1005,9 +1006,8 @@ function setStatus(kind, opts = {}) {
   link2.onclick = opts.onLink2 ?? null;
   $("details").hidden = true;
   if (kind === "idle") {
-    const n = state.clips.length;
     $("stage").textContent = state.probe
-      ? n > 1 ? `Ready · ${n} clips export one after another` : multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
+      ? multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
       : "";
     $("outname").hidden = !state.probe || !planOk;
   }
@@ -1039,17 +1039,22 @@ function setEst(text) {
 function renderExportBtn() {
   const b = $("export-btn");
   if (b.classList.contains("done") && !state.exporting) return;
-  const n = state.clips.length;
-  if (state.exporting) {
+  // Every tab exports on its own, one at a time: while one runs, the other tabs can queue theirs (and unqueue again).
+  const cur = state.clips[state.cur];
+  const qi = state.queue.indexOf(cur);
+  if (state.exporting && cur === runClip) {
     b.classList.remove("done");
     b.classList.add("cancel");
     b.innerHTML = "Cancel";
     b.disabled = false;
-  } else if (n > 1) {
-    const k = pending().length;
+  } else if (state.exporting && qi >= 0) {
+    b.classList.add("cancel");
+    b.innerHTML = `Unqueue<small>queued #${qi + 1}</small>`;
+    b.disabled = false;
+  } else if (state.exporting) {
     b.classList.remove("cancel");
-    b.innerHTML = `Export all<small>${k ? `${k} clip${k === 1 ? "" : "s"}` : "all exported"}</small>`;
-    b.disabled = state.busy || !k;
+    b.innerHTML = "Queue";
+    b.disabled = !cur || !planOk || !state.probe;
   } else {
     b.classList.remove("cancel");
     b.innerHTML = "Export";
@@ -1065,6 +1070,21 @@ function setBusy(b) {
 }
 
 // Fraction of the clip being exported; drives the bar and the clip's thumbnail.
+// Windows taskbar progress: the update beats an export, which beats a link download.
+let tbLast = "";
+function refreshTaskbar() {
+  let status = "none", pct = 0;
+  if (upd.installing) { status = upd.pct >= 0 ? "normal" : "indeterminate"; pct = Math.max(0, upd.pct || 0); }
+  else if (state.exporting && runClip) { status = "normal"; pct = runClip.prog || 0; }
+  else {
+    const cur = dl.jobs.find((j) => j.state === "run");
+    if (cur) { const p = cur.phase === "download" && cur.pct >= 0 ? cur.pct : -1; status = p >= 0 ? "normal" : "indeterminate"; pct = Math.max(0, p); }
+  }
+  const key = status + ":" + Math.round(pct * 100);
+  if (key === tbLast) return;
+  tbLast = key;
+  try { window.__TAURI__.window.getCurrentWindow().setProgressBar({ status, progress: Math.round(pct * 100) }).catch(() => {}); } catch {}
+}
 let runInfo = null; // { name, done, total }
 let runClip = null;
 listen("progress", ({ payload }) => {
@@ -1079,6 +1099,7 @@ listen("progress", ({ payload }) => {
   const elapsed = (Date.now() - exportStart) / 1000;
   if (pct > 0.03 && elapsed > 2) eta = `~${fmtShort((elapsed / pct) * (1 - pct))} left`;
   runClip.prog = pct;
+  refreshTaskbar();
   const pg = document.querySelector(`.tab[data-uid="c${runClip.id}"] .pg`);
   if (pg) setBar(pg, pct);
   if (runInfo.total > 1) {
@@ -1095,13 +1116,12 @@ function runSegs(frac) {
   return segs;
 }
 
-// Exports every clip that isn't done yet, one after another. `only` = just that clip.
-async function doExport(only = -1) {
-  if (state.exporting || !state.probe) return;
-  saveCurrent();
-  const single = state.clips.length === 1;
-  if (single && !planOk) return;
-  if (only >= 0) state.clips.forEach((c, i) => i !== only && c.status === "ready" && (c.hold = true));
+// Exports the clip of the current tab (each tab exports on its own).
+async function doExport(queued) {
+  if (state.exporting) return;
+  if (!queued && (!state.probe || !planOk)) return;
+  if (!queued) saveCurrent();
+  const single = true;
   video.pause();
   state.exporting = true;
   runInfo = { done: 0, total: 0, errs: new Set() };
@@ -1109,12 +1129,11 @@ async function doExport(only = -1) {
   renderClipList();
   const outs = [], failed = [];
   let cancelled = false;
-  const next = () => single
-    ? (runInfo.done === 0 ? state.clips[0] : undefined)
-    : state.clips.find((c) => !c.hold && (c.status === "ready" || (c.status === "error" && !c.tried)));
+  const cur = queued || state.clips[state.cur];
+  const next = () => (runInfo.done === 0 ? cur : undefined);
   try {
     for (let c; (c = next()); ) {
-      runInfo.total = single ? 1 : runInfo.done + state.clips.filter((x) => !x.hold && (x.status === "ready" || (x.status === "error" && !x.tried))).length;
+      runInfo.total = 1;
       c.tried = true;
       runInfo.name = c.name = fileName(c.path);
       runClip = c;
@@ -1158,6 +1177,7 @@ async function doExport(only = -1) {
   } finally {
     state.exporting = false;
     runClip = null;
+    refreshTaskbar();
     state.clips.forEach((c) => { delete c.tried; delete c.hold; });
     renderClipList();
     renderExportBtn();
@@ -1168,6 +1188,19 @@ async function doExport(only = -1) {
     pendingPreview = null;
     if (state.probe === probe) usePreview(remux);
   }
+  runNextQueued();
+}
+// Starts the next queued tab's export (queued tabs that were closed or already exported are skipped).
+function runNextQueued() {
+  while (state.queue.length) {
+    const c = state.queue.shift();
+    if (!state.clips.includes(c) || c.status === "running" || c.status === "done") continue;
+    renderClipList();
+    doExport(c);
+    return;
+  }
+  renderClipList();
+  renderExportBtn();
 }
 
 // Move the original to the Recycle Bin; the clip then points at the exported file.
@@ -1341,7 +1374,16 @@ async function takeSnapshot() {
 }
 $("snap-btn").onclick = takeSnapshot;
 
-$("export-btn").onclick = () => (state.exporting ? invoke("cancel") : doExport());
+$("export-btn").onclick = () => {
+  if (!state.exporting) return doExport();
+  const cur = state.clips[state.cur];
+  if (cur === runClip) return invoke("cancel");
+  const qi = state.queue.indexOf(cur);
+  if (qi >= 0) state.queue.splice(qi, 1);
+  else if (cur && planOk && state.probe) { saveCurrent(); state.queue.push(cur); }
+  renderExportBtn();
+  renderClipList();
+};
 function setInfoHidden(h) {
   $("player-wrap").classList.toggle("info-hidden", h);
   localStorage.setItem("infoHidden", h ? "1" : "");
@@ -1412,12 +1454,12 @@ function clipDot(c) {
   if (c.status === "running") return "run";
   if (c.status === "done") return "ok";
   if (c.status === "error") return "err";
-  return state.exporting ? "wait" : "ready";
+  return state.queue.includes(c) ? "wait" : "ready";
 }
 function clipTip(c) {
   const n = c.cuts.length, size = c.targetMb === "" ? "Original" : `${c.targetMb} MB`;
   const st = c.status === "running" ? `exporting ${Math.floor((c.prog || 0) * 100)}%`
-    : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : state.exporting ? "waiting" : "ready";
+    : c.status === "done" ? `exported ${fmtMb(c.result.size / 1e6)}` : c.status === "error" ? "failed" : state.queue.includes(c) ? `queued #${state.queue.indexOf(c) + 1}` : "ready";
   return `${c.path}\n${n} cut${n === 1 ? "" : "s"} · ${size} · ${st}`;
 }
 const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
@@ -1448,8 +1490,8 @@ function renderTabs() {
         <span class="dot ${clipDot(c)}"></span><button class="x" title="Close">✕</button>
         <div class="pg" style="width:${c.status === "running" ? (c.prog || 0) * 100 : 0}%"></div>`;
       const img = el.querySelector("img");
-      const setThumb = (u) => { img.onload = () => img.classList.add("ok"); img.src = u; };
-      if (c.thumb) setThumb(c.thumb);
+      const setThumb = (u, instant) => { img.onload = () => img.classList.add("ok"); if (instant) img.classList.add("ok"); img.decoding = "sync"; img.src = u; };
+      if (c.thumb) setThumb(c.thumb, true); // already loaded once: show it at once, no fade (the row is rebuilt on every tab switch)
       else if (c.thumb === null) {
         c.thumb = "";
         invoke("thumbnail", { path: c.path }).then((t) => {
@@ -1473,9 +1515,8 @@ function renderTabs() {
     el.oncontextmenu = (ev) => {
       ev.preventDefault();
       if (c) {
-        const idx = state.clips.indexOf(c);
         showCtx(ev.clientX, ev.clientY, [
-          { label: "Export only this clip", off: state.exporting, run: () => { showEntry(e); doExport(idx); } },
+          { label: "Export", off: state.exporting, run: () => { showEntry(e); doExport(); } },
           { label: "Export it again", off: c.status !== "done", run: () => { c.status = "ready"; renderTabs(); renderExportBtn(); } },
           "sep",
           { label: "Show in folder", run: () => revealItemInDir(c.path) },
@@ -1518,8 +1559,7 @@ function renderClipFoot() {
   const n = state.clips.length, shots = state.order.filter((e) => e.kind === "shot").length;
   const done = state.clips.filter((c) => c.status === "done").length;
   const parts = [];
-  if (state.exporting) parts.push(`${done} of ${n} done`);
-  else if (n > 1) parts.push(done === n ? `${n} clips · all exported` : done ? `${n} clips · ${n - done} to export` : `${n} clips · all ready`);
+  if (n > 1) parts.push(done === n ? `${n} clips · all exported` : done ? `${n} clips · ${n - done} to export` : `${n} clips · all ready`);
   if (shots) parts.push(`${shots} screenshot${shots === 1 ? "" : "s"}`);
   $("tab-sum").textContent = parts.join(" · ");
 }
@@ -1575,7 +1615,7 @@ $("tab-lib").onclick = showLibrary;
   $("wmin").onclick = () => win.minimize();
   $("wmax").onclick = () => win.toggleMaximize();
   $("wclose").onclick = () => win.close();
-  $("tabs").addEventListener("dblclick", (e) => { if (e.target.id === "tabs" || e.target.classList.contains("grow")) win.toggleMaximize(); });
+  $("tabs").addEventListener("dblclick", (e) => { if (e.target.id === "tabs" || e.target.classList.contains("grow") || e.target.id === "tab-sum") win.toggleMaximize(); });
 }
 
 // Screenshot editor events keep the tab row in step.
@@ -1598,20 +1638,10 @@ window.addEventListener("shot-closed", (e) => {
   afterRemove(at, e.detail.wasActive);
 });
 
-$("apply-all").onclick = () => {
-  saveCurrent();
-  for (const c of state.clips) {
-    if (c.targetMb === state.targetMb) continue;
-    c.targetMb = state.targetMb;
-    if (c.status === "done") c.status = "ready";
-  }
-  renderClipList();
-  renderExportBtn();
-};
-
 function removeClip(i) {
   const c = state.clips[i];
   if (!c || c.status === "running") return;
+  state.queue = state.queue.filter((x) => x !== c);
   const e = entryOfClip(c), pos = state.order.indexOf(e);
   const wasActive = e.uid === activeUid();
   state.order.splice(pos, 1);
@@ -2588,7 +2618,7 @@ window.addEventListener("keydown", (e) => {
 window.__TAURI__.app?.getVersion().then((v) => { $("ver").textContent = `v${v}`; $("upd-ver").textContent = `v${v}`; }).catch(() => {});
 
 // ------------------------------------------------------------ updates
-const upd = { busy: false };
+const upd = { busy: false, pct: -1 };
 const autoUpdate = () => localStorage.getItem("autoUpdate") !== "0";
 $("upd-auto").checked = autoUpdate();
 $("upd-auto").onchange = (e) => localStorage.setItem("autoUpdate", e.target.checked ? "1" : "0");
@@ -2603,6 +2633,8 @@ const updUi = (title, sub, pct, err) => {
 $("upd-prog-x").onclick = () => { $("upd-prog").hidden = true; };
 listen("update-progress", ({ payload: p }) => {
   if (!upd.installing) return;
+  upd.pct = p.phase === "download" ? p.pct : -1;
+  refreshTaskbar();
   if (p.phase === "download") updUi("Updating dx.cap", p.pct >= 0 ? `Downloading… ${Math.round(p.pct * 100)}%` : "Downloading…", p.pct);
   else if (p.phase === "installing") updUi("Updating dx.cap", "Installing…", -1);
   else updUi("Updating dx.cap", "Restarting…", -1);
@@ -2624,11 +2656,14 @@ async function promptUpdate(info, manual) {
     note.textContent = "Downloading the update…";
     $("upd-check").disabled = true;
     upd.installing = true;
+    upd.pct = 0;
+    refreshTaskbar();
     updUi("Updating dx.cap", "Downloading… 0%", 0);
     try {
       await invoke("update_install", { url: info.url, size: info.size || 0 });
     } catch (err) {
       upd.installing = false;
+      refreshTaskbar();
       updUi("Update failed", String(err), 0, true);
       note.textContent = `Update failed: ${err}`;
     }
@@ -2927,4 +2962,4 @@ function updateDlChip() {
   } else line?.remove();
 }
 $("dl-chip").onclick = showLibrary;
-setInterval(updateDlChip, 1000);
+setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);

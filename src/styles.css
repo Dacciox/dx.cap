@@ -743,8 +743,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #lib-grid:not(.lv) { gap: 16px 14px; }
 #lib-grid:not(.lv) .clip { background: transparent; border-color: transparent; border-radius: 12px; overflow: visible; }
 #lib-grid:not(.lv) .clip .th { aspect-ratio: 1 / 1; border-radius: 12px; }
-#lib-grid:not(.lv) .clip:hover { box-shadow: none; border-color: transparent; }
-#lib-grid:not(.lv) .clip:hover .th { box-shadow: 0 0 0 2px var(--accent); }
+#lib-grid:not(.lv) .clip:hover { box-shadow: none; border-color: var(--accent); background: rgba(61,191,178,.07); }
 #lib-grid:not(.lv) .clip .nm { margin: 6px 2px 0; height: auto; -webkit-line-clamp: 1; }
 #lib-grid:not(.lv) .clip .mt { padding: 0 2px 2px; }
 #lib-grid:not(.lv) .clip.sel { background: #1f2b2a; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -838,3 +837,43 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #tabs .tab-arrow:disabled { opacity: .3; }
 #tabs .hint { min-width: 0; flex: 0 100 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tabs .tab-plus, #tabs .wc { flex: none; }
+
+/* tab row: darker strip, the active tab is the page colour and flows into the page (no line) */
+#tabs { background: #111112; border-bottom: 0; }
+#tabs .tab { background: transparent; border-color: transparent; }
+#tabs .tab:hover:not(.sel) { background: #1a1a1b; }
+#tabs .tab.lib:not(.sel) { background: transparent; }
+#tabs .tab.sel { background: var(--bg); border: 0; border-top: 2px solid var(--accent); height: 36px; margin-bottom: 0; box-shadow: none; overflow: visible; }
+#tabs .tab.sel::before, #tabs .tab.sel::after { content: ""; position: absolute; bottom: 0; width: 8px; height: 8px; pointer-events: none; }
+#tabs .tab.sel::before { left: -8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--bg) 8px); }
+#tabs .tab.sel::after { right: -8px; background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--bg) 8px); }
+#tabs .tab.sel .pg { bottom: 0; }
+
+/* grid cards: one outline around the whole card (thumbnail + title + info) for hover and selection */
+#lib-grid:not(.lv) .clip { padding: 5px; }
+#lib-grid:not(.lv) .clip .th { border-radius: 8px; }
+#lib-grid:not(.lv) .clip .nm { margin: 7px 3px 0; }
+#lib-grid:not(.lv) .clip .mt { padding: 0 3px 3px; }
+#lib-grid:not(.lv) .clip.sel, #lib-grid:not(.lv) .clip.sel:hover { background: #1f2b2a; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* always keep a drag gap before the window buttons, however many tabs are open (the tab list scrolls instead) */
+#tabs .grow { flex: 1 0 48px; align-self: stretch; }
+#tabs .hint { align-self: stretch; display: flex; align-items: center; margin-bottom: 0; }
+
+/* narrow window: degrade gracefully */
+#est { flex-wrap: wrap; row-gap: 8px; }
+#est-spec { white-space: nowrap; }
+#outbox { flex: 0 1 auto; overflow: hidden; }
+#out-name { flex: 0 1 240px; width: auto; }
+#out-ext { flex: none; }
+#replay #rp-save { white-space: nowrap; }
+@media (max-width: 900px) {
+  #replay #rp-sub, #replay .rp-chip { display: none; }
+  #replay .rp-hk-wrap { font-size: 0; }
+  #replay .rp-hk-wrap .kbd { font-size: 11px; }
+  #outname > .dim { display: none; }
+}
+
+.tab .pg { height: 3px; border-radius: 0 2px 2px 0; }
+#dl-chip { flex: none; white-space: nowrap; }
+.tab .dot.wait { background: #7aa7ff; }
