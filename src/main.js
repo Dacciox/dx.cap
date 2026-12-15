@@ -1491,8 +1491,27 @@ function renderTabs() {
     list.appendChild(el);
   }
   list.querySelector(".tab.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  updateTabArrows();
   renderClipFoot();
 }
+// Many tabs: they shrink, then the row scrolls (mouse wheel, or the arrows that appear when it overflows).
+function updateTabArrows() {
+  const list = $("tab-list");
+  const over = list.scrollWidth > list.clientWidth + 1;
+  $("tab-l").hidden = $("tab-r").hidden = !over;
+  $("tab-l").disabled = list.scrollLeft <= 0;
+  $("tab-r").disabled = list.scrollLeft + list.clientWidth >= list.scrollWidth - 1;
+}
+$("tab-list").addEventListener("wheel", (e) => {
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if ($("tab-list").scrollWidth <= $("tab-list").clientWidth) return;
+  e.preventDefault();
+  $("tab-list").scrollLeft += d;
+}, { passive: false });
+$("tab-list").addEventListener("scroll", updateTabArrows);
+$("tab-l").onclick = () => $("tab-list").scrollBy({ left: -240, behavior: "smooth" });
+$("tab-r").onclick = () => $("tab-list").scrollBy({ left: 240, behavior: "smooth" });
+new ResizeObserver(updateTabArrows).observe($("tab-list"));
 const renderClipList = renderTabs;
 
 function renderClipFoot() {
@@ -2710,7 +2729,7 @@ $("tab-open").onclick = (e) => {
 };
 $("pm-file").onclick = () => { closeMenus(); pickFile(); };
 $("pm-link").onclick = () => openDl("");
-document.addEventListener("mousedown", (e) => { if (!e.target.closest("#plus-menu, #dl-pop, #tab-open")) closeMenus(); });
+document.addEventListener("mousedown", (e) => { if (!e.target.closest("#plus-menu, #dl-pop, #tab-open")) closeMenus(); }, true); // capture: the tab bar's drag region swallows the event otherwise
 $("dl-cancel").onclick = closeMenus;
 
 async function openDl(url) {
