@@ -828,3 +828,4 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #dl-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 #tab-lib { position: relative; }
 #tab-lib .dlline { position: absolute; left: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, #24887e, #8ef0e4); }
+#dl-url, #dl-url:focus { border: 0 !important; box-shadow: none !important; outline: 0 !important; background: transparent !important; padding: 0 !important; height: auto !important; }
