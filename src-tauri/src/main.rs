@@ -10,6 +10,7 @@ mod shell;
 mod updater;
 mod textfile;
 mod viewer;
+mod winstate;
 
 use ffmpeg::{Job, Plan, Probe, Runner};
 use serde::Serialize;
@@ -361,7 +362,9 @@ fn show_main(app: &AppHandle) {
         viewer::raise(&w);
     } else if let Some(cfg) = app.config().app.windows.first() {
         if let Ok(b) = tauri::WebviewWindowBuilder::from_config(app, cfg) {
-            let _ = b.build();
+            if let Ok(w) = b.build() {
+                winstate::restore(app, &w);
+            }
         }
     }
 }
@@ -486,6 +489,9 @@ fn main() {
             let cfg = replay::load_config(&handle);
             replay::apply(&handle, cfg);
             capture::init(&handle);
+            if let Some(w) = handle.get_webview_window("main") {
+                winstate::restore(&handle, &w);
+            }
             // Started straight into a viewer ("Open with"): the editor window stays out of the way.
             if let Some(path) = shell::view_arg(&std::env::args().collect::<Vec<_>>()) {
                 if let Some(w) = handle.get_webview_window("main") {
@@ -499,6 +505,8 @@ fn main() {
         .on_window_event(|window, event| {
             if viewer::is_viewer(window.label()) {
                 viewer::track(window, event);
+            } else if window.label() == "main" {
+                winstate::track(window, event);
             }
             if let tauri::WindowEvent::Destroyed = event {
                 let app = window.app_handle();
