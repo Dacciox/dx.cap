@@ -13,6 +13,7 @@
     ["line", "Line (L)", ico('<path d="M5 19L19 5"/>'), "Drag a line, hold Shift for straight"],
     ["pen", "Pen (P)", ico('<path d="M4 20c4-1 5-6 8-8s5 2 8-3"/>'), "Draw freely"],
     ["step", "Step number (N)", ico('<circle cx="12" cy="12" r="9"/><path d="M10.5 9.5L12.5 8v8"/>'), "Click to drop 1, 2, 3…"],
+    ["text", "Text (T)", ico('<path d="M5 7V5h14v2M12 5v14M9 19h6"/>'), "Click where the text goes, type, Enter to place it (Shift+Enter: new line, Esc: cancel)"],
     ["blur", "Pixelate (B)", ico('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M4 14h16M9 4v16M14 4v16" stroke-opacity=".5"/>'), "Drag over what you want to hide"],
   ];
   const COLORS = ["#ed4245", "#f5c542", "#3dbfb2", "#ffffff", "#111111"];
@@ -30,6 +31,7 @@
   }
 
   function setTool(k) {
+    closeText(true);
     S.tool = k;
     S.crop = null;
     for (const b of $("se-tools").children) b.classList.toggle("active", b.dataset.t === k);
@@ -57,6 +59,46 @@
     c.moveTo(o.x2, o.y2);
     c.lineTo(o.x2 - len * Math.cos(ang + 0.45), o.y2 - len * Math.sin(ang + 0.45));
     c.stroke();
+  }
+  const textSize = (w) => (10 + w * 3.5) * Math.max(1, S.base.width / 1400);
+  // ---- text tool: a small box over the picture where you type; it is drawn into the picture when you place it
+  let te = null;
+  function closeText(commit) {
+    if (!te) return;
+    const { ta, x, y, color, w } = te;
+    te = null;
+    const text = ta.value.replace(/\s+$/, "");
+    ta.remove();
+    if (commit && text.trim() && S) { pushUndo(); S.objs.push({ k: "text", x1: x, y1: y, text, color, w }); draw(); }
+  }
+  function openText(x, y) {
+    closeText(true);
+    const fs = textSize(S.width), ta = document.createElement("textarea");
+    ta.className = "se-text";
+    ta.spellcheck = false;
+    ta.rows = 1;
+    const place = () => {
+      const px = fs * S.scale;
+      Object.assign(ta.style, { left: S.px + x * S.scale - 4 + "px", top: S.py + y * S.scale - 3 + "px", font: `700 ${px}px "Monda", "Segoe UI", sans-serif`, lineHeight: "1.25", color: S.color });
+      ctx.save();
+      ctx.font = `700 ${fs}px "Monda", "Segoe UI", sans-serif`;
+      const wd = Math.max(...ta.value.split("\n").map((l) => ctx.measureText(l || " ").width));
+      ctx.restore();
+      ta.style.width = Math.max(80, wd * S.scale + px) + "px";
+      ta.style.height = "0px";
+      ta.style.height = ta.scrollHeight + "px";
+    };
+    ta.oninput = place;
+    ta.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") { e.preventDefault(); closeText(false); }
+      else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); closeText(true); }
+    };
+    ta.onblur = () => closeText(true);
+    stage.appendChild(ta);
+    te = { ta, x, y, color: S.color, w: S.width };
+    place();
+    requestAnimationFrame(() => ta.focus());
   }
   function drawObj(c, o) {
     c.save();
@@ -87,6 +129,16 @@
         c.font = `700 ${r * 1.2}px "Azeret Mono", Consolas, monospace`;
         c.textAlign = "center"; c.textBaseline = "middle";
         c.fillText(String(o.n), o.x1, o.y1 + r * 0.06);
+        break;
+      }
+      case "text": {
+        const fs = textSize(o.w);
+        c.font = `700 ${fs}px "Monda", "Segoe UI", sans-serif`;
+        c.textAlign = "left"; c.textBaseline = "top";
+        c.lineJoin = "round";
+        c.strokeStyle = o.color === "#111111" ? "rgba(255,255,255,.6)" : "rgba(0,0,0,.45)"; // keeps it readable on any picture
+        c.lineWidth = fs * 0.14;
+        o.text.split("\n").forEach((ln, i) => { c.strokeText(ln, o.x1, o.y1 + i * fs * 1.25); c.fillText(ln, o.x1, o.y1 + i * fs * 1.25); });
         break;
       }
       case "blur": {
@@ -129,6 +181,7 @@
   }
   function applyZoom() {
     if (!S) return;
+    closeText(true);
     if (S.fit) { // fit-to-screen: centred
       const v = view();
       S.scale = fitScale();
@@ -258,6 +311,7 @@
     const [x, y] = pos(e), h = cropHit(x, y);
     cv.style.cursor = !h ? "crosshair" : h.mode === "move" ? "move" : CURSORS[`${h.hx},${h.hy}`];
   });
+  cv.addEventListener("mousedown", (e) => { if (S?.tool === "text") e.preventDefault(); }); // keep the focus for the text box that opens
   cv.addEventListener("pointerdown", (e) => {
     if (!S || e.button !== 0) return;
     cv.setPointerCapture(e.pointerId);
@@ -270,6 +324,7 @@
       $("se-cropbar").hidden = true;
       return;
     }
+    if (S.tool === "text") { openText(x, y); return; }
     if (S.tool === "step") {
       pushUndo();
       S.objs.push({ k: "step", x1: x, y1: y, color: S.color, w: S.width, n: S.objs.filter((o) => o.k === "step").length + 1 });
@@ -392,6 +447,7 @@
     return (t.thumb = c.toDataURL("image/jpeg", 0.7));
   }
   function activate(t) {
+    closeText(true);
     S = t;
     $("se-name").textContent = fileOf(t.path);
     root.hidden = false;
@@ -441,6 +497,7 @@
   $("se-crop-no").onclick = () => { S.crop = null; $("se-cropbar").hidden = true; draw(); };
   document.addEventListener("keydown", (e) => {
     if (!S || root.hidden) return;
+    if (e.target.closest?.("textarea.se-text")) return; // typing in the text box
     e.stopPropagation();
     if (e.code === "Space") return;
     const k = e.key.toLowerCase();
@@ -457,7 +514,7 @@
     else if ((e.ctrlKey || e.metaKey) && k === "c") { e.preventDefault(); copy(); }
     else if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); save(e.shiftKey); }
     else if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-      const t = { c: "crop", r: "rect", o: "ellipse", a: "arrow", l: "line", p: "pen", n: "step", b: "blur" }[k];
+      const t = { c: "crop", r: "rect", o: "ellipse", a: "arrow", l: "line", p: "pen", n: "step", b: "blur", t: "text" }[k];
       if (t) setTool(t);
     }
   }, true);

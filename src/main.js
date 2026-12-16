@@ -1738,6 +1738,7 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------ drag & drop
 getCurrentWebview().onDragDropEvent((ev) => {
   const t = ev.payload.type;
+  if (ownDrag) { app.classList.remove("dragover"); return; } // a drag that started in our own library: only Explorer etc. may receive it
   if (t === "enter" || t === "over") app.classList.add("dragover");
   else app.classList.remove("dragover");
   if (t === "drop" && ev.payload.paths?.length) addClips(ev.payload.paths);
@@ -2114,7 +2115,7 @@ function renderMoreClips() {
       eb.innerHTML = ICON_EDIT + "Edit";
       eb.onclick = (ev) => { ev.stopPropagation(); openMany([c.dataset.path]); };
       eb.ondblclick = (ev) => ev.stopPropagation();
-      c.querySelector(".th").appendChild(eb);
+      (list ? c : c.querySelector(".th")).appendChild(eb); // list view: at the right end of the row
     }
     c.oncontextmenu = (ev) => {
       ev.preventDefault();
@@ -2184,10 +2185,13 @@ function selectClip(card, ev) {
 }
 // Dragging from a card drags the file out (all selected files when the card is selected) into Explorer or any other app: a copy.
 // Dragging from empty space between the cards draws the selection box.
+let ownDrag = false;
 async function dragOutFiles(card) {
   const p = card.dataset.path;
   if (!lib.sel.has(p)) { lib.sel = new Set([p]); lastSel = p; paintSel(); }
+  ownDrag = true; // dropping our own files back on the app must not open them
   try { await invoke("drag_out", { paths: [...lib.sel] }); } catch (err) { console.warn("drag_out", err); }
+  setTimeout(() => { ownDrag = false; app.classList.remove("dragover"); }, 400); // the drop event can land just after the drag call returns
   marqueeMoved = false;
 }
 // Drag across empty space to select cards (a marquee); Shift/Ctrl at the start keeps the current selection.
@@ -2588,6 +2592,12 @@ $("rp-settings").onclick = async () => {
 };
 const closeDlg = () => { capStop(); if (rp.listening) invoke("replay_capture_key", { on: false }); rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
 $("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
+// Clicking the blurred backdrop closes Settings like Cancel (press and release both on the backdrop, so a text-selection drag that ends outside doesn't).
+{
+  let downOnBackdrop = false;
+  $("rp-dlg").addEventListener("mousedown", (e) => { downOnBackdrop = e.target === $("rp-dlg"); });
+  $("rp-dlg").addEventListener("click", (e) => { if (downOnBackdrop && e.target === $("rp-dlg")) closeDlg(); downOnBackdrop = false; });
+}
 $("rp-folder-pick").onclick = async () => {
   const dir = await open({ directory: true, multiple: false, defaultPath: rp.draft.folder || lib.root || undefined });
   if (dir) { rp.draft.folder = dir; syncDialog(); }
