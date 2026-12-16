@@ -263,7 +263,7 @@ function applyClip(c) {
   $("t-dur").textContent = fmt(p.duration);
   $("preview-note").hidden = true;
   app.classList.remove("empty");
-  if (!state.exporting) setStatus("idle");
+  applyClipStatus();
   renderPresets();
   renderTimeline();
   syncAudioOpts();
@@ -311,7 +311,7 @@ async function usePreview(remux) {
     if (state.probe === probe) $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
   } finally {
     setBusy(false);
-    if (!state.exporting && $("status").classList.contains("busy")) setStatus("idle");
+    if ($("status").classList.contains("busy")) applyClipStatus();
   }
 }
 
@@ -1007,10 +1007,22 @@ function setStatus(kind, opts = {}) {
   $("details").hidden = true;
   if (kind === "idle") {
     $("stage").textContent = state.probe
-      ? multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
+      ? state.queue.includes(state.clips[state.cur]) ? `Queued · #${state.queue.indexOf(state.clips[state.cur]) + 1} in line`
+      : multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
       : "";
     $("outname").hidden = !state.probe || !planOk;
   }
+}
+
+// The status panel belongs to the tab on screen: a running export shows its progress only on its own tab.
+function clipStatus(c, kind, opts = {}) {
+  c.view = kind === "busy" ? { kind, opts } : null;
+  if (state.clips[state.cur] === c) setStatus(kind, opts);
+}
+function applyClipStatus() {
+  const c = state.clips[state.cur];
+  if (c?.view) setStatus(c.view.kind, c.view.opts);
+  else setStatus("idle");
 }
 
 // The progress bar is split in one piece per clip when several are exported.
@@ -1103,11 +1115,11 @@ listen("progress", ({ payload }) => {
   const pg = document.querySelector(`.tab[data-uid="c${runClip.id}"] .pg`);
   if (pg) setBar(pg, pct);
   if (runInfo.total > 1) {
-    setStatus("busy", {
+    clipStatus(runClip, "busy", {
       stage: `Exporting ${runClip.name} · ${payload.stage}`, eta, pct, fill: 0,
       count: `${runInfo.done + 1} of ${runInfo.total}`, segs: runSegs(pct),
     });
-  } else setStatus("busy", { stage: payload.stage, eta, pct, fill: pct });
+  } else clipStatus(runClip, "busy", { stage: payload.stage, eta, pct, fill: pct });
 });
 
 function runSegs(frac) {
@@ -1143,7 +1155,7 @@ async function doExport(queued) {
       renderClipList();
       exportStart = Date.now();
       const multiRun = runInfo.total > 1;
-      setStatus("busy", multiRun
+      clipStatus(c, "busy", multiRun
         ? { stage: `Starting ${c.name}…`, count: `${runInfo.done + 1} of ${runInfo.total}`, segs: runSegs(0) }
         : { stage: "Starting…", pct: 0, fill: 0 });
       try {
@@ -1182,7 +1194,7 @@ async function doExport(queued) {
     renderClipList();
     renderExportBtn();
   }
-  summarize(outs, failed, cancelled, single);
+  summarize(outs, failed, cancelled, single, cur);
   if (pendingPreview) {
     const { probe, remux } = pendingPreview;
     pendingPreview = null;
@@ -1234,12 +1246,13 @@ async function recycleOriginal(c, out) {
   return " · original in Recycle Bin";
 }
 
-function summarize(outs, failed, cancelled, single) {
+function summarize(outs, failed, cancelled, single, clip) {
+  const setStatus = (k, o) => (clip ? clipStatus(clip, k, o) : window.setStatus(k, o)); // only touches the panel when that tab is on screen
   const total = outs.length + failed.length;
   const segs = state.clips.length > 1 && total > 1 ? [...outs.map(() => ({ s: "ok" })), ...failed.map(() => ({ s: "err" }))] : null;
   if (cancelled) {
     setStatus("idle");
-    $("stage").textContent = outs.length ? `Cancelled · ${outs.length} clip${outs.length === 1 ? "" : "s"} already exported` : "Cancelled";
+    if (!clip || state.clips[state.cur] === clip) $("stage").textContent = outs.length ? `Cancelled · ${outs.length} clip${outs.length === 1 ? "" : "s"} already exported` : "Cancelled";
     return;
   }
   if (!total) return setStatus("idle");
@@ -1251,10 +1264,10 @@ function summarize(outs, failed, cancelled, single) {
       link: "Details",
       onLink: (ev) => { ev.stopPropagation(); $("details").hidden = !$("details").hidden; },
     });
-    $("details").textContent = failed.map((c) => (single ? "" : `${fileName(c.path)}\n`) + c.err).join("\n\n");
+    if (!clip || state.clips[state.cur] === clip) $("details").textContent = failed.map((c) => (single ? "" : `${fileName(c.path)}\n`) + c.err).join("\n\n");
     return;
   }
-  if (total === 1) return showDone(outs[0].path, outs[0].size, outs[0].note);
+  if (total === 1) return showDone(outs[0].path, outs[0].size, outs[0].note, clip);
   const mb = outs.reduce((t, o) => t + o.size, 0) / 1e6;
   celebrate(`All ${total} clips exported`, `${fmtMb(mb)} total`, outs[outs.length - 1].path);
   setStatus("ok", {
@@ -1265,7 +1278,7 @@ function summarize(outs, failed, cancelled, single) {
       try { await invoke("copy_files_to_clipboard", { paths: outs.map((o) => o.path) }); $("status-link2").textContent = "Copied"; } catch (e) { $("status-link2").textContent = "Couldn't copy"; }
     },
   });
-  $("stage").title = outs.map((o) => o.path).join("\n");
+  if (!clip || state.clips[state.cur] === clip) $("stage").title = outs.map((o) => o.path).join("\n");
 }
 
 document.addEventListener("click", (e) => {
@@ -1291,9 +1304,9 @@ function celebrate(title, sub, path) {
 }
 
 // "✓ Saved …" line with Show in folder / Rename.
-function showDone(path, size, note) {
+function showDone(path, size, note, clip) {
   celebrate(`Saved ${fileName(path)}`, `${fmtMb(size / 1e6)}${note}`, path);
-  setStatus("ok", {
+  (clip ? (k, o) => clipStatus(clip, k, o) : setStatus)("ok", {
     stage: `✓ Saved ${fileName(path)} · ${fmtMb(size / 1e6)}${note}`,
     fill: 1,
     link: "Show in folder",
