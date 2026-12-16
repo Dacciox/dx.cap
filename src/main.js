@@ -2180,7 +2180,15 @@ function selectClip(card, ev) {
   }
   paintSel();
 }
-// Drag across cards to select them (a marquee); Shift/Ctrl at the start keeps the current selection.
+// Dragging from a card drags the file out (all selected files when the card is selected) into Explorer or any other app: a copy.
+// Dragging from empty space between the cards draws the selection box.
+async function dragOutFiles(card) {
+  const p = card.dataset.path;
+  if (!lib.sel.has(p)) { lib.sel = new Set([p]); lastSel = p; paintSel(); }
+  try { await invoke("drag_out", { paths: [...lib.sel] }); } catch (err) { console.warn("drag_out", err); }
+  marqueeMoved = false;
+}
+// Drag across empty space to select cards (a marquee); Shift/Ctrl at the start keeps the current selection.
 let marqueeMoved = false;
 $("lib-grid").addEventListener("dragstart", (e) => e.preventDefault());
 $("lib-grid").addEventListener("click", (e) => {
@@ -2218,6 +2226,7 @@ $("lib-grid").addEventListener("pointerdown", (e) => {
       if (Math.hypot(cx - e.clientX, cy - e.clientY) < 6) return;
       started = true;
       marqueeMoved = true;
+      if (card0) { up(); dragOutFiles(card0); return; } // a drag that starts on a card takes the file(s) out of the app
       lastSel = card0?.dataset.path ?? lastSel;
       timer = setInterval(() => { // scroll while the pointer is near the top or bottom edge
         const r = grid.getBoundingClientRect();
