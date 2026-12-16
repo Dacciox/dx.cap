@@ -1816,6 +1816,7 @@ async function renderCtxMenu(st) {
   st ??= await invoke("context_menu_status");
   $("ctx-menu").hidden = $("ctx-sect").hidden = !st.supported;
   $("ctx-toggle").checked = st.enabled;
+  $("defapp-row").hidden = !st.supported || !st.enabled;
   $("ctx-note").textContent = st.stale ? "The menu entry points to an old location of this app. Switch it off and on to update it." : CTX_NOTE;
 }
 $("ctx-toggle").onchange = async (e) => {
@@ -1825,6 +1826,7 @@ $("ctx-toggle").onchange = async (e) => {
     $("ctx-note").textContent = String(err);
   }
 };
+$("defapp-open").onclick = () => invoke("open_default_apps").catch((err) => { $("ctx-note").textContent = String(err); });
 renderCtxMenu();
 
 const AUTO_NOTE = "Starts minimized in the tray, without opening the window";

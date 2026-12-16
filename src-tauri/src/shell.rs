@@ -131,6 +131,40 @@ mod imp {
         }
     }
 
+    /// Runs once after updating from a version that used one shared icon: if the right-click entries are
+    /// on but the per-type file types are missing, write them without the user switching the toggle off and on.
+    pub fn migrate() {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let on = hkcu.open_subkey(format!(r"{}\command", key_path("mp4"))).is_ok();
+        let migrated = hkcu.open_subkey(format!(r"Software\Classes\{}\DefaultIcon", progid("video"))).is_ok();
+        if on && !migrated {
+            let _ = set(true);
+        }
+    }
+
+    /// Opens Windows' Default apps page for dx.cap. Windows does not let a program change the user's
+    /// default app itself (it is protected), so this is the one click that applies the per-type icons.
+    pub fn open_default_apps() -> Result<(), String> {
+        use std::os::windows::ffi::OsStrExt;
+        let w = |s: &str| std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+        let url = w("ms-settings:defaultapps?registeredAppUser=dx.cap");
+        let verb = w("open");
+        let rc = unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            )
+        } as isize;
+        if rc <= 32 {
+            return Err("Couldn't open Windows Settings. Open Settings > Apps > Default apps and search for dx.cap.".into());
+        }
+        Ok(())
+    }
+
     pub fn set(enable: bool) -> Result<(), String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let exe = exe()?;
@@ -276,9 +310,13 @@ mod imp {
     pub fn set(_enable: bool) -> Result<(), String> {
         Err("Only available on Windows.".into())
     }
+    pub fn migrate() {}
+    pub fn open_default_apps() -> Result<(), String> {
+        Err("Only available on Windows.".into())
+    }
 }
 
-pub use imp::{set, status};
+pub use imp::{migrate, open_default_apps, set, status};
 
 /// The file after `--view` (opened in a built-in viewer instead of the editor).
 pub fn view_arg(args: &[String]) -> Option<String> {
