@@ -877,3 +877,6 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 .tab .pg { height: 3px; border-radius: 0 2px 2px 0; }
 #dl-chip { flex: none; white-space: nowrap; }
 .tab .dot.wait { background: #7aa7ff; }
+/* no white flash around the tab that just lost selection: its border colour used to fade from the text colour to transparent */
+#tabs .tab { transition: background-color .18s var(--ease), color .18s, transform .18s var(--ease), box-shadow .2s; }
+#tabs .tab.sel { border: 0 solid transparent; border-top: 2px solid var(--accent); }
