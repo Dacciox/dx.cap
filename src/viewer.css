@@ -62,7 +62,56 @@ html, body { background: var(--bg); }
 #coverside .ct { font-weight: 700; font-size: 15px; line-height: 1.25; word-break: break-word; }
 #coverside .ca { color: var(--muted); font-size: 12.5px; word-break: break-word; }
 #cover { width: 100%; aspect-ratio: 1; height: auto; border-radius: 10px; border: 1px solid var(--line); overflow: hidden; background: #161618; flex: none; }
-#viz { width: 100%; height: 100%; display: block; }
+#cover { position: relative; }
+#viz, #vfx, #vgl, #vbc { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#vfx { pointer-events: none; }
+#vgl, #vbc { opacity: 0; }
+#vglow { position: absolute; inset: -20%; pointer-events: none; opacity: 0; mix-blend-mode: screen; }
+#aamb { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 0; }
+#audtop, #wavewrap, #audbar { position: relative; z-index: 1; }
+#vgear { position: absolute; right: 8px; top: 8px; width: 30px; height: 28px; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.12); color: var(--muted); border-radius: 8px; padding: 0; opacity: 0; transform: translateY(-4px); transition: opacity .18s, transform .18s, background-color .15s, color .15s; z-index: 4; }
+#vgear svg { width: 16px; height: 16px; }
+#cover:hover #vgear, #vgear.on, #vgear:focus-visible { opacity: 1; transform: none; }
+#vgear:hover, #vgear.on { background: rgba(0,0,0,.8); color: var(--text); }
+#vgear.on { color: var(--accent); border-color: rgba(61,191,178,.5); }
+#vpop { position: absolute; z-index: 20; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 14px 36px rgba(0,0,0,.6); animation: avpop .18s ease; font-size: 12.5px; }
+@keyframes avpop { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+#vpop::-webkit-scrollbar { width: 8px; }
+#vpop::-webkit-scrollbar-thumb { background: #3a3a3d; border-radius: 4px; }
+.av-ph { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.av-ph b { font-size: 13.5px; }
+.av-x { width: 24px; height: 24px; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; border-radius: 6px; padding: 0; }
+.av-x:hover { background: #2a2a2c; color: var(--text); }
+.av-ps { padding: 2px 12px 10px; border-top: 1px solid #313133; }
+.av-ps:first-of-type { border-top: 0; }
+#vpop h4 { margin: 10px 0 6px; font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+#vpop h4.av-sub { margin-top: 12px; }
+.av-row { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 2px; color: #c9c9cc; }
+.av-ticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: -4px; padding: 0 1px; }
+.av-slider { width: 100%; }
+.av-seg { display: flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; background: var(--bg); }
+.av-seg button { border: 0; height: 26px; padding: 0 6px; flex: 1; background: transparent; color: var(--muted); border-radius: 6px; font-size: 12px; }
+.av-seg button:hover { color: var(--text); }
+.av-seg button.on { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.av-sw8 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 4px; }
+.av-sw8 button { height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 10.5px; padding: 4px 4px 3px; display: flex; flex-direction: column; justify-content: space-between; align-items: stretch; text-align: left; }
+.av-sw8 button i { display: block; height: 14px; border-radius: 5px; }
+.av-sw8 button[data-c=custom] { grid-column: span 2; }
+.av-sw8 button:hover { border-color: #5d5d63; color: var(--text); }
+.av-sw8 button.on { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 1px var(--accent) inset; }
+.av-cust { display: flex; gap: 8px; margin: 4px 0 6px; }
+.av-cust label { flex: 1; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.av-cust input { width: 100%; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.av-sel { width: 100%; height: 30px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12px; }
+.av-note { color: var(--muted); font-size: 11.5px; padding: 4px 0; }
+.av-tg { display: flex; align-items: flex-start; gap: 9px; padding: 5px 0; cursor: pointer; border-radius: 6px; }
+.av-tg input { display: none; }
+.av-tg .av-sw { flex: none; width: 30px; height: 18px; border-radius: 9px; background: #3a3a3d; position: relative; transition: background-color .18s; margin-top: 1px; }
+.av-tg .av-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .2s; }
+.av-tg input:checked + .av-sw { background: var(--accent); }
+.av-tg input:checked + .av-sw::after { transform: translateX(12px); background: var(--on-accent); }
+.av-tg b { display: block; font-weight: 500; color: var(--text); }
+.av-tg small { display: block; color: var(--muted); font-size: 11.5px; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .tag { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; }
 #splitter { cursor: col-resize; position: relative; touch-action: none; }
@@ -137,7 +186,7 @@ html, body { background: var(--bg); }
 #vwrap:fullscreen #vbar { bottom: 14px; background: rgba(18, 18, 19, .9); }
 #vwrap:fullscreen #vseek { bottom: 52px; }
 #vwrap.idle:fullscreen #vseek, #vwrap.idle:fullscreen #vbar { opacity: 0; pointer-events: none; }
-#vwrap.idle:fullscreen { cursor: none; }
+#vwrap.idle:fullscreen, #vwrap.idle:fullscreen * { cursor: none; } /* children set their own cursor (pointer on the picture), so it has to be forced on all of them */
 
 /* ---- own title bar (window has no native frame): logo, title, always-on-top pin, min / max / close */
 #titlebar { height: 36px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 0 0 12px; background: #161617; border-bottom: 1px solid #2c2c2f; font-size: 12.5px; color: var(--muted); }

@@ -229,7 +229,6 @@ const audio = (() => {
   let tracks = [], ti = 0, folder = false, sel = new Set();
   let shuf = false, rep = false, muted = false;
   const analyses = new Map(); // path -> { env, spec, bands, fps, gain } from the Rust analysis (loudness + 64-band spectrum, 25 frames/s)
-  let lvl = [], caps = [];
   const infoQ = [];
   let infoRunning = 0;
 
@@ -446,7 +445,11 @@ const audio = (() => {
     const e = curAnalysis()?.env || new Uint8Array(0);
     const dur = au.duration || cur()?.duration || 0;
     const pos = dur ? au.currentTime / dur : 0;
-    const bw = 3, step = 4, n = Math.max(1, Math.floor(w / step));
+    const W = window.AudioViz?.wave() || { style: "plain", theme: { lo: [24, 120, 112], mid: [61, 191, 178], hi: [190, 255, 247] }, rgb: (c) => `rgb(${c})` };
+    const step = 4, n = Math.max(1, Math.floor(w / step)), cw = w / n, pills = W.style === "pills", bw = pills ? cw * 0.62 : 3;
+    let played = "#3dbfb2";
+    if (pills) { const g = x.createLinearGradient(0, 0, Math.max(w * pos, 40), 0); g.addColorStop(0, W.rgb(W.theme.lo)); g.addColorStop(0.7, W.rgb(W.theme.mid)); g.addColorStop(1, W.rgb(W.theme.hi)); played = g; }
+    else played = W.rgb(W.theme.mid);
     for (let k = 0; k < n; k++) {
       let v = 0.08;
       if (e.length) {
@@ -455,37 +458,19 @@ const audio = (() => {
         for (let i = a; i < b; i++) m = Math.max(m, e[i]);
         v = Math.max(0.08, m / 255);
       }
-      const bh = Math.max(2, v * (h - 6));
-      x.fillStyle = k / n < pos ? "#3dbfb2" : "#3a3a3d";
-      x.beginPath(); x.roundRect(k * step, (h - bh) / 2, bw, bh, 1); x.fill();
+      const bh = Math.max(3, v * (h - 6)), bx = pills ? k * cw + (cw - bw) / 2 : k * step, on = (k + 0.5) / n <= pos;
+      x.fillStyle = on ? played : pills ? "rgba(255,255,255,.17)" : "#3a3a3d";
+      x.beginPath(); x.roundRect(bx, (h - bh) / 2, bw, bh, pills ? bw / 2 : 1); x.fill();
     }
     x.fillStyle = "#e8e8ea";
     x.fillRect(Math.round(pos * w) - 1, 0, 2, h);
   }
-  // Frequency spectrum: 64 log-spaced bands (40 Hz to 16 kHz) with falling peak caps.
+  // Frequency spectrum: 64 log-spaced bands (40 Hz to 16 kHz); styles, colors and reactions live in audioviz.js.
   const bandsNow = new Float32Array(64);
   function drawViz() {
-    const c = $("viz");
-    if (!c.offsetWidth) return;
-    const dpr = devicePixelRatio || 1, w = c.offsetWidth, h = c.offsetHeight;
-    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
-    const x = c.getContext("2d");
-    x.setTransform(dpr, 0, 0, dpr, 0, 0);
-    x.clearRect(0, 0, w, h);
-    const n = bandsNow.length;
-    if (lvl.length !== n) { lvl = new Array(n).fill(0); caps = new Array(n).fill(0); }
     const playing = !au.paused && !au.ended;
     if (playing) specAt(au.currentTime, bandsNow); else bandsNow.fill(0);
-    const pad = 12, gap = Math.max(1, Math.min(3, w / 160)), bw = (w - pad * 2 - gap * (n - 1)) / n, top = 14, base = h - 14;
-    for (let k = 0; k < n; k++) {
-      const target = bandsNow[k];
-      lvl[k] += (target - lvl[k]) * (target > lvl[k] ? 0.55 : 0.14);
-      caps[k] = Math.max(lvl[k], caps[k] - 0.012);
-      const bh = Math.max(2, lvl[k] * (base - top)), xx = pad + k * (bw + gap);
-      x.fillStyle = `rgba(61,191,178,${0.4 + lvl[k] * 0.6})`;
-      x.beginPath(); x.roundRect(xx, base - bh, bw, bh, Math.min(2, bw / 2)); x.fill();
-      if (caps[k] > 0.03) { x.fillStyle = "rgba(232,232,234,.75)"; x.fillRect(xx, base - caps[k] * (base - top) - 3, bw, 2); }
-    }
+    window.AudioViz?.frame(bandsNow, playing);
   }
   function tick() {
     if (current !== "audio") return;
@@ -498,7 +483,9 @@ const audio = (() => {
   (function loop() { tick(); requestAnimationFrame(loop); })();
 
   // ---- controls
+  let scrubOn = false; // dragging the seek bar: the short audible slices must not flip the play button
   function syncPlay() {
+    if (scrubOn) return;
     put("aplay", au.paused ? "play" : "pause", 18);
     root.classList.toggle("playing", !au.paused);
   }
@@ -525,11 +512,43 @@ const audio = (() => {
   $("avol").oninput = (e) => setVol(+e.target.value);
   $("amute").onclick = () => { muted = !muted; au.muted = muted; put("amute", muted ? "mute" : "vol", 17); $("amute").classList.toggle("on", muted); };
   $("alist").onclick = togglePlaylist;
-  $("wavewrap").onclick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const dur = au.duration || cur()?.duration || 0;
-    if (dur) au.currentTime = clamp((e.clientX - r.left) / r.width, 0, 1) * dur;
-  };
+  // Waveform seek bar: click or drag to scrub. While dragging a paused track you hear a short slice at the
+  // pointer (like scrubbing in the video editor); a playing track just keeps playing from where you drag.
+  {
+    const wrap = $("wavewrap");
+    let scrub = null, slice = null, lastSlice = 0;
+    const seekTo = (e) => {
+      const r = wrap.getBoundingClientRect();
+      const dur = au.duration || cur()?.duration || 0;
+      if (!dur) return;
+      au.currentTime = clamp((e.clientX - r.left) / r.width, 0, 1) * dur;
+      drawWave();
+    };
+    const blip = () => {
+      if (!scrub?.sound || au.muted || au.volume === 0) return;
+      const now = performance.now();
+      if (now - lastSlice < 90) return;
+      lastSlice = now;
+      au.play().catch(() => {});
+      clearTimeout(slice);
+      slice = setTimeout(() => au.pause(), 80);
+    };
+    wrap.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      scrub = { sound: au.paused };
+      scrubOn = scrub.sound;
+      wrap.setPointerCapture(e.pointerId);
+      seekTo(e); blip();
+    });
+    wrap.addEventListener("pointermove", (e) => { if (scrub) { seekTo(e); blip(); } });
+    const end = () => {
+      if (!scrub) return;
+      if (scrub.sound) { clearTimeout(slice); const t = au.currentTime; au.pause(); au.currentTime = t; }
+      scrub = null; scrubOn = false; syncPlay();
+    };
+    wrap.addEventListener("pointerup", end);
+    wrap.addEventListener("pointercancel", end);
+  }
 
   // ---- the divider between the cover/visualizer column and the playlist
   const top = $("audtop"), split = $("splitter");
@@ -721,7 +740,27 @@ const text = (() => {
   $("wclose").onclick = () => { text.flushDraft(); win.close(); };
   $("titlebar").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) win.toggleMaximize(); });
   if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
-  document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "t" || e.key === "T")) { e.preventDefault(); togglePin(); } });
+  document.addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.key === "t" || e.key === "T") { e.preventDefault(); togglePin(); }
+    else if (e.key === "w" || e.key === "W") { e.preventDefault(); $("wclose").click(); } // like closing a tab (text edits are kept as a draft)
+  });
+}
+
+// Global hotkeys (screenshot, region capture, replay save) must work while a viewer has the focus too.
+// The system-wide hook can miss keys when a webview is focused, so report the combo; the backend counts it once.
+{
+  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Dead", "Process"]);
+  const send = (e) => {
+    if (skip.has(e.key) || e.isComposing) return;
+    const c = e.code || "";
+    const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
+    if (!name) return;
+    const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+    invoke("hotkey_dom", { combo: [...mods, name].join("+") }).catch(() => {});
+  };
+  window.addEventListener("keydown", send, true);
+  window.addEventListener("keyup", (e) => { if (e.code === "PrintScreen") send(e); }, true); // Print Screen only reports a key-up
 }
 
 document.addEventListener("keydown", (e) => {
