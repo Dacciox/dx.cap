@@ -319,7 +319,7 @@ pub fn any_open(app: &AppHandle, except: Option<&str>) -> bool {
 }
 
 /// Show the viewer for these files. Audio and video each get one window that is reused; every image
-/// gets its own window. All of them share one taskbar button (same AppUserModelID), separate from the editor.
+/// gets its own window. Each type has its own taskbar button and icon (own AppUserModelID per type), separate from the editor.
 pub fn open(app: &AppHandle, paths: Vec<String>) {
     let Some(first) = paths.first() else { return };
     match kind_of(Path::new(first)).unwrap_or("video") {
@@ -476,19 +476,38 @@ fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
         b = b.center(); // later windows get the system's cascading position
     }
     let built = b.build();
+    // Each viewer type shows its own icon (the same one its files get in Explorer).
+    if let Ok(win) = &built {
+        if let Some(icon) = kind_icon(kind) {
+            let _ = win.set_icon(icon);
+        }
+    }
     #[cfg(windows)]
     if let Ok(win) = built {
-        // Own taskbar button: give this window its own AppUserModelID so Windows does not
-        // group it with the editor. Done on the main thread, where COM is initialised.
+        // Own taskbar button per viewer type: windows of one type (video, image, audio, text) stack
+        // together, and each type is separate from the others and from the editor. Done on the
+        // main thread, where COM is initialised.
+        let aumid = format!("dx.cap.viewer.{kind}");
         let _ = app.run_on_main_thread(move || {
             if let Ok(h) = win.hwnd() {
-                set_aumid(h.0 as isize, "dx.cap.viewer");
+                set_aumid(h.0 as isize, &aumid);
             }
             raise(&win);
         });
     }
     #[cfg(not(windows))]
     let _ = built;
+}
+
+/// The window / taskbar icon for a viewer type.
+fn kind_icon(kind: &str) -> Option<tauri::image::Image<'static>> {
+    let bytes: &[u8] = match kind {
+        "image" => include_bytes!("../assets/filetypes/image.png"),
+        "audio" => include_bytes!("../assets/filetypes/audio.png"),
+        "text" => include_bytes!("../assets/filetypes/text.png"),
+        _ => include_bytes!("../assets/filetypes/video.png"),
+    };
+    tauri::image::Image::from_bytes(bytes).ok()
 }
 
 #[cfg(windows)]
