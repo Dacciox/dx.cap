@@ -721,7 +721,11 @@ const text = (() => {
   $("wclose").onclick = () => { text.flushDraft(); win.close(); };
   $("titlebar").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) win.toggleMaximize(); });
   if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
-  document.addEventListener("keydown", (e) => { if (e.ctrlKey && (e.key === "t" || e.key === "T")) { e.preventDefault(); togglePin(); } });
+  document.addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.key === "t" || e.key === "T") { e.preventDefault(); togglePin(); }
+    else if (e.key === "w" || e.key === "W") { e.preventDefault(); $("wclose").click(); } // like closing a tab (text edits are kept as a draft)
+  });
 }
 
 document.addEventListener("keydown", (e) => {
