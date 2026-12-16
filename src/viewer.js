@@ -347,9 +347,29 @@ const audio = (() => {
     return true;
   };
 
+  // Single-file view: previous/next step through the other audio files in the same folder, like the image viewer.
+  let sibs = [];
+  function syncNav() {
+    const can = folder || sibs.length > 1;
+    $("aprev").classList.toggle("dim", !can); $("anext").classList.toggle("dim", !can);
+  }
+  async function loadSibs() {
+    const p = cur()?.path;
+    sibs = []; syncNav();
+    if (!p) return;
+    try { const l = await invoke("list_siblings", { path: p }); if (!folder && cur()?.path === p) { sibs = l; syncNav(); } } catch {}
+  }
+  function stepSingle(d) {
+    if (sibs.length < 2) return;
+    const i = sibs.indexOf(cur().path);
+    const n = sibs[(i + d + sibs.length) % sibs.length];
+    tracks = [rec(n)];
+    loadTrack(0, true);
+  }
   function setMode(f) {
     folder = f;
     root.classList.toggle("single", !f);
+    if (f) syncNav(); else loadSibs();
     $("alist").classList.toggle("on", f);
     if (f) renderQueue();
     requestAnimationFrame(() => { drawWave(); });
@@ -410,7 +430,8 @@ const audio = (() => {
 
   function next(d, auto = false) {
     if (!folder) {
-      if (auto && !rep) { au.pause(); au.currentTime = 0; }
+      if (auto) { if (!rep) { au.pause(); au.currentTime = 0; } }
+      else stepSingle(d);
       return;
     }
     let n;
