@@ -159,7 +159,6 @@ html, body { background: var(--bg); }
 #v-audio.single #coverside { height: 100%; overflow: hidden; }
 #v-audio.single #now { display: none; }
 #v-audio.single #coverside .ct { font-size: 22px; }
-#v-audio.single #ashuf { display: none; }
 #audbar .ib.dim { opacity: .35; pointer-events: none; }
 #ctxm { position: absolute; z-index: 40; min-width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
 #ctxm[hidden] { display: none; }

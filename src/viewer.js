@@ -351,7 +351,7 @@ const audio = (() => {
   let sibs = [];
   function syncNav() {
     const can = folder || sibs.length > 1;
-    $("aprev").classList.toggle("dim", !can); $("anext").classList.toggle("dim", !can);
+    $("aprev").classList.toggle("dim", !can); $("anext").classList.toggle("dim", !can); $("ashuf").classList.toggle("dim", !can);
   }
   async function loadSibs() {
     const p = cur()?.path;
@@ -362,7 +362,9 @@ const audio = (() => {
   function stepSingle(d) {
     if (sibs.length < 2) return;
     const i = sibs.indexOf(cur().path);
-    const n = sibs[(i + d + sibs.length) % sibs.length];
+    let n;
+    if (shuf && d > 0) { do { n = sibs[Math.floor(Math.random() * sibs.length)]; } while (n === cur().path); }
+    else n = sibs[(i + d + sibs.length) % sibs.length];
     tracks = [rec(n)];
     loadTrack(0, true);
   }
