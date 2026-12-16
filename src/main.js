@@ -1738,6 +1738,7 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------ drag & drop
 getCurrentWebview().onDragDropEvent((ev) => {
   const t = ev.payload.type;
+  if (ownDrag) { app.classList.remove("dragover"); return; } // a drag that started in our own library: only Explorer etc. may receive it
   if (t === "enter" || t === "over") app.classList.add("dragover");
   else app.classList.remove("dragover");
   if (t === "drop" && ev.payload.paths?.length) addClips(ev.payload.paths);
@@ -2182,10 +2183,13 @@ function selectClip(card, ev) {
 }
 // Dragging from a card drags the file out (all selected files when the card is selected) into Explorer or any other app: a copy.
 // Dragging from empty space between the cards draws the selection box.
+let ownDrag = false;
 async function dragOutFiles(card) {
   const p = card.dataset.path;
   if (!lib.sel.has(p)) { lib.sel = new Set([p]); lastSel = p; paintSel(); }
+  ownDrag = true; // dropping our own files back on the app must not open them
   try { await invoke("drag_out", { paths: [...lib.sel] }); } catch (err) { console.warn("drag_out", err); }
+  setTimeout(() => { ownDrag = false; app.classList.remove("dragover"); }, 400); // the drop event can land just after the drag call returns
   marqueeMoved = false;
 }
 // Drag across empty space to select cards (a marquee); Shift/Ctrl at the start keeps the current selection.
