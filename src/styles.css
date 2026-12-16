@@ -882,3 +882,11 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #tabs .tab.sel { border: 0 solid transparent; border-top: 2px solid var(--accent); }
 /* the selected tab's curved corners stick out 8 px: leave room inside the list so they don't count as overflow (no arrows with one tab) */
 #tab-list { padding: 0 8px; margin: 0 -4px; }
+
+/* fullscreen preview button: bottom right, same look as the info button */
+#fs-btn { top: auto; bottom: 10px; right: 10px; backdrop-filter: blur(8px); background: rgba(12,12,13,.55); border: 1px solid rgba(255,255,255,.06); border-radius: 6px; }
+#fs-btn:hover { background: rgba(12,12,13,.85); color: var(--text); }
+#player-wrap:fullscreen { border-radius: 0; border: 0; box-shadow: none; }
+#player-wrap.idle:fullscreen, #player-wrap.idle:fullscreen * { cursor: none; }
+#player-wrap.idle:fullscreen .ov-btn, #player-wrap.idle:fullscreen #ptime, #player-wrap.idle:fullscreen #file-info, #player-wrap.idle:fullscreen #notes { opacity: 0; pointer-events: none; }
+#player-wrap:fullscreen .ov-btn, #player-wrap:fullscreen #ptime, #player-wrap:fullscreen #file-info { transition: opacity .25s; }

@@ -1405,6 +1405,27 @@ setInfoHidden(!!localStorage.getItem("infoHidden"));
 $("info-hide").onclick = () => setInfoHidden(true);
 $("info-btn").onclick = () => setInfoHidden(false);
 
+// Fullscreen preview: the player area goes fullscreen; after 2.5 s without the mouse moving, the overlays and the cursor hide.
+const FS_IN = $("fs-btn").innerHTML;
+const FS_OUT = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/></svg>';
+let fsIdle = 0;
+const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : $("player-wrap").requestFullscreen()).catch(() => {});
+$("fs-btn").onclick = toggleFs;
+$("video").addEventListener("dblclick", toggleFs);
+const fsWake = () => {
+  const w = $("player-wrap");
+  w.classList.remove("idle");
+  clearTimeout(fsIdle);
+  if (document.fullscreenElement === w) fsIdle = setTimeout(() => w.classList.add("idle"), 2500);
+};
+$("player-wrap").addEventListener("mousemove", fsWake);
+document.addEventListener("fullscreenchange", () => {
+  const on = document.fullscreenElement === $("player-wrap");
+  $("fs-btn").innerHTML = on ? FS_OUT : FS_IN;
+  $("fs-btn").title = on ? "Leave fullscreen (Esc)" : "Fullscreen preview (double-click the picture, Esc to leave)";
+  fsWake();
+});
+
 
 // ------------------------------------------------------------ tabs (clips and screenshots)
 const entryOfClip = (c) => state.order.find((e) => e.kind === "clip" && e.key === c.id);
