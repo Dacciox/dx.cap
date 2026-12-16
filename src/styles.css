@@ -890,3 +890,6 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #player-wrap.idle:fullscreen, #player-wrap.idle:fullscreen * { cursor: none; }
 #player-wrap.idle:fullscreen .ov-btn, #player-wrap.idle:fullscreen #ptime, #player-wrap.idle:fullscreen #file-info, #player-wrap.idle:fullscreen #notes { opacity: 0; pointer-events: none; }
 #player-wrap:fullscreen .ov-btn, #player-wrap:fullscreen #ptime, #player-wrap:fullscreen #file-info { transition: opacity .25s; }
+
+/* image editor text tool: the box you type into */
+.se-text { position: absolute; z-index: 5; min-width: 80px; padding: 3px 4px; margin: 0; border: 1px dashed var(--accent); border-radius: 3px; background: rgba(0,0,0,.18); outline: 0; resize: none; overflow: hidden; white-space: pre; text-shadow: 0 0 2px rgba(0,0,0,.6); }
