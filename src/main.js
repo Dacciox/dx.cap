@@ -2113,7 +2113,7 @@ function renderMoreClips() {
       eb.innerHTML = ICON_EDIT + "Edit";
       eb.onclick = (ev) => { ev.stopPropagation(); openMany([c.dataset.path]); };
       eb.ondblclick = (ev) => ev.stopPropagation();
-      c.querySelector(".th").appendChild(eb);
+      (list ? c : c.querySelector(".th")).appendChild(eb); // list view: at the right end of the row
     }
     c.oncontextmenu = (ev) => {
       ev.preventDefault();
