@@ -483,9 +483,7 @@ const audio = (() => {
   (function loop() { tick(); requestAnimationFrame(loop); })();
 
   // ---- controls
-  let scrubOn = false; // dragging the seek bar: the short audible slices must not flip the play button
   function syncPlay() {
-    if (scrubOn) return;
     put("aplay", au.paused ? "play" : "pause", 18);
     root.classList.toggle("playing", !au.paused);
   }
@@ -512,11 +510,10 @@ const audio = (() => {
   $("avol").oninput = (e) => setVol(+e.target.value);
   $("amute").onclick = () => { muted = !muted; au.muted = muted; put("amute", muted ? "mute" : "vol", 17); $("amute").classList.toggle("on", muted); };
   $("alist").onclick = togglePlaylist;
-  // Waveform seek bar: click or drag to scrub. While dragging a paused track you hear a short slice at the
-  // pointer (like scrubbing in the video editor); a playing track just keeps playing from where you drag.
+  // Waveform seek bar: click or drag to seek, silently (a playing track just keeps playing from where you drag).
   {
     const wrap = $("wavewrap");
-    let scrub = null, slice = null, lastSlice = 0;
+    let drag = false;
     const seekTo = (e) => {
       const r = wrap.getBoundingClientRect();
       const dur = au.duration || cur()?.duration || 0;
@@ -524,28 +521,14 @@ const audio = (() => {
       au.currentTime = clamp((e.clientX - r.left) / r.width, 0, 1) * dur;
       drawWave();
     };
-    const blip = () => {
-      if (!scrub?.sound || au.muted || au.volume === 0) return;
-      const now = performance.now();
-      if (now - lastSlice < 90) return;
-      lastSlice = now;
-      au.play().catch(() => {});
-      clearTimeout(slice);
-      slice = setTimeout(() => au.pause(), 80);
-    };
     wrap.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
-      scrub = { sound: au.paused };
-      scrubOn = scrub.sound;
+      drag = true;
       wrap.setPointerCapture(e.pointerId);
-      seekTo(e); blip();
+      seekTo(e);
     });
-    wrap.addEventListener("pointermove", (e) => { if (scrub) { seekTo(e); blip(); } });
-    const end = () => {
-      if (!scrub) return;
-      if (scrub.sound) { clearTimeout(slice); const t = au.currentTime; au.pause(); au.currentTime = t; }
-      scrub = null; scrubOn = false; syncPlay();
-    };
+    wrap.addEventListener("pointermove", (e) => { if (drag) seekTo(e); });
+    const end = () => { drag = false; };
     wrap.addEventListener("pointerup", end);
     wrap.addEventListener("pointercancel", end);
   }
