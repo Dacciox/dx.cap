@@ -137,7 +137,7 @@ html, body { background: var(--bg); }
 #vwrap:fullscreen #vbar { bottom: 14px; background: rgba(18, 18, 19, .9); }
 #vwrap:fullscreen #vseek { bottom: 52px; }
 #vwrap.idle:fullscreen #vseek, #vwrap.idle:fullscreen #vbar { opacity: 0; pointer-events: none; }
-#vwrap.idle:fullscreen { cursor: none; }
+#vwrap.idle:fullscreen, #vwrap.idle:fullscreen * { cursor: none; } /* children set their own cursor (pointer on the picture), so it has to be forced on all of them */
 
 /* ---- own title bar (window has no native frame): logo, title, always-on-top pin, min / max / close */
 #titlebar { height: 36px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 0 0 12px; background: #161617; border-bottom: 1px solid #2c2c2f; font-size: 12.5px; color: var(--muted); }
