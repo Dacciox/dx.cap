@@ -284,6 +284,7 @@ const audio = (() => {
   function renderQueue() {
     const q = $("queue");
     q.innerHTML = '<div class="qh"><span>#</span><span>Title</span><span>Time</span></div>' + tracks.map(rowHtml).join("");
+    [...q.children].forEach((r, k) => r.style.setProperty("--i", Math.min(k, 14)));
     tracks.forEach((t, k) => { fillRow(q.children[k + 1], t); wantInfo(t); });
   }
   function markRows() {
@@ -368,8 +369,12 @@ const audio = (() => {
     tracks = [rec(n)];
     loadTrack(0, true);
   }
+  let modeSet = false, cascadeT = 0;
   function setMode(f) {
+    const was = folder, first = !modeSet;
     folder = f;
+    if (!modeSet) { modeSet = true; root.classList.add("noanim"); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("noanim"))); } // no animation for the very first layout
+    if (f && !was && !first) { root.classList.add("cascade"); clearTimeout(cascadeT); cascadeT = setTimeout(() => root.classList.remove("cascade"), 1400); }
     root.classList.toggle("single", !f);
     if (f) syncNav(); else loadSibs();
     $("alist").classList.toggle("on", f);
@@ -566,12 +571,12 @@ const audio = (() => {
   const savedSide = parseFloat(localStorage.getItem("viewerSide"));
   if (Number.isFinite(savedSide)) setSide(clamp(savedSide, 140, 420), false);
   let dragSide = null;
-  split.addEventListener("pointerdown", (e) => { dragSide = { x: e.clientX, w: $("coverside").getBoundingClientRect().width }; split.setPointerCapture(e.pointerId); split.classList.add("drag"); });
+  split.addEventListener("pointerdown", (e) => { root.classList.add("noanim"); dragSide = { x: e.clientX, w: $("coverside").getBoundingClientRect().width }; split.setPointerCapture(e.pointerId); split.classList.add("drag"); });
   split.addEventListener("pointermove", (e) => {
     if (!dragSide) return;
     setSide(Math.round(clamp(dragSide.w + e.clientX - dragSide.x, 140, Math.min(420, top.clientWidth - 260))));
   });
-  split.addEventListener("pointerup", () => { dragSide = null; split.classList.remove("drag"); });
+  split.addEventListener("pointerup", () => { dragSide = null; split.classList.remove("drag"); root.classList.remove("noanim"); });
   split.addEventListener("dblclick", () => setSide(200));
 
   // ---- playlist list: click selects, double-click plays, Del or right-click removes
