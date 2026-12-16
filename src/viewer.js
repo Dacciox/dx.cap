@@ -184,6 +184,10 @@ const image = (() => {
   $("ifull").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => {}));
   stage.addEventListener("wheel", (e) => {
     e.preventDefault();
+    if (e.ctrlKey) { // Ctrl + scroll moves the picture up and down (only when it is zoomed past the window)
+      if (!fit) { py -= e.deltaY; apply(false); }
+      return;
+    }
     const r = stage.getBoundingClientRect();
     zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
   }, { passive: false });
@@ -280,6 +284,7 @@ const audio = (() => {
   function renderQueue() {
     const q = $("queue");
     q.innerHTML = '<div class="qh"><span>#</span><span>Title</span><span>Time</span></div>' + tracks.map(rowHtml).join("");
+    [...q.children].forEach((r, k) => r.style.setProperty("--i", Math.min(k, 14)));
     tracks.forEach((t, k) => { fillRow(q.children[k + 1], t); wantInfo(t); });
   }
   function markRows() {
@@ -343,9 +348,35 @@ const audio = (() => {
     return true;
   };
 
+  // Single-file view: previous/next step through the other audio files in the same folder, like the image viewer.
+  let sibs = [];
+  function syncNav() {
+    const can = folder || sibs.length > 1;
+    $("aprev").classList.toggle("dim", !can); $("anext").classList.toggle("dim", !can); $("ashuf").classList.toggle("dim", !can);
+  }
+  async function loadSibs() {
+    const p = cur()?.path;
+    sibs = []; syncNav();
+    if (!p) return;
+    try { const l = await invoke("list_siblings", { path: p }); if (!folder && cur()?.path === p) { sibs = l; syncNav(); } } catch {}
+  }
+  function stepSingle(d) {
+    if (sibs.length < 2) return;
+    const i = sibs.indexOf(cur().path);
+    let n;
+    if (shuf && d > 0) { do { n = sibs[Math.floor(Math.random() * sibs.length)]; } while (n === cur().path); }
+    else n = sibs[(i + d + sibs.length) % sibs.length];
+    tracks = [rec(n)];
+    loadTrack(0, true);
+  }
+  let modeSet = false, cascadeT = 0;
   function setMode(f) {
+    const was = folder, first = !modeSet;
     folder = f;
+    if (!modeSet) { modeSet = true; root.classList.add("noanim"); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("noanim"))); } // no animation for the very first layout
+    if (f && !was && !first) { root.classList.add("cascade"); clearTimeout(cascadeT); cascadeT = setTimeout(() => root.classList.remove("cascade"), 1400); }
     root.classList.toggle("single", !f);
+    if (f) syncNav(); else loadSibs();
     $("alist").classList.toggle("on", f);
     if (f) renderQueue();
     requestAnimationFrame(() => { drawWave(); });
@@ -406,7 +437,8 @@ const audio = (() => {
 
   function next(d, auto = false) {
     if (!folder) {
-      if (auto && !rep) { au.pause(); au.currentTime = 0; }
+      if (auto) { if (!rep) { au.pause(); au.currentTime = 0; } }
+      else stepSingle(d);
       return;
     }
     let n;
@@ -483,9 +515,7 @@ const audio = (() => {
   (function loop() { tick(); requestAnimationFrame(loop); })();
 
   // ---- controls
-  let scrubOn = false; // dragging the seek bar: the short audible slices must not flip the play button
   function syncPlay() {
-    if (scrubOn) return;
     put("aplay", au.paused ? "play" : "pause", 18);
     root.classList.toggle("playing", !au.paused);
   }
@@ -512,11 +542,10 @@ const audio = (() => {
   $("avol").oninput = (e) => setVol(+e.target.value);
   $("amute").onclick = () => { muted = !muted; au.muted = muted; put("amute", muted ? "mute" : "vol", 17); $("amute").classList.toggle("on", muted); };
   $("alist").onclick = togglePlaylist;
-  // Waveform seek bar: click or drag to scrub. While dragging a paused track you hear a short slice at the
-  // pointer (like scrubbing in the video editor); a playing track just keeps playing from where you drag.
+  // Waveform seek bar: click or drag to seek, silently (a playing track just keeps playing from where you drag).
   {
     const wrap = $("wavewrap");
-    let scrub = null, slice = null, lastSlice = 0;
+    let drag = false;
     const seekTo = (e) => {
       const r = wrap.getBoundingClientRect();
       const dur = au.duration || cur()?.duration || 0;
@@ -524,28 +553,14 @@ const audio = (() => {
       au.currentTime = clamp((e.clientX - r.left) / r.width, 0, 1) * dur;
       drawWave();
     };
-    const blip = () => {
-      if (!scrub?.sound || au.muted || au.volume === 0) return;
-      const now = performance.now();
-      if (now - lastSlice < 90) return;
-      lastSlice = now;
-      au.play().catch(() => {});
-      clearTimeout(slice);
-      slice = setTimeout(() => au.pause(), 80);
-    };
     wrap.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
-      scrub = { sound: au.paused };
-      scrubOn = scrub.sound;
+      drag = true;
       wrap.setPointerCapture(e.pointerId);
-      seekTo(e); blip();
+      seekTo(e);
     });
-    wrap.addEventListener("pointermove", (e) => { if (scrub) { seekTo(e); blip(); } });
-    const end = () => {
-      if (!scrub) return;
-      if (scrub.sound) { clearTimeout(slice); const t = au.currentTime; au.pause(); au.currentTime = t; }
-      scrub = null; scrubOn = false; syncPlay();
-    };
+    wrap.addEventListener("pointermove", (e) => { if (drag) seekTo(e); });
+    const end = () => { drag = false; };
     wrap.addEventListener("pointerup", end);
     wrap.addEventListener("pointercancel", end);
   }
@@ -556,12 +571,12 @@ const audio = (() => {
   const savedSide = parseFloat(localStorage.getItem("viewerSide"));
   if (Number.isFinite(savedSide)) setSide(clamp(savedSide, 140, 420), false);
   let dragSide = null;
-  split.addEventListener("pointerdown", (e) => { dragSide = { x: e.clientX, w: $("coverside").getBoundingClientRect().width }; split.setPointerCapture(e.pointerId); split.classList.add("drag"); });
+  split.addEventListener("pointerdown", (e) => { root.classList.add("noanim"); dragSide = { x: e.clientX, w: $("coverside").getBoundingClientRect().width }; split.setPointerCapture(e.pointerId); split.classList.add("drag"); });
   split.addEventListener("pointermove", (e) => {
     if (!dragSide) return;
     setSide(Math.round(clamp(dragSide.w + e.clientX - dragSide.x, 140, Math.min(420, top.clientWidth - 260))));
   });
-  split.addEventListener("pointerup", () => { dragSide = null; split.classList.remove("drag"); });
+  split.addEventListener("pointerup", () => { dragSide = null; split.classList.remove("drag"); root.classList.remove("noanim"); });
   split.addEventListener("dblclick", () => setSide(200));
 
   // ---- playlist list: click selects, double-click plays, Del or right-click removes

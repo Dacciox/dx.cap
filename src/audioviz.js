@@ -214,7 +214,8 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*R)/min(R.x,R.y);vec3 col=vec3(0.);
 
   // ---- MilkDrop (Butterchurn, loaded only when you pick it)
   let bc = null, bcPresets = null, bcNames = [], bcT = 0, bcState = "idle", bcCtx = null, bcPhase = new Float32Array(64);
-  const NICE = ["Flexi + amandio c - organic12-3d-2.milk", "Geiss - Spiral Artifact", "Flexi, martin + geiss - dedicated to the sherwin maxawow", "martin - disco mix 4", "Flexi + Martin - cascading spiral", "Eo.S. + Phat - cubetrace - v2", "Geiss + Flexi + Martin - Chaos Magic", "martin - mucus cervix", "Rovastar + Geiss - Hurricane Nightmare (Feedback Mix)", "Aderrasi - Potion of Spirits", "Flexi - mom, why is the dog following me", "Flexi - alien fish pond"];
+  // Hand-picked MilkDrop presets: the cleaner, more modern-looking ones (out of the pack's 100).
+  const NICE = ["martin - disco mix 4", "martin - another kind of groove", "martin - angel flight", "martin - bombyx mori", "martin - castle in the air", "martin - chain breaker", "Martin - charisma", "Martin - liquid arrows", "martin - stormy sea (2010 update)", "martin - witchcraft reloaded", "martin [shadow harlequins shape code] - fata morgana", "martin, flexi, fishbrain + sto - enterstate [random mashup]", "Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix", "Zylot - Star Ornament", "Zylot - True Visionary (Final Mix)", "martin - reflections on black tiles", "martin - infinity (2010 update)", "Idiot - Star Of Annon", "Krash + Illusion - Spiral Movement", "Geiss + Flexi + Martin - disconnected", "Geiss - Thumb Drum", "Eo.S. + Phat - cubetrace - v2", "cope + martin - mother-of-pearl", "Aderrasi - Potion of Spirits", "_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)", "$$$ Royal - Mashup (431)", "$$$ Royal - Mashup (197)", "flexi - mom, why the sky looks different today", "Martin - acid wiring"];
   const loadScript = (s) => new Promise((ok, no) => { const e = document.createElement("script"); e.src = s; e.onload = ok; e.onerror = no; document.head.appendChild(e); });
   async function initBC() {
     if (bcState !== "idle") return;
@@ -304,7 +305,7 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*R)/min(R.x,R.y);vec3 col=vec3(0.);
       <div class="av-seg" id="av-st2">${segs(TRIPPY.slice(0, 4), "style", "v")}</div>
       <div class="av-seg" id="av-st3" style="margin-top:4px">${segs(TRIPPY.slice(4), "style", "v")}</div>
       ${S.style === "milkdrop" ? `<div class="av-row"><span>MilkDrop preset</span></div>
-        ${md ? `<select id="av-mdsel" class="av-sel">${bcNames.map((n, i) => `<option ${i === S.mdPreset ? "selected" : ""}>${n.replace(/\.milk$/, "")}</option>`).join("")}</select>` : `<div class="av-note">${bcState === "failed" ? "MilkDrop couldn't start here." : "Loading MilkDrop…"}</div>`}
+        ${md ? `<select id="av-mdsel" class="av-sel">${bcNames.map((n, i) => `<option ${i === S.mdPreset ? "selected" : ""}>${n.replace(/\.milk$/, "").replace(/^[_$ ]+/, "")}</option>`).join("")}</select>` : `<div class="av-note">${bcState === "failed" ? "MilkDrop couldn't start here." : "Loading MilkDrop…"}</div>`}
         ${tog("mdAuto", "Auto-switch", "Glides into a new preset every 20 seconds.")}` : ""}
       <div class="av-row"><span>Bands</span><b class="num" id="av-nbv">${NB}</b></div>
       <input class="slider av-slider" id="av-nb" type="range" min="0" max="5" step="1" value="${NBS.indexOf(S.nb)}" style="--p:${NBS.indexOf(S.nb) / 5 * 100}%">
@@ -346,6 +347,15 @@ void main(){vec2 uv=(gl_FragCoord.xy-.5*R)/min(R.x,R.y);vec3 col=vec3(0.);
   }
   function bind() {
     gear.onclick = (e) => { e.stopPropagation(); togglePop(); };
+    // Fullscreen: the button or a double-click on the visualizer; Esc leaves. The cursor and the button hide when the mouse rests.
+    const fsBtn = $("vfs");
+    const toggleFS = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else cover.requestFullscreen().catch(() => {}); };
+    fsBtn.onclick = (e) => { e.stopPropagation(); toggleFS(); };
+    cover.addEventListener("dblclick", (e) => { if (!e.target.closest("button")) toggleFS(); });
+    let idle = null;
+    const wake = () => { cover.classList.remove("idle"); clearTimeout(idle); if (document.fullscreenElement === cover) idle = setTimeout(() => cover.classList.add("idle"), 2000); };
+    cover.addEventListener("mousemove", wake);
+    document.addEventListener("fullscreenchange", () => { if (document.fullscreenElement === cover) { togglePop(false); wake(); } else { clearTimeout(idle); cover.classList.remove("idle"); } });
     document.addEventListener("mousedown", (e) => { if (!pop.hidden && !pop.contains(e.target) && !gear.contains(e.target)) togglePop(false); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) { e.stopPropagation(); togglePop(false); } }, true);
     window.addEventListener("resize", () => { if (!pop.hidden) place(); });
