@@ -2586,6 +2586,12 @@ $("rp-settings").onclick = async () => {
 };
 const closeDlg = () => { capStop(); if (rp.listening) invoke("replay_capture_key", { on: false }); rp.listening = false; $("rp-hotkey").classList.remove("listening"); $("rp-dlg").hidden = true; };
 $("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
+// Clicking the blurred backdrop closes Settings like Cancel (press and release both on the backdrop, so a text-selection drag that ends outside doesn't).
+{
+  let downOnBackdrop = false;
+  $("rp-dlg").addEventListener("mousedown", (e) => { downOnBackdrop = e.target === $("rp-dlg"); });
+  $("rp-dlg").addEventListener("click", (e) => { if (downOnBackdrop && e.target === $("rp-dlg")) closeDlg(); downOnBackdrop = false; });
+}
 $("rp-folder-pick").onclick = async () => {
   const dir = await open({ directory: true, multiple: false, defaultPath: rp.draft.folder || lib.root || undefined });
   if (dir) { rp.draft.folder = dir; syncDialog(); }
