@@ -880,3 +880,5 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 /* no white flash around the tab that just lost selection: its border colour used to fade from the text colour to transparent */
 #tabs .tab { transition: background-color .18s var(--ease), color .18s, transform .18s var(--ease), box-shadow .2s; }
 #tabs .tab.sel { border: 0 solid transparent; border-top: 2px solid var(--accent); }
+/* the selected tab's curved corners stick out 8 px: leave room inside the list so they don't count as overflow (no arrows with one tab) */
+#tab-list { padding: 0 8px; margin: 0 -4px; }
