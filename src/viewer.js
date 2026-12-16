@@ -184,6 +184,10 @@ const image = (() => {
   $("ifull").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => {}));
   stage.addEventListener("wheel", (e) => {
     e.preventDefault();
+    if (e.ctrlKey) { // Ctrl + scroll moves the picture up and down (only when it is zoomed past the window)
+      if (!fit) { py -= e.deltaY; apply(false); }
+      return;
+    }
     const r = stage.getBoundingClientRect();
     zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
   }, { passive: false });
