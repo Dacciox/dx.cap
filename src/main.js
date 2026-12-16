@@ -263,7 +263,7 @@ function applyClip(c) {
   $("t-dur").textContent = fmt(p.duration);
   $("preview-note").hidden = true;
   app.classList.remove("empty");
-  if (!state.exporting) setStatus("idle");
+  applyClipStatus();
   renderPresets();
   renderTimeline();
   syncAudioOpts();
@@ -311,7 +311,7 @@ async function usePreview(remux) {
     if (state.probe === probe) $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
   } finally {
     setBusy(false);
-    if (!state.exporting && $("status").classList.contains("busy")) setStatus("idle");
+    if ($("status").classList.contains("busy")) applyClipStatus();
   }
 }
 
@@ -1007,10 +1007,22 @@ function setStatus(kind, opts = {}) {
   $("details").hidden = true;
   if (kind === "idle") {
     $("stage").textContent = state.probe
-      ? multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
+      ? state.queue.includes(state.clips[state.cur]) ? `Queued · #${state.queue.indexOf(state.clips[state.cur]) + 1} in line`
+      : multi() ? `Ready · ${state.cuts.length} cuts are joined into one file` : "Ready"
       : "";
     $("outname").hidden = !state.probe || !planOk;
   }
+}
+
+// The status panel belongs to the tab on screen: a running export shows its progress only on its own tab.
+function clipStatus(c, kind, opts = {}) {
+  c.view = kind === "busy" ? { kind, opts } : null;
+  if (state.clips[state.cur] === c) setStatus(kind, opts);
+}
+function applyClipStatus() {
+  const c = state.clips[state.cur];
+  if (c?.view) setStatus(c.view.kind, c.view.opts);
+  else setStatus("idle");
 }
 
 // The progress bar is split in one piece per clip when several are exported.
@@ -1103,11 +1115,11 @@ listen("progress", ({ payload }) => {
   const pg = document.querySelector(`.tab[data-uid="c${runClip.id}"] .pg`);
   if (pg) setBar(pg, pct);
   if (runInfo.total > 1) {
-    setStatus("busy", {
+    clipStatus(runClip, "busy", {
       stage: `Exporting ${runClip.name} · ${payload.stage}`, eta, pct, fill: 0,
       count: `${runInfo.done + 1} of ${runInfo.total}`, segs: runSegs(pct),
     });
-  } else setStatus("busy", { stage: payload.stage, eta, pct, fill: pct });
+  } else clipStatus(runClip, "busy", { stage: payload.stage, eta, pct, fill: pct });
 });
 
 function runSegs(frac) {
@@ -1143,7 +1155,7 @@ async function doExport(queued) {
       renderClipList();
       exportStart = Date.now();
       const multiRun = runInfo.total > 1;
-      setStatus("busy", multiRun
+      clipStatus(c, "busy", multiRun
         ? { stage: `Starting ${c.name}…`, count: `${runInfo.done + 1} of ${runInfo.total}`, segs: runSegs(0) }
         : { stage: "Starting…", pct: 0, fill: 0 });
       try {
@@ -1182,7 +1194,7 @@ async function doExport(queued) {
     renderClipList();
     renderExportBtn();
   }
-  summarize(outs, failed, cancelled, single);
+  summarize(outs, failed, cancelled, single, cur);
   if (pendingPreview) {
     const { probe, remux } = pendingPreview;
     pendingPreview = null;
@@ -1234,12 +1246,13 @@ async function recycleOriginal(c, out) {
   return " · original in Recycle Bin";
 }
 
-function summarize(outs, failed, cancelled, single) {
+function summarize(outs, failed, cancelled, single, clip) {
+  const setStatus = (k, o) => (clip ? clipStatus(clip, k, o) : window.setStatus(k, o)); // only touches the panel when that tab is on screen
   const total = outs.length + failed.length;
   const segs = state.clips.length > 1 && total > 1 ? [...outs.map(() => ({ s: "ok" })), ...failed.map(() => ({ s: "err" }))] : null;
   if (cancelled) {
     setStatus("idle");
-    $("stage").textContent = outs.length ? `Cancelled · ${outs.length} clip${outs.length === 1 ? "" : "s"} already exported` : "Cancelled";
+    if (!clip || state.clips[state.cur] === clip) $("stage").textContent = outs.length ? `Cancelled · ${outs.length} clip${outs.length === 1 ? "" : "s"} already exported` : "Cancelled";
     return;
   }
   if (!total) return setStatus("idle");
@@ -1251,10 +1264,10 @@ function summarize(outs, failed, cancelled, single) {
       link: "Details",
       onLink: (ev) => { ev.stopPropagation(); $("details").hidden = !$("details").hidden; },
     });
-    $("details").textContent = failed.map((c) => (single ? "" : `${fileName(c.path)}\n`) + c.err).join("\n\n");
+    if (!clip || state.clips[state.cur] === clip) $("details").textContent = failed.map((c) => (single ? "" : `${fileName(c.path)}\n`) + c.err).join("\n\n");
     return;
   }
-  if (total === 1) return showDone(outs[0].path, outs[0].size, outs[0].note);
+  if (total === 1) return showDone(outs[0].path, outs[0].size, outs[0].note, clip);
   const mb = outs.reduce((t, o) => t + o.size, 0) / 1e6;
   celebrate(`All ${total} clips exported`, `${fmtMb(mb)} total`, outs[outs.length - 1].path);
   setStatus("ok", {
@@ -1265,7 +1278,7 @@ function summarize(outs, failed, cancelled, single) {
       try { await invoke("copy_files_to_clipboard", { paths: outs.map((o) => o.path) }); $("status-link2").textContent = "Copied"; } catch (e) { $("status-link2").textContent = "Couldn't copy"; }
     },
   });
-  $("stage").title = outs.map((o) => o.path).join("\n");
+  if (!clip || state.clips[state.cur] === clip) $("stage").title = outs.map((o) => o.path).join("\n");
 }
 
 document.addEventListener("click", (e) => {
@@ -1291,9 +1304,9 @@ function celebrate(title, sub, path) {
 }
 
 // "✓ Saved …" line with Show in folder / Rename.
-function showDone(path, size, note) {
+function showDone(path, size, note, clip) {
   celebrate(`Saved ${fileName(path)}`, `${fmtMb(size / 1e6)}${note}`, path);
-  setStatus("ok", {
+  (clip ? (k, o) => clipStatus(clip, k, o) : setStatus)("ok", {
     stage: `✓ Saved ${fileName(path)} · ${fmtMb(size / 1e6)}${note}`,
     fill: 1,
     link: "Show in folder",
@@ -1391,6 +1404,27 @@ function setInfoHidden(h) {
 setInfoHidden(!!localStorage.getItem("infoHidden"));
 $("info-hide").onclick = () => setInfoHidden(true);
 $("info-btn").onclick = () => setInfoHidden(false);
+
+// Fullscreen preview: the player area goes fullscreen; after 2.5 s without the mouse moving, the overlays and the cursor hide.
+const FS_IN = $("fs-btn").innerHTML;
+const FS_OUT = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/></svg>';
+let fsIdle = 0;
+const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : $("player-wrap").requestFullscreen()).catch(() => {});
+$("fs-btn").onclick = toggleFs;
+$("video").addEventListener("dblclick", toggleFs);
+const fsWake = () => {
+  const w = $("player-wrap");
+  w.classList.remove("idle");
+  clearTimeout(fsIdle);
+  if (document.fullscreenElement === w) fsIdle = setTimeout(() => w.classList.add("idle"), 2500);
+};
+$("player-wrap").addEventListener("mousemove", fsWake);
+document.addEventListener("fullscreenchange", () => {
+  const on = document.fullscreenElement === $("player-wrap");
+  $("fs-btn").innerHTML = on ? FS_OUT : FS_IN;
+  $("fs-btn").title = on ? "Leave fullscreen (Esc)" : "Fullscreen preview (double-click the picture, Esc to leave)";
+  fsWake();
+});
 
 
 // ------------------------------------------------------------ tabs (clips and screenshots)
@@ -2146,7 +2180,15 @@ function selectClip(card, ev) {
   }
   paintSel();
 }
-// Drag across cards to select them (a marquee); Shift/Ctrl at the start keeps the current selection.
+// Dragging from a card drags the file out (all selected files when the card is selected) into Explorer or any other app: a copy.
+// Dragging from empty space between the cards draws the selection box.
+async function dragOutFiles(card) {
+  const p = card.dataset.path;
+  if (!lib.sel.has(p)) { lib.sel = new Set([p]); lastSel = p; paintSel(); }
+  try { await invoke("drag_out", { paths: [...lib.sel] }); } catch (err) { console.warn("drag_out", err); }
+  marqueeMoved = false;
+}
+// Drag across empty space to select cards (a marquee); Shift/Ctrl at the start keeps the current selection.
 let marqueeMoved = false;
 $("lib-grid").addEventListener("dragstart", (e) => e.preventDefault());
 $("lib-grid").addEventListener("click", (e) => {
@@ -2184,6 +2226,7 @@ $("lib-grid").addEventListener("pointerdown", (e) => {
       if (Math.hypot(cx - e.clientX, cy - e.clientY) < 6) return;
       started = true;
       marqueeMoved = true;
+      if (card0) { up(); dragOutFiles(card0); return; } // a drag that starts on a card takes the file(s) out of the app
       lastSel = card0?.dataset.path ?? lastSel;
       timer = setInterval(() => { // scroll while the pointer is near the top or bottom edge
         const r = grid.getBoundingClientRect();
@@ -2524,7 +2567,6 @@ function syncDialog() {
   $("rp-hotkey").textContent = hkLabel(d.hotkey);
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
-  $("rp-block").checked = !!d.block_key;
   $("rp-tray").checked = d.keep_in_tray !== false;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer";
@@ -2582,7 +2624,6 @@ for (const id of ["rp-len-min", "rp-len-sec"]) {
 $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
 $("rp-tray").onchange = (e) => { rp.draft.keep_in_tray = e.target.checked; };
-$("rp-block").onchange = (e) => { rp.draft.block_key = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 function finishKey(hotkey) {
   rp.listening = false;

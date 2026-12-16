@@ -1,6 +1,6 @@
 [package]
 name = "dxcap"
-version = "0.13.1"
+version = "0.14.0"
 description = "Lightweight clip trimmer and target-size compressor (dx.cap)"
 edition = "2021"
 
@@ -8,6 +8,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+drag = "2"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"

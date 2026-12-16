@@ -26,6 +26,23 @@ struct ProgressEvent {
     pct: f64,
 }
 
+/// Drags files out of the window into Explorer (or any app that takes files), as a copy.
+#[tauri::command]
+fn drag_out(window: tauri::WebviewWindow, paths: Vec<String>) -> Result<(), String> {
+    let files: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    drag::start_drag(
+        &window,
+        drag::DragItem::Files(files),
+        drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec()),
+        |_result, _pos| {},
+        drag::Options::default(),
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn emitter(app: AppHandle) -> impl FnMut(&str, f64) {
     let mut last = -1.0;
     move |stage: &str, pct: f64| {
@@ -559,7 +576,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel])
+        .invoke_handler(tauri::generate_handler![drag_out, probe, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {
