@@ -762,6 +762,22 @@ const text = (() => {
   });
 }
 
+// Global hotkeys (screenshot, region capture, replay save) must work while a viewer has the focus too.
+// The system-wide hook can miss keys when a webview is focused, so report the combo; the backend counts it once.
+{
+  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Dead", "Process"]);
+  const send = (e) => {
+    if (skip.has(e.key) || e.isComposing) return;
+    const c = e.code || "";
+    const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
+    if (!name) return;
+    const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+    invoke("hotkey_dom", { combo: [...mods, name].join("+") }).catch(() => {});
+  };
+  window.addEventListener("keydown", send, true);
+  window.addEventListener("keyup", (e) => { if (e.code === "PrintScreen") send(e); }, true); // Print Screen only reports a key-up
+}
+
 document.addEventListener("keydown", (e) => {
   if (current === "text") return text.key(e);
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
