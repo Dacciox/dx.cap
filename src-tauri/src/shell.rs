@@ -1,6 +1,7 @@
 //! "Open with dx.cap" / "Edit with dx.cap" in Explorer's right-click menu, plus the Open with / Default apps registration.
 //! Written under HKCU (no admin) and pointing at wherever the exe lives now,
 //! so it works for the portable build. Re-enable after moving the exe.
+//! Video, image, audio and text files each get their own icon (embedded .ico files, written to %LOCALAPPDATA%\dxcap\icons).
 
 #[allow(dead_code)] // used on Windows only
 pub const VIDEO_EXT: &[&str] = &[
@@ -32,8 +33,66 @@ mod imp {
     const VIEW_VERB: &str = "ClipTrimmer1Open";
     /// Names used by versions before 0.8.3: removed whenever the entries are written or cleared.
     const OLD_VERBS: [&str; 2] = ["ClipTrimmer", "ClipTrimmerView"];
-    const PROGID: &str = "dxcap.media";
+    /// Before 0.15 every type shared this ProgID (one icon for all). Kept registered so an existing
+    /// "default app" choice keeps working until the user picks dx.cap again; no longer offered in "Open with".
+    const LEGACY_PROGID: &str = "dxcap.media";
     const CAPS: &str = r"Software\dxcap\Capabilities";
+
+    /// Per-type icons (video / image / audio / text), embedded so the portable exe stays one file.
+    const ICONS: [(&str, &[u8]); 4] = [
+        ("video", include_bytes!("../assets/filetypes/video.ico")),
+        ("image", include_bytes!("../assets/filetypes/image.ico")),
+        ("audio", include_bytes!("../assets/filetypes/audio.ico")),
+        ("text", include_bytes!("../assets/filetypes/text.ico")),
+    ];
+
+    fn kind_of(ext: &str) -> &'static str {
+        if VIDEO_EXT.contains(&ext) {
+            "video"
+        } else if IMAGE_EXT.contains(&ext) {
+            "image"
+        } else if AUDIO_EXT.contains(&ext) {
+            "audio"
+        } else {
+            "text"
+        }
+    }
+
+    fn progid(kind: &str) -> String {
+        format!("dxcap.{kind}")
+    }
+
+    fn kind_label(kind: &str) -> &'static str {
+        match kind {
+            "video" => "dx.cap video",
+            "image" => "dx.cap image",
+            "audio" => "dx.cap audio",
+            _ => "dx.cap text",
+        }
+    }
+
+    /// Writes the icon files to %LOCALAPPDATA%\dxcap\icons (a fixed place, so the entries keep working when
+    /// the portable exe is moved or updated) and returns the DefaultIcon value for each type.
+    fn write_icons(exe: &str) -> std::collections::HashMap<&'static str, String> {
+        let fallback = format!("\"{exe}\",0");
+        let mut out = std::collections::HashMap::new();
+        let dir = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("dxcap").join("icons"));
+        for (kind, bytes) in ICONS {
+            let value = dir
+                .as_ref()
+                .and_then(|d| {
+                    std::fs::create_dir_all(d).ok()?;
+                    let f = d.join(format!("{kind}.ico"));
+                    if std::fs::read(&f).ok().as_deref() != Some(bytes) {
+                        std::fs::write(&f, bytes).ok()?;
+                    }
+                    Some(f.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| fallback.clone());
+            out.insert(kind, value);
+        }
+        out
+    }
 
     fn key_path(ext: &str) -> String {
         format!(r"Software\Classes\SystemFileAssociations\.{ext}\shell\{VERB}")
@@ -141,9 +200,22 @@ mod imp {
     /// does not let a program make itself the default: the user picks it there (or via "Always use this app").
     fn register_default_apps(hkcu: &RegKey, exe: &str, view_cmd: &str, exts: &[(&str, &str)], enable: bool) -> Result<(), String> {
         let e = |x: std::io::Error| x.to_string();
-        let progid_path = format!(r"Software\Classes\{PROGID}");
+        let kinds = ["video", "image", "audio", "text"];
+        let legacy_path = format!(r"Software\Classes\{LEGACY_PROGID}");
         if enable {
-            let (p, _) = hkcu.create_subkey(&progid_path).map_err(e)?;
+            let icons = write_icons(exe);
+            // One ProgID per type, each with its own icon.
+            for kind in kinds {
+                let (p, _) = hkcu.create_subkey(format!(r"Software\Classes\{}", progid(kind))).map_err(e)?;
+                p.set_value("", &kind_label(kind)).map_err(e)?;
+                let (i, _) = p.create_subkey("DefaultIcon").map_err(e)?;
+                let icon = icons.get(kind).cloned().unwrap_or_else(|| format!("\"{exe}\",0"));
+                i.set_value("", &icon).map_err(e)?;
+                let (c, _) = p.create_subkey(r"shell\open\command").map_err(e)?;
+                c.set_value("", &view_cmd).map_err(e)?;
+            }
+            // Old shared ProgID: still registered (and still opens files), but not offered any more.
+            let (p, _) = hkcu.create_subkey(&legacy_path).map_err(e)?;
             p.set_value("", &"dx.cap media").map_err(e)?;
             let (i, _) = p.create_subkey("DefaultIcon").map_err(e)?;
             i.set_value("", &format!("\"{exe}\",0")).map_err(e)?;
@@ -154,25 +226,35 @@ mod imp {
             caps.set_value("ApplicationDescription", &"Lightweight viewer and clip trimmer for images, audio, video and text").map_err(e)?;
             let (fa, _) = caps.create_subkey("FileAssociations").map_err(e)?;
             for (ext, _) in exts {
-                fa.set_value(format!(".{ext}"), &PROGID).map_err(e)?;
+                fa.set_value(format!(".{ext}"), &progid(kind_of(ext))).map_err(e)?;
                 let (w, _) = hkcu.create_subkey(format!(r"Software\Classes\.{ext}\OpenWithProgids")).map_err(e)?;
-                w.set_value(PROGID, &"").map_err(e)?;
+                w.set_value(progid(kind_of(ext)), &"").map_err(e)?;
+                let _ = w.delete_value(LEGACY_PROGID);
             }
             let (ra, _) = hkcu.create_subkey(r"Software\RegisteredApplications").map_err(e)?;
             ra.set_value("dx.cap", &CAPS).map_err(e)?;
         } else {
-            let _ = hkcu.delete_subkey_all(&progid_path);
+            for kind in kinds {
+                let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{}", progid(kind)));
+            }
+            let _ = hkcu.delete_subkey_all(&legacy_path);
             let _ = hkcu.delete_subkey_all(r"Software\dxcap");
+            if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+                let _ = std::fs::remove_dir_all(std::path::PathBuf::from(d).join("dxcap").join("icons"));
+            }
             if let Ok(ra) = hkcu.open_subkey_with_flags(r"Software\RegisteredApplications", winreg::enums::KEY_SET_VALUE) {
                 let _ = ra.delete_value("dx.cap");
             }
             for (ext, _) in exts {
                 if let Ok(w) = hkcu.open_subkey_with_flags(format!(r"Software\Classes\.{ext}\OpenWithProgids"), winreg::enums::KEY_SET_VALUE) {
-                    let _ = w.delete_value(PROGID);
+                    for kind in kinds {
+                        let _ = w.delete_value(progid(kind));
+                    }
+                    let _ = w.delete_value(LEGACY_PROGID);
                 }
             }
         }
-        // Tell Explorer the associations changed so the lists refresh without signing out.
+        // Tell Explorer the associations changed so the lists and icons refresh without signing out.
         unsafe {
             windows_sys::Win32::UI::Shell::SHChangeNotify(
                 windows_sys::Win32::UI::Shell::SHCNE_ASSOCCHANGED as i32,
