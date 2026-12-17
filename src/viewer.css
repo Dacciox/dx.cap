@@ -190,12 +190,29 @@ html, body { background: var(--bg); }
 .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .flash.go { animation: fl .35s; }
 @keyframes fl { 0% { opacity: .5; } 100% { opacity: 0; } }
+/* Controls sit over the bottom of the picture on a soft shadow, the same in the window and in fullscreen; they fade out while the mouse rests. */
+#vscrim { position: absolute; left: 0; right: 0; bottom: 0; height: 40%; max-height: 220px; background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, .55) 55%, rgba(0, 0, 0, .82)); pointer-events: none; transition: opacity .28s ease; }
+#vtitle { position: absolute; left: 14px; top: 12px; right: 70px; font-size: 12.5px; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; display: none; transition: opacity .28s ease; }
+#vtscrim { position: absolute; left: 0; right: 0; top: 0; height: 90px; background: linear-gradient(180deg, rgba(0, 0, 0, .6), rgba(0, 0, 0, 0)); pointer-events: none; display: none; transition: opacity .28s ease; }
+#vwrap:fullscreen #vtitle, #vwrap:fullscreen #vtscrim { display: block; }
+#vwrap #vseek, #vwrap #vbar { position: absolute; left: 12px; right: 12px; z-index: 2; transition: opacity .28s ease; }
+#vwrap #vbar { bottom: 8px; background: transparent; border: 0; padding: 0; }
+#vwrap #vseek { bottom: 42px; padding: 0 8px; }
+#vbar .ib { color: #d9d9dc; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
+#vbar .ib:hover:not(:disabled) { color: #fff; }
+#vbar .ib.on { color: var(--accent); }
+#vbar .ib.edit { color: var(--accent); }
+#vbar .play { background: transparent; border: 0; color: #fff; width: 32px; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6)); }
+#vbar .play svg { width: 19px; height: 19px; }
+#vbar .tm { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+#vbar .tm .d { color: #c4c4c8; }
+#vbar .sep { background: rgba(255, 255, 255, .22); }
+#vseek input::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--accent) var(--p, 0%), rgba(255, 255, 255, .3) var(--p, 0%)); }
 #vwrap:fullscreen { gap: 0; padding: 0; background: #000; }
 #vwrap:fullscreen #vstage { border: 0; border-radius: 0; }
-#vwrap:fullscreen #vseek, #vwrap:fullscreen #vbar { position: absolute; left: 14px; right: 14px; transition: opacity .25s; }
-#vwrap:fullscreen #vbar { bottom: 14px; background: rgba(18, 18, 19, .9); }
-#vwrap:fullscreen #vseek { bottom: 52px; }
-#vwrap.idle:fullscreen #vseek, #vwrap.idle:fullscreen #vbar { opacity: 0; pointer-events: none; }
+#vwrap:fullscreen #vseek { left: 14px; right: 14px; bottom: 50px; }
+#vwrap:fullscreen #vbar { left: 14px; right: 14px; bottom: 14px; }
+#vwrap.idle #vseek, #vwrap.idle #vbar, #vwrap.idle #vscrim, #vwrap.idle #vtitle, #vwrap.idle #vtscrim { opacity: 0; pointer-events: none; }
 #vwrap.idle:fullscreen, #vwrap.idle:fullscreen * { cursor: none; } /* children set their own cursor (pointer on the picture), so it has to be forced on all of them */
 
 /* ---- own title bar (window has no native frame): logo, title, always-on-top pin, min / max / close */
