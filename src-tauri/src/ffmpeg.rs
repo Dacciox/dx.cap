@@ -74,6 +74,31 @@ pub fn av_offset(path: &str) -> Option<f64> {
     parse_av_offset(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// Timestamps (seconds) of the video's keyframes. Only keyframes are decoded, so it is quick.
+pub fn keyframes(path: &str) -> Vec<f64> {
+    let out = command()
+        .args(["-v", "info", "-skip_frame", "nokey", "-i", path, "-map", "0:v:0", "-an", "-vf", "showinfo", "-vsync", "0", "-f", "null", "-"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    let Ok(out) = out else { return vec![] };
+    parse_keyframes(&String::from_utf8_lossy(&out.stderr))
+}
+
+fn parse_keyframes(text: &str) -> Vec<f64> {
+    let mut v: Vec<f64> = text
+        .lines()
+        .filter(|l| l.contains("Parsed_showinfo"))
+        .filter_map(|l| {
+            let r = l.split("pts_time:").nth(1)?;
+            r.split_whitespace().next()?.parse::<f64>().ok()
+        })
+        .collect();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    v
+}
+
 fn parse_av_offset(text: &str) -> Option<f64> {
     let mut tb: [f64; 2] = [0.0; 2];
     let mut first: [Option<f64>; 2] = [None; 2];
@@ -1057,6 +1082,12 @@ mod tests {
         // 20 + 10 + 20 (clamped to the 120 s clip) = 50 s
         assert!((pl.duration - 50.0).abs() < 1e-9, "{}", pl.duration);
         assert!((pl.src_est_mb - 250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_keyframe_times() {
+        let t = "[Parsed_showinfo_0 @ 0x1] n:   0 pts:      0 pts_time:0       pos: 48 fmt:yuv420p\n[Parsed_showinfo_0 @ 0x1] n:   1 pts:  90000 pts_time:1.5     pos: 99 fmt:yuv420p\nother pts_time:9";
+        assert_eq!(parse_keyframes(t), vec![0.0, 1.5]);
     }
 
     #[test]

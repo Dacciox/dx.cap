@@ -385,6 +385,38 @@ function timeAt(clientX) {
   return clamp((clientX - r.left) / r.width, 0, 1) * dur();
 }
 
+// Step buttons: one frame, or (lossless cut) the previous/next keyframe, where a cut can actually start.
+const FRAME_ICON = (back) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><path d="${back ? "M13 3.2v9.6a.5.5 0 0 1-.76.43l-6.6-4.8a.5.5 0 0 1 0-.86l6.6-4.8A.5.5 0 0 1 13 3.2z" : "M3 3.2v9.6a.5.5 0 0 0 .76.43l6.6-4.8a.5.5 0 0 0 0-.86l-6.6-4.8A.5.5 0 0 0 3 3.2z"}"/><rect x="${back ? 2.5 : 11.5}" y="3" width="2" height="10" rx="1"/></svg>`;
+const KEY_ICON = (back) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><path d="${back ? "M9 3.4v9.2a.5.5 0 0 1-.78.41L2.6 8.4a.5.5 0 0 1 0-.82l5.62-4.6A.5.5 0 0 1 9 3.4z" : "M7 3.4v9.2a.5.5 0 0 0 .78.41L13.4 8.4a.5.5 0 0 0 0-.82L7.78 2.98A.5.5 0 0 0 7 3.4z"}"/><path d="${back ? "M14 3v10" : "M2 3v10"}" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>`;
+const keyframeMode = () => !$("exact").checked && $("est-spec").textContent.includes("no re-encode");
+const kfCache = new Map();
+function keyframesOf(path) {
+  if (!kfCache.has(path)) kfCache.set(path, invoke("keyframes", { path }).catch(() => []));
+  return kfCache.get(path);
+}
+function paintSteps() {
+  const kf = keyframeMode();
+  $("prev-btn").innerHTML = kf ? KEY_ICON(true) : FRAME_ICON(true);
+  $("next-btn").innerHTML = kf ? KEY_ICON(false) : FRAME_ICON(false);
+  $("prev-btn").title = kf ? "Previous keyframe (Ctrl+←)" : "Previous frame (←)";
+  $("next-btn").title = kf ? "Next keyframe (Ctrl+→)" : "Next frame (→)";
+}
+async function stepBy(dir, byKey = keyframeMode()) {
+  if (!state.probe) return;
+  video.pause();
+  const t = video.currentTime || 0;
+  if (!byKey) return seek(t + dir * frame());
+  const ks = await keyframesOf(state.probe.path);
+  if (!ks.length) return seek(t + dir * frame());
+  const eps = frame() / 2;
+  const k = dir > 0 ? ks.find((x) => x > t + eps) : [...ks].reverse().find((x) => x < t - eps);
+  if (k != null) seek(k);
+}
+$("prev-btn").onclick = () => stepBy(-1);
+$("next-btn").onclick = () => stepBy(1);
+$("exact").addEventListener("change", () => setTimeout(paintSteps, 0));
+paintSteps();
+
 function seek(t) {
   video.currentTime = clamp(t, 0, dur());
   renderTimeline();
@@ -924,6 +956,7 @@ async function updatePlan() {
       $("est-spec").innerHTML = `${p.width}×${p.height} · ${Math.round(p.fps)} fps<br>${p.video_kbps.toLocaleString("en-US")} kbps · ${codec}`;
     }
     $("est").title = p.summary;
+    paintSteps();
     $("est").hidden = false;
     $("plan-err").hidden = true;
     planOk = true;
@@ -1717,8 +1750,8 @@ document.addEventListener("keydown", (e) => {
     case " ": e.preventDefault(); togglePlay(); break;
     case "i": case "I": setIn(); break;
     case "o": case "O": setOut(); break;
-    case "ArrowLeft": e.preventDefault(); video.pause(); seek(video.currentTime - step); break;
-    case "ArrowRight": e.preventDefault(); video.pause(); seek(video.currentTime + step); break;
+    case "ArrowLeft": e.preventDefault(); if (e.ctrlKey) stepBy(-1, true); else { video.pause(); seek(video.currentTime - step); } break;
+    case "ArrowRight": e.preventDefault(); if (e.ctrlKey) stepBy(1, true); else { video.pause(); seek(video.currentTime + step); } break;
     case "m": case "M": toggleMute(); break;
     case "s": case "S": if (!e.ctrlKey) takeSnapshot(); break;
     case "ArrowUp": e.preventDefault(); nudgeVolume(0.05); break;
