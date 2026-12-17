@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>Recording controls</title>
+<link rel="stylesheet" href="styles.css" />
+<style>
+  html, body { background: transparent !important; overflow: hidden; margin: 0; height: 100%; user-select: none; }
+  #bar { display: flex; align-items: center; gap: 8px; height: 100%; box-sizing: border-box; padding: 0 8px 0 12px; background: rgba(28,28,30,.97); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+  i { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); animation: b 1.2s infinite; flex: none; }
+  @keyframes b { 50% { opacity: .35; } }
+  #t { margin-right: auto; }
+  button { border: 0; border-radius: 5px; padding: 5px 10px; font: inherit; cursor: pointer; color: #fff; background: rgba(255,255,255,.12); }
+  button:hover { background: rgba(255,255,255,.22); }
+  #stop { background: var(--danger); font-weight: 600; }
+  #stop:hover { filter: brightness(1.15); }
+</style></head>
+<body><div id="bar"><i></i><span id="t" class="num">00:00</span><button id="discard" title="Stop and delete the recording">Discard</button><button id="stop" title="Stop and save">Stop</button></div>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const t0 = Date.now();
+  setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); document.getElementById("t").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }, 500);
+  document.getElementById("stop").onclick = () => invoke("record_stop");
+  document.getElementById("discard").onclick = () => invoke("record_discard");
+</script></body></html>
