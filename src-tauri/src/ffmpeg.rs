@@ -28,6 +28,13 @@ pub fn ffmpeg_path() -> PathBuf {
 }
 
 pub(crate) fn command() -> Command {
+    let mut c = command_interactive();
+    c.arg("-nostdin");
+    c
+}
+
+/// Like `command()` but FFmpeg reads its stdin, so a caller that pipes it can send "q" to finish a file cleanly.
+pub(crate) fn command_interactive() -> Command {
     let mut c = Command::new(ffmpeg_path());
     #[cfg(windows)]
     {
@@ -35,7 +42,7 @@ pub(crate) fn command() -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
-    c.arg("-hide_banner").arg("-nostdin");
+    c.arg("-hide_banner");
     c
 }
 

@@ -69,13 +69,14 @@ pub fn start(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<(), Stri
         std::thread::spawn(move || replay::audio_thread(listener, None, stop));
     }
 
-    let mut c = ffmpeg::command();
+    let mut c = ffmpeg::command_interactive(); // keeps stdin so "q" can end the file cleanly
     c.args(["-loglevel", "error", "-f", "lavfi", "-i"]);
     c.arg(format!("ddagrab=output_idx={idx}:framerate={FPS}:draw_mouse=1:video_size={w}x{h}:offset_x={ox}:offset_y={oy}"));
     c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{port}")]);
     c.args(["-map", "0:v", "-map", "1:a", "-vf", "hwdownload,format=bgra,format=nv12", "-af", "aresample=async=1"]);
     c.args(replay::encoder_args(KBPS));
-    c.args(["-g", &(FPS * 2).to_string(), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]);
+    c.args(["-g", &(FPS * 2).to_string(), "-c:a", "aac", "-b:a", "160k", "-movflags", "+frag_keyframe+empty_moov+default_base_moof"]);
+    // Fragmented while recording, so even a crash or a kill leaves a playable file; remuxed to a plain MP4 on stop.
     c.arg(&path);
     c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = c.spawn().map_err(|e| {
@@ -91,6 +92,7 @@ pub fn start(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<(), Stri
     }
     *REC.lock().unwrap() = Some(Recording { child, stop, path, started: Instant::now() });
     frame_window(app, x, y, w, h);
+    control_window(app, x, y, w, h);
     Ok(())
 }
 
@@ -127,10 +129,75 @@ fn frame_window(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) {
     let _ = win.show();
 }
 
+/// Floating Stop / Discard buttons with the timer, just under the region (above it, or inside it,
+/// when there is no room). Excluded from the capture where Windows supports it.
+fn control_window(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) {
+    const CW: u32 = 250;
+    const CH: u32 = 40;
+    let mons = replay::monitors();
+    let (cx, cy) = (x + w as i32 / 2, y + h as i32 / 2);
+    let (top, bottom) = mons
+        .iter()
+        .find(|m| cx >= m.rect.0 && cx < m.rect.2 && cy >= m.rect.1 && cy < m.rect.3)
+        .map(|m| (m.rect.1, m.rect.3))
+        .unwrap_or((i32::MIN, i32::MAX));
+    let below = y + h as i32 + MARGIN as i32;
+    let py = if below + CH as i32 <= bottom {
+        below
+    } else if y - (MARGIN + CH) as i32 >= top {
+        y - (MARGIN + CH) as i32
+    } else {
+        y + h as i32 - CH as i32 - 8
+    };
+    let px = (x + w as i32 / 2 - CW as i32 / 2).max(0);
+    let Ok(win) = WebviewWindowBuilder::new(app, "recctl", WebviewUrl::App("recctl.html".into()))
+        .title("dx.cap recording")
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .build()
+    else {
+        return;
+    };
+    for _ in 0..2 {
+        let _ = win.set_position(PhysicalPosition::new(px, py));
+        let _ = win.set_size(PhysicalSize::new(CW, CH));
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity;
+        unsafe {
+            SetWindowDisplayAffinity(hwnd.0 as _, 0x11); // WDA_EXCLUDEFROMCAPTURE
+        }
+    }
+    let _ = win.show();
+}
+
+#[tauri::command]
+pub fn record_stop(app: AppHandle) {
+    std::thread::spawn(move || stop(&app));
+}
+
+#[tauri::command]
+pub fn record_discard(app: AppHandle) {
+    std::thread::spawn(move || finish(&app, false));
+}
+
 pub fn stop(app: &AppHandle) {
+    finish(app, true);
+}
+
+fn finish(app: &AppHandle, keep: bool) {
     let rec = REC.lock().unwrap().take();
-    if let Some(w) = app.get_webview_window("recframe") {
-        let _ = w.close();
+    for label in ["recframe", "recctl"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.close();
+        }
     }
     let Some(mut r) = rec else { return };
     // "q" lets FFmpeg finish the file properly (so the MP4 is playable).
@@ -147,6 +214,12 @@ pub fn stop(app: &AppHandle) {
     let _ = r.child.kill();
     let _ = r.child.wait();
     r.stop.store(true, Ordering::SeqCst);
+    if !keep {
+        let _ = std::fs::remove_file(&r.path);
+        replay::toast_message(app, "Recording discarded", "Nothing was saved.", None, None);
+        return;
+    }
+    remux(&r.path);
     let secs = r.started.elapsed().as_secs();
     let size = std::fs::metadata(&r.path).map(|m| m.len()).unwrap_or(0);
     if size < 1000 {
@@ -158,4 +231,25 @@ pub fn stop(app: &AppHandle) {
     let thumb = library::thumbnail(&p).ok().and_then(|t| t.path);
     let sub = format!("{}:{:02} · {:.1} MB", secs / 60, secs % 60, size as f64 / 1e6);
     replay::toast_message(app, "Region saved", &sub, Some(&p), thumb.as_deref());
+}
+
+/// Rewrite the fragmented MP4 as a regular one (moov up front) so every player and Discord open it.
+/// On any failure the fragmented original stays, which is still playable.
+fn remux(path: &PathBuf) {
+    let tmp = path.with_extension("fix.mp4");
+    let ok = ffmpeg::command()
+        .args(["-loglevel", "error", "-y", "-i"])
+        .arg(path)
+        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg(&tmp)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let good = std::fs::metadata(&tmp).map(|m| m.len() > 1000).unwrap_or(false);
+    if ok && good && std::fs::rename(&tmp, path).is_ok() {
+        return;
+    }
+    let _ = std::fs::remove_file(&tmp);
 }
