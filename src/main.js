@@ -2972,6 +2972,30 @@ $("tab-open").onclick = (e) => {
 };
 $("pm-file").onclick = () => { closeMenus(); pickFile(); };
 $("pm-link").onclick = () => openDl("");
+// New text file: created empty in the library folder, then opened in the text editor.
+async function newTextFile() {
+  closeMenus();
+  if (!lib.root) {
+    await chooseLibFolder();
+    if (!lib.root) return;
+  }
+  try {
+    const path = await invoke("create_text_file", { folder: lib.root });
+    refreshLibrary();
+    window.textEd.open(path);
+  } catch (e) { console.error(e); alert(String(e)); }
+}
+$("pm-text").onclick = newTextFile;
+// Right-click on empty library space shows the same options as the + button.
+$("drop").addEventListener("contextmenu", (e) => {
+  if (e.target.closest(".clip, input, select, button, .lib-sec, .lib-head-row, #lib-head, .dl-card")) return;
+  e.preventDefault();
+  closeMenus();
+  const m = $("plus-menu");
+  m.hidden = false;
+  m.style.top = Math.max(8, Math.min(e.clientY, innerHeight - m.offsetHeight - 8)) + "px";
+  m.style.left = Math.max(8, Math.min(e.clientX, innerWidth - m.offsetWidth - 8)) + "px";
+});
 document.addEventListener("mousedown", (e) => { if (!e.target.closest("#plus-menu, #dl-pop, #tab-open")) closeMenus(); }, true); // capture: the tab bar's drag region swallows the event otherwise
 $("dl-cancel").onclick = closeMenus;
 
