@@ -74,6 +74,31 @@ pub fn av_offset(path: &str) -> Option<f64> {
     parse_av_offset(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// Timestamps (seconds) of the video's keyframes. Only keyframes are decoded, so it is quick.
+pub fn keyframes(path: &str) -> Vec<f64> {
+    let out = command()
+        .args(["-v", "info", "-skip_frame", "nokey", "-i", path, "-map", "0:v:0", "-an", "-vf", "showinfo", "-vsync", "0", "-f", "null", "-"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    let Ok(out) = out else { return vec![] };
+    parse_keyframes(&String::from_utf8_lossy(&out.stderr))
+}
+
+fn parse_keyframes(text: &str) -> Vec<f64> {
+    let mut v: Vec<f64> = text
+        .lines()
+        .filter(|l| l.contains("Parsed_showinfo"))
+        .filter_map(|l| {
+            let r = l.split("pts_time:").nth(1)?;
+            r.split_whitespace().next()?.parse::<f64>().ok()
+        })
+        .collect();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    v
+}
+
 fn parse_av_offset(text: &str) -> Option<f64> {
     let mut tb: [f64; 2] = [0.0; 2];
     let mut first: [Option<f64>; 2] = [None; 2];
@@ -207,6 +232,25 @@ pub struct Job {
     /// Even out the audio loudness (EBU R128 loudnorm).
     #[serde(default)]
     pub normalize: bool,
+    /// Other clips joined after this one, in order (each with its own cuts).
+    #[serde(default)]
+    pub parts: Vec<Part>,
+}
+
+/// A clip joined onto the end of the job's own clip.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Part {
+    pub probe: Probe,
+    pub segments: Vec<[f64; 2]>,
+}
+
+/// One piece of the output: a stretch of one source file.
+#[derive(Debug, Clone)]
+struct Src {
+    path: String,
+    start: f64,
+    end: f64,
+    audio: bool,
 }
 
 /// Single-pass loudness normalisation to -14 LUFS. loudnorm upsamples to
@@ -319,6 +363,41 @@ pub struct Plan {
 }
 
 impl Job {
+    pub fn joined(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    /// Every piece of the output in order: this clip's cuts, then each joined clip's.
+    fn srcs(&self, p: &Probe) -> Vec<Src> {
+        let mut v: Vec<Src> = self
+            .cuts(p)
+            .into_iter()
+            .map(|(a, b)| Src { path: p.path.clone(), start: a, end: b, audio: p.has_audio })
+            .collect();
+        for part in &self.parts {
+            for [a, b] in &part.segments {
+                let (a, b) = (a.max(0.0), b.min(part.probe.duration));
+                if b - a >= 0.05 {
+                    v.push(Src { path: part.probe.path.clone(), start: a, end: b, audio: part.probe.has_audio });
+                }
+            }
+        }
+        v
+    }
+
+    fn any_audio(&self, p: &Probe) -> bool {
+        p.has_audio || self.parts.iter().any(|x| x.probe.has_audio)
+    }
+
+    /// Size of all pieces as they are in their sources.
+    fn src_bytes(&self, p: &Probe) -> f64 {
+        let part = |pr: &Probe, segs: &[[f64; 2]]| -> f64 {
+            let d: f64 = segs.iter().map(|[a, b]| (b.min(pr.duration) - a.max(0.0)).max(0.0)).sum();
+            pr.size_bytes as f64 * d / pr.duration.max(0.001)
+        };
+        part(p, &self.segments) + self.parts.iter().map(|x| part(&x.probe, &x.segments)).sum::<f64>()
+    }
+
     /// Segments clamped to the clip, too-short ones dropped.
     pub fn cuts(&self, p: &Probe) -> Vec<(f64, f64)> {
         self.segments
@@ -330,15 +409,16 @@ impl Job {
 }
 
 pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
-    let cuts = job.cuts(p);
-    let dur: f64 = cuts.iter().map(|(a, b)| b - a).sum();
+    let srcs = job.srcs(p);
+    let dur: f64 = srcs.iter().map(|x| x.end - x.start).sum();
     if dur < 0.1 {
         return Err("The selection is too short.".into());
     }
-    let multi = cuts.len() > 1;
-    let has_audio = p.has_audio && !job.mute;
-    let copy_est_mb = p.size_bytes as f64 * (dur / p.duration.max(0.001)) / MB;
-    let src_kbps = (p.size_bytes as f64 * 8.0 / p.duration.max(0.001) / 1000.0) as u32;
+    let joined = job.joined();
+    let multi = srcs.len() > 1;
+    let has_audio = job.any_audio(p) && !job.mute;
+    let copy_est_mb = job.src_bytes(p) / MB;
+    let src_kbps = (job.src_bytes(p) * 8.0 / dur.max(0.001) / 1000.0) as u32;
 
     let base = Plan {
         mode: Mode::Copy,
@@ -368,7 +448,14 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
 
     let target = match job.target_mb {
         None => {
-            return Ok(named(if job.exact {
+            return Ok(named(if joined {
+                Plan {
+                    mode: Mode::Reencode,
+                    est_mb: None,
+                    summary: "Joined clips are re-encoded at high quality into one file.".into(),
+                    ..base
+                }
+            } else if job.exact {
                 Plan {
                     mode: Mode::Reencode,
                     est_mb: None,
@@ -397,7 +484,7 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
     };
 
     // Already small enough: no need to touch quality.
-    if !job.exact && copy_est_mb <= target * 0.95 {
+    if !job.exact && !joined && copy_est_mb <= target * 0.95 {
         return Ok(named(Plan {
             summary: format!(
                 "Already fits: lossless cut (~{}), no compression needed.",
@@ -664,10 +751,10 @@ const LOUDNORM: &str = "loudnorm=I=-14:TP=-1.5:LRA=11";
 /// One cut: a plain seek, so `-vf`/`-af` can be added later (`filtered` = false).
 /// Several cuts: one seeked input per cut, joined with the concat filter so the
 /// joins are frame-accurate; `post_v`/`post_a` run on the joined result.
-fn source_args(p: &Probe, cuts: &[(f64, f64)], audio: bool, post_v: &[String], post_a: Option<&str>) -> (Vec<String>, bool) {
+fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v: &[String], post_a: Option<&str>) -> (Vec<String>, bool) {
     let mut a = vec![s("-y")];
-    if let [(start, end)] = cuts {
-        a.extend([s("-ss"), format!("{start:.3}"), s("-i"), p.path.clone(), s("-t"), format!("{:.3}", end - start)]);
+    if let ([x], None) = (srcs, dims) {
+        a.extend([s("-ss"), format!("{:.3}", x.start), s("-i"), x.path.clone(), s("-t"), format!("{:.3}", x.end - x.start)]);
         a.extend([s("-map"), s("0:v:0")]);
         if audio {
             a.extend([s("-map"), s("0:a:0?")]);
@@ -676,16 +763,29 @@ fn source_args(p: &Probe, cuts: &[(f64, f64)], audio: bool, post_v: &[String], p
     }
     let mut graph = String::new();
     let mut joined = String::new();
-    for (i, (start, end)) in cuts.iter().enumerate() {
-        a.extend([s("-ss"), format!("{start:.3}"), s("-t"), format!("{:.3}", end - start), s("-i"), p.path.clone()]);
-        graph += &format!("[{i}:v:0]setpts=PTS-STARTPTS[v{i}];");
+    for (i, x) in srcs.iter().enumerate() {
+        let d = x.end - x.start;
+        a.extend([s("-ss"), format!("{:.3}", x.start), s("-t"), format!("{d:.3}"), s("-i"), x.path.clone()]);
+        // Joined clips differ in size and frame rate: bring each to the first clip's.
+        let norm = match dims {
+            Some((w, h, f)) => format!(",scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={f:.3}"),
+            None => String::new(),
+        };
+        graph += &format!("[{i}:v:0]setpts=PTS-STARTPTS{norm}[v{i}];");
         joined += &format!("[v{i}]");
         if audio {
-            graph += &format!("[{i}:a:0]asetpts=PTS-STARTPTS[a{i}];");
+            if dims.is_none() {
+                graph += &format!("[{i}:a:0]asetpts=PTS-STARTPTS[a{i}];");
+            } else if x.audio {
+                graph += &format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}];");
+            } else {
+                // a clip without sound gets silence, so the join keeps its length
+                graph += &format!("anullsrc=r=48000:cl=stereo,atrim=duration={d:.3},asetpts=PTS-STARTPTS[a{i}];");
+            }
             joined += &format!("[a{i}]");
         }
     }
-    let n = cuts.len();
+    let n = srcs.len();
     if audio {
         graph += &format!("{joined}concat=n={n}:v=1:a=1[vj][aj];");
     } else {
@@ -773,13 +873,15 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
     runner.cancelled.store(false, Ordering::SeqCst);
     let pl = plan(job, p)?;
     let cuts = job.cuts(p);
-    let multi = cuts.len() > 1;
+    let srcs = job.srcs(p);
+    let dims = job.joined().then_some((p.width, p.height, p.fps));
+    let multi = srcs.len() > 1;
     let gpu = if job.gpu { detect_gpu() } else { None };
     let input = Path::new(&p.path);
     let dur = pl.duration;
-    let audio = p.has_audio && !job.mute;
+    let audio = job.any_audio(p) && !job.mute;
     let name = job.name.as_deref();
-    let cuts_note = if multi { format!(" {} cuts", cuts.len()) } else { String::new() };
+    let cuts_note = if multi { format!(" {} cuts", srcs.len()) } else { String::new() };
 
     match pl.mode {
         Mode::Copy => {
@@ -790,7 +892,7 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 export_copy_multi(runner, job, p, &cuts, &out, &ext, progress)?;
                 return Ok(out);
             }
-            let (mut a, _) = source_args(p, &cuts, audio, &[], None);
+            let (mut a, _) = source_args(&srcs, dims, audio, &[], None);
             if !audio {
                 a.extend([s("-c"), s("copy"), s("-an")]);
             } else if job.normalize {
@@ -810,7 +912,7 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
         }
         Mode::Reencode => {
             let (out, _) = output_path(input, "mp4", name);
-            let (mut a, filtered) = source_args(p, &cuts, audio, &[], job.normalize.then_some(LOUDNORM));
+            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], job.normalize.then_some(LOUDNORM));
             match gpu {
                 Some(g) => {
                     a.extend([s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
@@ -845,8 +947,8 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 vf.push(s("fps=30"));
             }
             let with_audio = pl.audio_kbps > 0;
-            let (src1, _) = source_args(p, &cuts, false, &vf, None);
-            let (src2, filtered) = source_args(p, &cuts, with_audio, &vf, job.normalize.then_some(LOUDNORM));
+            let (src1, _) = source_args(&srcs, dims, false, &vf, None);
+            let (src2, filtered) = source_args(&srcs, dims, with_audio, &vf, job.normalize.then_some(LOUDNORM));
             let video_args = |kbps: u32, pass: u8| {
                 let mut v = match gpu {
                     Some(g) => {
@@ -1047,6 +1149,7 @@ mod tests {
             mute: false,
             gpu: false,
             normalize: false,
+            parts: vec![],
         }
     }
 
@@ -1057,6 +1160,32 @@ mod tests {
         // 20 + 10 + 20 (clamped to the 120 s clip) = 50 s
         assert!((pl.duration - 50.0).abs() < 1e-9, "{}", pl.duration);
         assert!((pl.src_est_mb - 250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn joined_clips_plan_and_graph() {
+        let p = probe_fixture(1920, 1080, 60.0, 100.0, 500.0);
+        let mut other = probe_fixture(1280, 720, 30.0, 40.0, 80.0);
+        other.path = "other.mp4".into();
+        other.has_audio = false;
+        let mut j = job(10.0, 30.0, None);
+        j.parts = vec![Part { probe: other, segments: vec![[0.0, 10.0]] }];
+        let pl = plan(&j, &p).unwrap();
+        assert_eq!(pl.mode, Mode::Reencode);
+        assert!((pl.duration - 30.0).abs() < 1e-6);
+        let srcs = j.srcs(&p);
+        let (a, filtered) = source_args(&srcs, Some((1920, 1080, 60.0)), true, &[], None);
+        let g = a.join(" ");
+        assert!(filtered);
+        assert!(g.contains("concat=n=2:v=1:a=1") && g.contains("anullsrc") && g.contains("pad=1920:1080"));
+        let t = plan(&{ let mut k = j.clone(); k.target_mb = Some(5.0); k }, &p).unwrap();
+        assert_eq!(t.mode, Mode::Target);
+    }
+
+    #[test]
+    fn parses_keyframe_times() {
+        let t = "[Parsed_showinfo_0 @ 0x1] n:   0 pts:      0 pts_time:0       pos: 48 fmt:yuv420p\n[Parsed_showinfo_0 @ 0x1] n:   1 pts:  90000 pts_time:1.5     pos: 99 fmt:yuv420p\nother pts_time:9";
+        assert_eq!(parse_keyframes(t), vec![0.0, 1.5]);
     }
 
     #[test]
