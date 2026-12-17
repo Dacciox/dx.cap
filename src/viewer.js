@@ -643,7 +643,7 @@ const video = (() => {
     $("vmsg").hidden = true;
     v.src = convertFileSrc(p);
     v.playbackRate = SPEEDS[speedI];
-    $("vname").textContent = fileName(p);
+    $("vtitle").textContent = fileName(p);
     $("vedit").hidden = false;
     setTitle(fileName(p));
     sync();
