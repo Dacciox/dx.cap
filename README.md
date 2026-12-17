@@ -6,6 +6,7 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 
 - **Trim** clips with one or several cuts, joined into one file, lossless or frame-exact.
 - **Shrink to a target size** (Discord 10/20/50/500 MB or custom), with GPU encoding where available.
+- **Join clips**: splice several clips (each with its own cuts) into one file with the Join button, scaled to the first clip's size.
 - **Batch**: open several clips as tabs and export them all in one go.
 - **Normalize audio**, take full-res snapshots, copy the result to the clipboard, optionally delete the original.
 - **Clip library** with thumbnails, browsing of your clip folder, renaming and Recycle Bin delete.
@@ -34,6 +35,8 @@ Windows only. Details below.
 | ↑ / ↓, M | Preview volume, mute |
 | S | Snapshot: save the current frame as a full-res PNG from the original |
 | A | Add a cut at the playhead |
+| J | Join other clips onto this one |
+| Ctrl+← / → | Previous / next keyframe (← / → step one frame) |
 | Del | Remove the active cut |
 | Tab / Shift+Tab | Next / previous cut |
 | Ctrl+Z | Undo the last cut change |

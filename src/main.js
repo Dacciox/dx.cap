@@ -64,6 +64,11 @@ const stemOf = (p) => fileName(p).replace(/\.[^.]+$/, "");
 const GAP = 0.05; // smallest space left between two cuts
 const cur = () => state.cuts[state.active];
 const multi = () => state.cuts.length > 1;
+// Joined clips: a host clip lists the ids of the clips appended after it (`joins`); each of those points back (`joinedInto`).
+const clipById = (id) => state.clips.find((c) => c.id === id);
+const hostOf = (c) => (c && c.joinedInto != null ? clipById(c.joinedInto) || c : c);
+const joinMembers = (h) => (h?.joins || []).map(clipById).filter(Boolean);
+const joinGroup = (c) => { const h = hostOf(c); return h ? [h, ...joinMembers(h)] : []; };
 const totalLen = () => state.cuts.reduce((t, c) => t + (c.b - c.a), 0);
 
 // ------------------------------------------------------------ loading
@@ -213,6 +218,7 @@ function saveCurrent() {
   });
 }
 const workClip = () => ({
+  joins: state.clips[state.cur]?.joins,
   probe: state.probe, cuts: state.cuts, outName: state.outName, targetMb: state.targetMb,
   exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
 });
@@ -416,6 +422,77 @@ $("prev-btn").onclick = () => stepBy(-1);
 $("next-btn").onclick = () => stepBy(1);
 $("exact").addEventListener("change", () => setTimeout(paintSteps, 0));
 paintSteps();
+
+// ------------------------------------------------------------ join clips
+const jpop = () => $("join-pop");
+const durOfClip = (c) => (c === state.clips[state.cur] ? state.cuts : c.cuts).reduce((t, k) => t + (k.b - k.a), 0);
+function paintJoin() {
+  const n = joinGroup(state.clips[state.cur]).length;
+  const many = n > 1;
+  $("join-btn").classList.toggle("on", many);
+  $("join-badge").hidden = !many;
+  $("join-badge").textContent = many ? n : "";
+}
+function closeJoin() { jpop().hidden = true; $("join-btn").classList.remove("open"); }
+function joinChanged() {
+  renderJoinPop();
+  renderTabs();
+  updatePlan();
+}
+function renderJoinPop() {
+  const cur = state.clips[state.cur];
+  if (!cur) return closeJoin();
+  const host = hostOf(cur), group = joinGroup(cur);
+  const thumb = (c) => (c.thumb ? `<img src="${c.thumb}" alt="" />` : "<i></i>");
+  const rows = group.map((c, i) => `<div class="jr${c === cur ? " cur" : ""}" data-id="${c.id}">
+      <span class="jn">${i + 1}</span><span class="jt">${thumb(c)}</span>
+      <span class="jm"><b>${escapeHtml(stemOf(c.path))}</b><small class="num">${fmt(durOfClip(c))}${c === host ? " · first" : ""}</small></span>
+      ${i ? `<button class="jb" data-act="up" title="Move earlier"${i === 1 ? " disabled" : ""}>↑</button><button class="jb" data-act="down" title="Move later"${i === group.length - 1 ? " disabled" : ""}>↓</button><button class="jb" data-act="rm" title="Remove from the join">✕</button>` : ""}
+    </div>`).join("");
+  const spare = state.clips.filter((c) => !group.includes(c) && c.joinedInto == null && !c.joins?.length);
+  const add = spare.map((c) => `<div class="jr add" data-add="${c.id}"><span class="jn">＋</span><span class="jt">${thumb(c)}</span><span class="jm"><b>${escapeHtml(stemOf(c.path))}</b><small class="num">${fmt(durOfClip(c))}</small></span></div>`).join("");
+  const total = group.reduce((t, c) => t + durOfClip(c), 0);
+  jpop().innerHTML = `<h5>${group.length > 1 ? "Joined clips" : "Join onto the end of this clip"}</h5>${group.length > 1 ? rows : ""}${group.length > 1 && spare.length ? '<h5 class="sub">Add another</h5>' : ""}${add}
+    <div class="jr add" data-open="1"><span class="jn">⋯</span><span class="jm"><b>Open another file…</b></span></div>
+    <div class="jfoot"><span>${group.length > 1 ? "Clips with other sizes are scaled to the first one's." : "Uses each clip's own cuts."}</span>${group.length > 1 ? `<b class="num">${fmt(total)}</b>` : ""}</div>`;
+}
+function openJoin() {
+  if (!state.probe || state.exporting) return;
+  renderJoinPop();
+  const r = $("join-btn").getBoundingClientRect(), p = jpop();
+  p.hidden = false;
+  p.style.left = Math.max(8, Math.min(Math.round(r.left - 20), innerWidth - p.offsetWidth - 12)) + "px";
+  p.style.top = Math.max(8, Math.round(r.top - p.offsetHeight - 8)) + "px";
+  $("join-btn").classList.add("open");
+}
+$("join-btn").onclick = (e) => { e.stopPropagation(); jpop().hidden ? openJoin() : closeJoin(); };
+jpop().onclick = (e) => {
+  e.stopPropagation();
+  const cur = state.clips[state.cur], host = hostOf(cur);
+  const btn = e.target.closest(".jb");
+  const row = e.target.closest(".jr");
+  if (!row || !host) return;
+  if (row.dataset.open) { closeJoin(); return void pickFile(); }
+  if (row.dataset.add) {
+    const c = clipById(Number(row.dataset.add));
+    if (c) { (host.joins ||= []).push(c.id); c.joinedInto = host.id; joinChanged(); }
+    return;
+  }
+  const c = clipById(Number(row.dataset.id));
+  if (!c) return;
+  if (btn && btn.dataset.act) {
+    const at = host.joins.indexOf(c.id);
+    if (btn.dataset.act === "rm") { host.joins.splice(at, 1); c.joinedInto = null; }
+    else {
+      const to = at + (btn.dataset.act === "up" ? -1 : 1);
+      if (to >= 0 && to < host.joins.length) [host.joins[at], host.joins[to]] = [host.joins[to], host.joins[at]];
+    }
+    return joinChanged();
+  }
+  closeJoin(); // click a clip: go edit its cuts
+  if (c !== cur) showEntry(entryOfClip(c));
+};
+document.addEventListener("pointerdown", (e) => { if (!jpop().hidden && !e.target.closest("#join-pop, #join-btn")) closeJoin(); });
 
 function seek(t) {
   video.currentTime = clamp(t, 0, dur());
@@ -930,16 +1007,25 @@ function jobFrom(c) {
     mute: c.mute,
     gpu: useGpu(),
     normalize: c.normalize && !c.mute && !!c.probe.has_audio,
+    parts: (c.joins || []).map(clipById).filter(Boolean).map((x) => {
+      const live = x === state.clips[state.cur]; // the clip on screen has newer cuts than its saved copy
+      return { probe: live ? state.probe : x.probe, segments: (live ? state.cuts : x.cuts).map((k) => [k.a, k.b]) };
+    }),
   };
 }
-const job = () => jobFrom(workClip());
+// The plan and estimates always describe the whole join, also while one of its other clips is on screen.
+const job = () => {
+  const c = state.clips[state.cur], h = hostOf(c);
+  return h && h !== c ? jobFrom(h) : jobFrom(workClip());
+};
 
 let planOk = false;
 async function updatePlan() {
   if (!state.probe) return;
   const forProbe = state.probe;
   try {
-    const p = await invoke("plan", { job: job(), probe: forProbe });
+    const cc = state.clips[state.cur], hh = hostOf(cc);
+    const p = await invoke("plan", { job: job(), probe: hh && hh !== cc ? hh.probe : forProbe });
     if (state.probe !== forProbe) return; // switched to another clip meanwhile
     const codec = `H.264${useGpu() ? ` · ${state.gpuName} GPU` : ""}`;
     $("est-src").textContent = fmtMb(p.src_est_mb);
@@ -957,6 +1043,7 @@ async function updatePlan() {
     }
     $("est").title = p.summary;
     paintSteps();
+    paintJoin();
     $("est").hidden = false;
     $("plan-err").hidden = true;
     planOk = true;
@@ -968,9 +1055,10 @@ async function updatePlan() {
     $("outname").hidden = true;
   }
   // A clip that was exported and then edited needs exporting again.
-  const c = state.clips[state.cur];
+  const c = hostOf(state.clips[state.cur]);
   if (c && c.status === "done" && c.sig && planOk && c.sig !== JSON.stringify(job())) {
     c.status = "ready";
+    joinMembers(c).forEach((m) => { m.status = "ready"; });
     renderClipList();
   }
   renderExportBtn();
@@ -1085,7 +1173,7 @@ function renderExportBtn() {
   const b = $("export-btn");
   if (b.classList.contains("done") && !state.exporting) return;
   // Every tab exports on its own, one at a time: while one runs, the other tabs can queue theirs (and unqueue again).
-  const cur = state.clips[state.cur];
+  const cur = hostOf(state.clips[state.cur]);
   const qi = state.queue.indexOf(cur);
   if (state.exporting && cur === runClip) {
     b.classList.remove("done");
@@ -1164,6 +1252,7 @@ function runSegs(frac) {
 // Exports the clip of the current tab (each tab exports on its own).
 async function doExport(queued) {
   if (state.exporting) return;
+  if (queued) queued = hostOf(queued);
   if (!queued && (!state.probe || !planOk)) return;
   if (!queued) saveCurrent();
   const single = true;
@@ -1174,7 +1263,7 @@ async function doExport(queued) {
   renderClipList();
   const outs = [], failed = [];
   let cancelled = false;
-  const cur = queued || state.clips[state.cur];
+  const cur = queued || hostOf(state.clips[state.cur]);
   const next = () => (runInfo.done === 0 ? cur : undefined);
   try {
     for (let c; (c = next()); ) {
@@ -1222,6 +1311,7 @@ async function doExport(queued) {
   } finally {
     state.exporting = false;
     runClip = null;
+    for (const m of joinMembers(cur)) { m.status = cur.status === "running" ? "ready" : cur.status; m.result = cur.result; }
     refreshTaskbar();
     state.clips.forEach((c) => { delete c.tried; delete c.hold; });
     renderClipList();
@@ -1238,7 +1328,7 @@ async function doExport(queued) {
 // Starts the next queued tab's export (queued tabs that were closed or already exported are skipped).
 function runNextQueued() {
   while (state.queue.length) {
-    const c = state.queue.shift();
+    const c = hostOf(state.queue.shift());
     if (!state.clips.includes(c) || c.status === "running" || c.status === "done") continue;
     renderClipList();
     doExport(c);
@@ -1422,7 +1512,7 @@ $("snap-btn").onclick = takeSnapshot;
 
 $("export-btn").onclick = () => {
   if (!state.exporting) return doExport();
-  const cur = state.clips[state.cur];
+  const cur = hostOf(state.clips[state.cur]);
   if (cur === runClip) return invoke("cancel");
   const qi = state.queue.indexOf(cur);
   if (qi >= 0) state.queue.splice(qi, 1);
@@ -1709,6 +1799,9 @@ function removeClip(i) {
   const c = state.clips[i];
   if (!c || c.status === "running") return;
   state.queue = state.queue.filter((x) => x !== c);
+  joinMembers(c).forEach((m) => { m.joinedInto = null; }); // closing the first clip of a join releases the others
+  const hostC = c.joinedInto != null && clipById(c.joinedInto);
+  if (hostC) hostC.joins = hostC.joins.filter((id) => id !== c.id);
   const e = entryOfClip(c), pos = state.order.indexOf(e);
   const wasActive = e.uid === activeUid();
   state.order.splice(pos, 1);
@@ -1734,6 +1827,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape" && !$("ctx").hidden) return hideCtx();
+  if (e.key === "Escape" && !jpop().hidden) return closeJoin();
   if (e.ctrlKey && e.key.toLowerCase() === "o") return e.preventDefault(), pickFile();
   if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "w") {
     // Close the tab on screen (the library has none).
@@ -1752,6 +1846,7 @@ document.addEventListener("keydown", (e) => {
     case "o": case "O": setOut(); break;
     case "ArrowLeft": e.preventDefault(); if (e.ctrlKey) stepBy(-1, true); else { video.pause(); seek(video.currentTime - step); } break;
     case "ArrowRight": e.preventDefault(); if (e.ctrlKey) stepBy(1, true); else { video.pause(); seek(video.currentTime + step); } break;
+    case "j": case "J": if (!e.ctrlKey) jpop().hidden ? openJoin() : closeJoin(); break;
     case "m": case "M": toggleMute(); break;
     case "s": case "S": if (!e.ctrlKey) takeSnapshot(); break;
     case "ArrowUp": e.preventDefault(); nudgeVolume(0.05); break;
