@@ -190,29 +190,31 @@ html, body { background: var(--bg); }
 .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .flash.go { animation: fl .35s; }
 @keyframes fl { 0% { opacity: .5; } 100% { opacity: 0; } }
-/* Controls sit over the bottom of the picture on a soft shadow, the same in the window and in fullscreen; they fade out while the mouse rests. */
-#vscrim { position: absolute; left: 0; right: 0; bottom: 0; height: 40%; max-height: 220px; background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, .55) 55%, rgba(0, 0, 0, .82)); pointer-events: none; transition: opacity .28s ease; }
-#vtitle { position: absolute; left: 14px; top: 12px; right: 70px; font-size: 12.5px; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; display: none; transition: opacity .28s ease; }
-#vtscrim { position: absolute; left: 0; right: 0; top: 0; height: 90px; background: linear-gradient(180deg, rgba(0, 0, 0, .6), rgba(0, 0, 0, 0)); pointer-events: none; display: none; transition: opacity .28s ease; }
-#vwrap:fullscreen #vtitle, #vwrap:fullscreen #vtscrim { display: block; }
-#vwrap #vseek, #vwrap #vbar { position: absolute; left: 12px; right: 12px; z-index: 2; transition: opacity .28s ease; }
-#vwrap #vbar { bottom: 8px; background: transparent; border: 0; padding: 0; }
-#vwrap #vseek { bottom: 42px; padding: 0 8px; }
-#vbar .ib { color: #d9d9dc; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
-#vbar .ib:hover:not(:disabled) { color: #fff; }
-#vbar .ib.on { color: var(--accent); }
-#vbar .ib.edit { color: var(--accent); }
-#vbar .play { background: transparent; border: 0; color: #fff; width: 32px; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6)); }
+/* Windowed: the timeline and buttons are one slim solid bar under the video (nothing is covered).
+   Fullscreen: the same controls float over the picture on a soft gradient shadow and fade out while the mouse rests. */
+#vscrim, #vtscrim, #vtitle { display: none; position: absolute; pointer-events: none; transition: opacity .28s ease; }
+#vseek { background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 8px 8px 0 0; padding: 2px 8px 0; margin-top: 0; }
+#vbar .play { background: transparent; border: 0; color: var(--text); width: 32px; }
 #vbar .play svg { width: 19px; height: 19px; }
-#vbar .tm { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
-#vbar .tm .d { color: #c4c4c8; }
-#vbar .sep { background: rgba(255, 255, 255, .22); }
-#vseek input::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--accent) var(--p, 0%), rgba(255, 255, 255, .3) var(--p, 0%)); }
+#vbar { border-top: 0; border-radius: 0 0 8px 8px; margin-top: -6px; }
+#vwrap:fullscreen #vscrim { display: block; left: 0; right: 0; bottom: 0; height: 40%; max-height: 220px; background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, .55) 55%, rgba(0, 0, 0, .82)); }
+#vwrap:fullscreen #vtscrim { display: block; left: 0; right: 0; top: 0; height: 90px; background: linear-gradient(180deg, rgba(0, 0, 0, .6), rgba(0, 0, 0, 0)); }
+#vwrap:fullscreen #vtitle { display: block; left: 14px; top: 12px; right: 70px; font-size: 12.5px; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #vwrap:fullscreen { gap: 0; padding: 0; background: #000; }
 #vwrap:fullscreen #vstage { border: 0; border-radius: 0; }
-#vwrap:fullscreen #vseek { left: 14px; right: 14px; bottom: 50px; }
-#vwrap:fullscreen #vbar { left: 14px; right: 14px; bottom: 14px; }
-#vwrap.idle #vseek, #vwrap.idle #vbar, #vwrap.idle #vscrim, #vwrap.idle #vtitle, #vwrap.idle #vtscrim { opacity: 0; pointer-events: none; }
+#vwrap:fullscreen #vseek, #vwrap:fullscreen #vbar { position: absolute; left: 14px; right: 14px; z-index: 2; transition: opacity .28s ease; background: transparent; border: 0; margin: 0; }
+#vwrap:fullscreen #vseek { bottom: 50px; padding: 0 8px; border-radius: 0; }
+#vwrap:fullscreen #vbar { bottom: 14px; padding: 0; border-radius: 0; }
+#vwrap:fullscreen #vbar .ib { color: #d9d9dc; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
+#vwrap:fullscreen #vbar .ib:hover:not(:disabled) { color: #fff; }
+#vwrap:fullscreen #vbar .ib.on, #vwrap:fullscreen #vbar .ib.edit { color: var(--accent); }
+#vwrap:fullscreen #vbar .play { background: transparent; border: 0; color: #fff; width: 32px; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6)); }
+#vwrap:fullscreen #vbar .play svg { width: 19px; height: 19px; }
+#vwrap:fullscreen #vbar .tm { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+#vwrap:fullscreen #vbar .tm .d { color: #c4c4c8; }
+#vwrap:fullscreen #vbar .sep { background: rgba(255, 255, 255, .22); }
+#vwrap:fullscreen #vseek input::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--accent) var(--p, 0%), rgba(255, 255, 255, .3) var(--p, 0%)); }
+#vwrap.idle:fullscreen #vseek, #vwrap.idle:fullscreen #vbar, #vwrap.idle:fullscreen #vscrim, #vwrap.idle:fullscreen #vtitle, #vwrap.idle:fullscreen #vtscrim { opacity: 0; pointer-events: none; }
 #vwrap.idle:fullscreen, #vwrap.idle:fullscreen * { cursor: none; } /* children set their own cursor (pointer on the picture), so it has to be forced on all of them */
 
 /* ---- own title bar (window has no native frame): logo, title, always-on-top pin, min / max / close */
