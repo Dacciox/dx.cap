@@ -396,8 +396,8 @@ function keyframesOf(path) {
 }
 function paintSteps() {
   const kf = keyframeMode();
-  $("prev-btn").innerHTML = kf ? KEY_ICON(true) : FRAME_ICON(true);
-  $("next-btn").innerHTML = kf ? KEY_ICON(false) : FRAME_ICON(false);
+  $("prev-btn").innerHTML = kf ? FRAME_ICON(true) : KEY_ICON(true);
+  $("next-btn").innerHTML = kf ? FRAME_ICON(false) : KEY_ICON(false);
   $("prev-btn").title = kf ? "Previous keyframe (Ctrl+←)" : "Previous frame (←)";
   $("next-btn").title = kf ? "Next keyframe (Ctrl+→)" : "Next frame (→)";
 }
