@@ -441,6 +441,8 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #lib-search:focus { width: 220px; box-shadow: var(--ring); }
 .clip { border-radius: 8px; border-color: #38383b; transition: transform .22s var(--ease), box-shadow .25s var(--ease), border-color .18s, background .18s;
   animation: rise .45s var(--ease) both; animation-delay: calc(var(--i, 0) * 38ms); }
+
+.clip.still { animation: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
 .clip:hover { transform: translateY(-3px); border-color: rgba(61,191,178,.7); box-shadow: 0 12px 26px rgba(0,0,0,.45), 0 0 0 1px rgba(61,191,178,.1); }
 .clip:active { transform: translateY(-1px) scale(.985); transition-duration: .06s; }
