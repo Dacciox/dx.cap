@@ -2039,10 +2039,12 @@ async function refreshLibrary() {
   // new ones slide in from the side. The mirror image of the delete animation.
   const olds = new Map();
   if (hadClips) for (const el of $("lib-grid").querySelectorAll(".clip")) olds.set(el.dataset.path, { r: el.getBoundingClientRect(), img: el.querySelector("img") });
+  lib.live = hadClips; // live update: cards must not replay their CSS entrance (the "rise" fade) or the whole grid blinks
   lib.adopt = new Map([...$("lib-grid").querySelectorAll(".clip")].filter((el) => el.querySelector("img")).map((el) => [el.dataset.key, el.querySelector("img")]));
   renderFolderSelect();
   filterLibrary();
   lib.adopt = null;
+  lib.live = false;
   if (keep) $("lib-grid").scrollTop = keep;
   if (olds.size) animateArrivals(olds);
 }
@@ -2231,6 +2233,7 @@ function renderMoreClips() {
     if (grp) { c.dataset.g = grp; if (lib.shut.has(grp)) c.classList.add("gshut"); }
     const isShot = e.kind === "image";
     c.className = (e.name.startsWith("Replay ") ? "clip rp" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
+    if (lib.live) c.classList.add("still");
     c.title = e.path;
     c.dataset.path = e.path;
     c.dataset.key = `${e.path}|${e.mtime}`;
@@ -2951,9 +2954,9 @@ renderTabs();
 // The global hook is meant to see every key, but when it doesn't (the app itself is focused) the
 // window reports the combo; the backend ignores a key it already got from the hook.
 {
-  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Process"]);
+  const skip = new Set(["Control", "Alt", "Shift", "Meta"]);
   const send = (e) => {
-    if (skip.has(e.key) || (e.isComposing && e.key !== "Dead") || (typeof cap !== "undefined" && cap.key) || rp.listening) return;
+    if (skip.has(e.key) || (e.isComposing && e.key !== "Dead" && e.key !== "Process") || (typeof cap !== "undefined" && cap.key) || rp.listening) return;
     if (e.target.closest?.("input, textarea, select")) return;
     const c = e.code || "";
     const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
