@@ -656,10 +656,14 @@ const video = (() => {
     $("vtime").innerHTML = `${fmt(v.currentTime)} <span class="d">/ ${fmt(dur)}</span>`;
     if (dur && !seeking) { $("vrange").value = (v.currentTime / dur) * 1000; setP($("vrange")); }
   }
+  // Fullscreen controls hide 1.5 s after the last mouse move, at once when the mouse leaves the window.
+  // They stay while hovering the bars, while paused, or while the speed picker is open.
+  let overBar = false;
+  const canIdle = () => !v.paused && $("spop").hidden;
   function wake() {
     wrap.classList.remove("idle");
     clearTimeout(idleT);
-    if (!v.paused && $("spop").hidden) idleT = setTimeout(() => wrap.classList.add("idle"), 2200);
+    if (canIdle() && !overBar) idleT = setTimeout(() => wrap.classList.add("idle"), 1500);
   }
   let seeking = false;
   v.ontimeupdate = sync;
@@ -748,6 +752,11 @@ const video = (() => {
     $("vtip").textContent = fmt(f * (v.duration || 0));
   };
   wrap.addEventListener("mousemove", wake);
+  for (const id of ["vbar", "vseek", "spop"]) {
+    $(id).addEventListener("mouseenter", () => { overBar = true; wake(); });
+    $(id).addEventListener("mouseleave", () => { overBar = false; wake(); });
+  }
+  document.documentElement.addEventListener("mouseleave", () => { overBar = false; clearTimeout(idleT); if (canIdle()) wrap.classList.add("idle"); });
   wrap.addEventListener("mousedown", wake);
 
   function key(e) {
