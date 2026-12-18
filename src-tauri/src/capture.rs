@@ -115,7 +115,7 @@ pub fn debounce(slot: usize) -> bool {
 #[tauri::command]
 pub fn hotkey_dom(app: AppHandle, combo: String) {
     let cfg = load_config(&app);
-    let is = |k: &str| k.eq_ignore_ascii_case(&combo);
+    let is = |k: &str| replay::hotkey_same(k, &combo);
     let act = if is(&cfg.full_key) {
         Some(ACT_FULL)
     } else if is(&cfg.region_key) {

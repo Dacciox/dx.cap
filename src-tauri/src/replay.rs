@@ -693,7 +693,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         let res = ffmpeg::command()
             .args(["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
             .arg(&list)
-            .args(["-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
+            .args(["-t", &want.to_string(), "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
             .arg(&out)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -1260,6 +1260,24 @@ mod hook {
         hit.then_some(1)
     }
 
+    /// Do these two hotkey texts name the same combo (whatever spelling each uses)?
+    pub fn same(a: &str, b: &str) -> bool {
+        if a.eq_ignore_ascii_case(b) {
+            return true;
+        }
+        match (parse(a), parse(b)) {
+            (Some((c1, a1, s1, k1)), Some((c2, a2, s2, k2))) => {
+                (c1, a1, s1) == (c2, a2, s2)
+                    && match (k1, k2) {
+                        (Key::Scan(x, e), Key::Scan(y, f)) => x == y && e == f,
+                        (Key::Vk(x), Key::Vk(y)) => x == y,
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
     pub fn set_binds(app: &AppHandle, binds: &[(u8, &str)]) {
         let _ = APP.set(app.clone());
         *BINDS.lock().unwrap() = binds.iter().filter_map(|(id, s)| parse(s).map(|combo| Bind { id: *id, combo, down: false })).collect();
@@ -1378,6 +1396,9 @@ mod hook {
 mod hook {
     use super::*;
     pub fn set(_: &AppHandle, _: &str, _: bool) {}
+    pub fn same(a: &str, b: &str) -> bool {
+        a.eq_ignore_ascii_case(b)
+    }
     pub fn set_binds(_: &AppHandle, _: &[(u8, &str)]) {}
     pub fn valid(_: &str) -> bool {
         true
@@ -1386,6 +1407,11 @@ mod hook {
         false
     }
     pub fn cancel_capture() {}
+}
+
+/// Do two hotkey texts name the same combo?
+pub fn hotkey_same(a: &str, b: &str) -> bool {
+    hook::same(a, b)
 }
 
 /// Does this hotkey text name a key the listener understands?

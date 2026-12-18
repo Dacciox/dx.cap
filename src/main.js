@@ -2945,7 +2945,10 @@ renderTabs();
     invoke("hotkey_dom", { combo: [...mods, name].join("+") }).catch(() => {});
   };
   window.addEventListener("keydown", send, true);
-  window.addEventListener("keyup", (e) => { if (e.code === "PrintScreen") send(e); }, true); // Print Screen only reports a key-up
+  // Some keys only report a key-up (Print Screen, and F-keys held with Alt, which Windows treats as a menu key); the backend counts a press once.
+  const downSeen = new Set();
+  window.addEventListener("keydown", (e) => downSeen.add(e.code), true);
+  window.addEventListener("keyup", (e) => { const had = downSeen.delete(e.code); if (e.code === "PrintScreen" || (!had && /^F\d+$/.test(e.code))) send(e); }, true);
 }
 
 // ------------------------------------------------------------ Alt is only a modifier here
