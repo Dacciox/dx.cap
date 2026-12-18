@@ -2019,6 +2019,7 @@ async function refreshLibrary() {
   $("lib-path").title = lib.root;
   if (!has) return;
   const gen = ++lib.gen;
+  const hadClips = !!lib.all.length && !!$("lib-grid").querySelector(".clip");
   if (!lib.all.length) $("lib-grid").innerHTML = '<div class="lib-msg">Loading clips…</div>';
   try {
     const list = await invoke("list_videos", { folder: lib.root });
@@ -2034,9 +2035,29 @@ async function refreshLibrary() {
     return;
   }
   const keep = $("lib-grid").scrollTop; // an auto-refresh must not throw the user back to the top
+  // Live update (the grid already shows clips): existing cards keep their thumbnails and glide to their new spot,
+  // new ones slide in from the side. The mirror image of the delete animation.
+  const olds = new Map();
+  if (hadClips) for (const el of $("lib-grid").querySelectorAll(".clip")) olds.set(el.dataset.path, { r: el.getBoundingClientRect(), img: el.querySelector("img") });
+  lib.adopt = new Map([...$("lib-grid").querySelectorAll(".clip")].filter((el) => el.querySelector("img")).map((el) => [el.dataset.key, el.querySelector("img")]));
   renderFolderSelect();
   filterLibrary();
+  lib.adopt = null;
   if (keep) $("lib-grid").scrollTop = keep;
+  if (olds.size) animateArrivals(olds);
+}
+function animateArrivals(olds) {
+  const ease = "cubic-bezier(.2,.8,.2,1)";
+  let n = 0;
+  for (const el of $("lib-grid").querySelectorAll(".clip")) {
+    const o = olds.get(el.dataset.path);
+    if (!o) {
+      el.animate([{ opacity: 0, transform: "translateX(-28px) scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 420, delay: Math.min(n++, 6) * 60, easing: ease, fill: "backwards" });
+      continue;
+    }
+    const b = el.getBoundingClientRect(), dx = o.r.left - b.left, dy = o.r.top - b.top;
+    if (dx || dy) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 380, easing: ease });
+  }
 }
 
 function renderFolderSelect() {
@@ -2271,6 +2292,9 @@ function renderMoreClips() {
         img.src = cached.url;
       }
     }
+    // Auto-refresh: carry the already-decoded <img> over so the thumbnail doesn't blink while the card is rebuilt.
+    const old = lib.adopt?.get(c.dataset.key), cur = c.querySelector("img");
+    if (old && cur && old.classList.contains("ok")) cur.replaceWith(old);
     frag.appendChild(c);
     if (!cached) thumbObserver.observe(c);
   }
