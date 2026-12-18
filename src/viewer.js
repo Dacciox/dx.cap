@@ -765,9 +765,9 @@ const text = (() => {
 // Global hotkeys (screenshot, region capture, replay save) must work while a viewer has the focus too.
 // The system-wide hook can miss keys when a webview is focused, so report the combo; the backend counts it once.
 {
-  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Dead", "Process"]);
+  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Process"]);
   const send = (e) => {
-    if (skip.has(e.key) || e.isComposing) return;
+    if (skip.has(e.key) || (e.isComposing && e.key !== "Dead")) return;
     const c = e.code || "";
     const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
     if (!name) return;
@@ -775,7 +775,10 @@ const text = (() => {
     invoke("hotkey_dom", { combo: [...mods, name].join("+") }).catch(() => {});
   };
   window.addEventListener("keydown", send, true);
-  window.addEventListener("keyup", (e) => { if (e.code === "PrintScreen") send(e); }, true); // Print Screen only reports a key-up
+  // Some keys only report a key-up (Print Screen, and F-keys held with Alt, which Windows treats as a menu key); the backend counts a press once.
+  const downSeen = new Set();
+  window.addEventListener("keydown", (e) => downSeen.add(e.code), true);
+  window.addEventListener("keyup", (e) => { const had = downSeen.delete(e.code); if (e.code === "PrintScreen" || (!had && /^F\d+$/.test(e.code))) send(e); }, true);
 }
 
 document.addEventListener("keydown", (e) => {
