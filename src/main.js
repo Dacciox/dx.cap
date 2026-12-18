@@ -2951,9 +2951,9 @@ renderTabs();
 // The global hook is meant to see every key, but when it doesn't (the app itself is focused) the
 // window reports the combo; the backend ignores a key it already got from the hook.
 {
-  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Process"]);
+  const skip = new Set(["Control", "Alt", "Shift", "Meta"]);
   const send = (e) => {
-    if (skip.has(e.key) || (e.isComposing && e.key !== "Dead") || (typeof cap !== "undefined" && cap.key) || rp.listening) return;
+    if (skip.has(e.key) || (e.isComposing && e.key !== "Dead" && e.key !== "Process") || (typeof cap !== "undefined" && cap.key) || rp.listening) return;
     if (e.target.closest?.("input, textarea, select")) return;
     const c = e.code || "";
     const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;

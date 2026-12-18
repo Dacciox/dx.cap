@@ -799,9 +799,9 @@ const text = (() => {
 // Global hotkeys (screenshot, region capture, replay save) must work while a viewer has the focus too.
 // The system-wide hook can miss keys when a webview is focused, so report the combo; the backend counts it once.
 {
-  const skip = new Set(["Control", "Alt", "Shift", "Meta", "Process"]);
+  const skip = new Set(["Control", "Alt", "Shift", "Meta"]);
   const send = (e) => {
-    if (skip.has(e.key) || (e.isComposing && e.key !== "Dead")) return;
+    if (skip.has(e.key) || (e.isComposing && e.key !== "Dead" && e.key !== "Process")) return;
     const c = e.code || "";
     const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
     if (!name) return;

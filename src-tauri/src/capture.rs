@@ -116,11 +116,13 @@ pub fn debounce(slot: usize) -> bool {
 pub fn hotkey_dom(app: AppHandle, combo: String, info: Option<String>) {
     let cfg = load_config(&app);
     // Dead keys (´ on a German keyboard) arrive with an odd name; log them so a miss can be diagnosed.
-    if let Some(i) = info.as_deref().filter(|i| i.contains("Dead")) {
+    // WebView2 reports a dead key as "Dead", or as "Process"/keyCode 229 when the text services are involved.
+    let dead = info.as_deref().map_or(false, |i| i.contains("Dead") || i.contains("Process") || i.contains("keyCode=229"));
+    if let Some(i) = info.as_deref().filter(|_| dead) {
         replay::log_line(&format!("window key: {combo} ({i}) replay hotkey {}", app.state::<replay::Replay>().config().hotkey));
     }
     // The combo is matched by name, or else by whether the configured key is physically held (layout independent).
-    let is = |k: &str| replay::hotkey_same(k, &combo) || (info.as_deref().map_or(false, |i| i.contains("Dead")) && replay::hotkey_held(k));
+    let is = |k: &str| replay::hotkey_same(k, &combo) || (dead && replay::hotkey_held(k));
     let act = if is(&cfg.full_key) {
         Some(ACT_FULL)
     } else if is(&cfg.region_key) {

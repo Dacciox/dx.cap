@@ -1348,6 +1348,13 @@ mod hook {
                 if is {
                     let msg = wparam as u32;
                     let mods = held(0x11) == c && held(0x12) == a && held(0x10) == sh;
+                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !DOWN.load(Ordering::SeqCst) {
+                        let fg = GetForegroundWindow();
+                        let mut pid = 0u32;
+                        GetWindowThreadProcessId(fg, &mut pid);
+                        let own = pid == std::process::id();
+                        std::thread::spawn(move || log(&format!("hook: hotkey key seen, modifiers match: {mods}, own window in front: {own}")));
+                    }
                     if msg == WM_KEYUP || msg == WM_SYSKEYUP {
                         DOWN.store(false, Ordering::SeqCst);
                         if mods && BLOCK.load(Ordering::SeqCst) {
