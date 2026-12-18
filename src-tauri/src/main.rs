@@ -98,11 +98,11 @@ async fn export(app: AppHandle, runner: State<'_, Runner>, job: Job, probe: Prob
 }
 
 #[tauri::command]
-async fn make_preview(app: AppHandle, runner: State<'_, Runner>, probe: Probe, remux: bool) -> Result<String, String> {
+async fn make_preview(app: AppHandle, runner: State<'_, Runner>, probe: Probe, remux: bool, tracks: Vec<usize>, levels: Vec<f64>) -> Result<String, String> {
     let runner = runner.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut emit = emitter(app);
-        ffmpeg::make_preview(&runner, &probe, remux, &mut emit).map(|p| p.to_string_lossy().into_owned())
+        ffmpeg::make_preview(&runner, &probe, remux, &tracks, &levels, &mut emit).map(|p| p.to_string_lossy().into_owned())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -179,8 +179,8 @@ async fn rename_file(path: String, name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn measure_loudness(path: String, segments: Vec<[f64; 2]>) -> Result<f64, String> {
-    tauri::async_runtime::spawn_blocking(move || ffmpeg::measure_loudness(&path, &segments))
+async fn measure_loudness(path: String, segments: Vec<[f64; 2]>, tracks: Vec<usize>, levels: Vec<f64>) -> Result<f64, String> {
+    tauri::async_runtime::spawn_blocking(move || ffmpeg::measure_loudness(&path, &segments, &tracks, &levels))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -329,6 +329,11 @@ fn replay_get(r: State<'_, replay::Replay>) -> ReplayInfo {
 #[tauri::command]
 fn replay_set_config(app: AppHandle, config: replay::Config) {
     replay::apply(&app, config);
+}
+
+#[tauri::command]
+async fn replay_mics() -> Vec<replay::MicInfo> {
+    tauri::async_runtime::spawn_blocking(replay::mics).await.unwrap_or_default()
 }
 
 #[tauri::command]
@@ -603,7 +608,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file])
+        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {

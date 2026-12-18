@@ -25,6 +25,8 @@ const app = $("app"), video = $("video"), timeline = $("timeline");
 
 const state = {
   probe: null,
+  tracks: [0],
+  levels: [], // dB per audio track (index = track), missing = 0
   cuts: [{ a: 0, b: 0 }], // parts to keep, sorted, never overlapping
   active: 0,
   outName: null, // null = the default "<name>_clip"
@@ -185,6 +187,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
     cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null,
     // a new clip starts with the settings of the one you were just editing
     targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+    tracks: [0], levels: [],
     status: "ready", result: null, sig: null, thumb: null, t: 0,
   };
   if (replace >= 0) Object.assign(clip, replace_keep(replace));
@@ -204,7 +207,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
 // A replaced file keeps its place, its status and its settings.
 function replace_keep(i) {
   const o = state.clips[i];
-  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize };
+  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize, tracks: o.tracks, levels: o.levels };
 }
 
 // Copy what the editor shows back into the selected clip.
@@ -214,13 +217,14 @@ function saveCurrent() {
   Object.assign(c, {
     probe: state.probe, cuts: state.cuts, active: state.active, undo: state.undo, outName: state.outName,
     targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+    tracks: state.tracks, levels: state.levels,
     t: video.currentTime || 0,
   });
 }
 const workClip = () => ({
   joins: state.clips[state.cur]?.joins,
   probe: state.probe, cuts: state.cuts, outName: state.outName, targetMb: state.targetMb,
-  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked, tracks: state.tracks, levels: state.levels,
 });
 
 function switchTo(i) {
@@ -243,6 +247,8 @@ function applyClip(c) {
   state.undo = c.undo;
   state.outName = c.outName;
   state.targetMb = c.targetMb;
+  state.tracks = validTracks(c.tracks, p);
+  state.levels = validLevels(c.levels, p);
   $("exact").checked = c.exact;
   $("mute").checked = c.mute;
   $("normalize").checked = c.normalize;
@@ -273,6 +279,7 @@ function applyClip(c) {
   renderPresets();
   renderTimeline();
   syncAudioOpts();
+  renderTracks();
   updatePlan();
   state.loud = null;
   scheduleLoudness();
@@ -285,6 +292,88 @@ function applyClip(c) {
     video.removeAttribute("src");
     usePreview(false); // e.g. HEVC: the built-in player can't decode it, convert right away
   }
+  if (!isDefaultTracks()) applyTrackPreview();
+}
+
+// ------------------------------------------------------------ audio tracks
+// An instant replay carries several audio tracks (game, desktop, mic). The ones ticked here are
+// kept on export (several are mixed); the player previews the same mix.
+const validTracks = (t, p) => {
+  const n = Math.max(1, p.audio_tracks?.length || 0);
+  const v = [...new Set((t || [0]).filter((i) => Number.isInteger(i) && i >= 0 && i < n))].sort((a, b) => a - b);
+  return v.length ? v : [0];
+};
+const validLevels = (l, p) => Array.from({ length: Math.max(1, p.audio_tracks?.length || 0) }, (_, i) => clamp(Math.round((Number(l?.[i]) || 0) * 10) / 10, -60, 12));
+const isDefaultTracks = () => state.tracks.length === 1 && state.tracks[0] === 0 && !state.levels[0];
+const fmtDb = (d) => `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d)} dB`;
+function renderTracks() {
+  const p = state.probe, names = p?.audio_tracks || [];
+  const box = $("tracks");
+  box.innerHTML = "";
+  $("audio-panel").classList.toggle("off", !!$("mute").checked);
+  if (!p || !p.has_audio) {
+    box.innerHTML = '<span class="none">No audio in this file</span>';
+    $("track-note").textContent = "";
+    return;
+  }
+  if (names.length < 2) {
+    box.innerHTML = '<span class="none">One audio track</span>';
+    $("track-note").textContent = "";
+    return;
+  }
+  names.forEach((name, i) => {
+    const on = state.tracks.includes(i), db = state.levels[i] || 0;
+    const row = document.createElement("div");
+    row.className = "trk" + (on ? "" : " off");
+    row.innerHTML = `<label class="check" title="${on ? "Leave out" : "Include"} ${escapeHtml(name)}"><input type="checkbox"${on ? " checked" : ""}><span>${escapeHtml(name)}</span></label>
+      <input class="lvl" type="range" min="-24" max="6" step="1" value="${db}" title="Level of ${escapeHtml(name)} in the mix (double-click to reset)"><span class="db num">${fmtDb(db)}</span>`;
+    const lvl = row.querySelector(".lvl"), lab = row.querySelector(".db");
+    row.querySelector("input[type=checkbox]").onchange = () => toggleTrack(i);
+    const paint = () => { lvl.style.setProperty("--p", `${((lvl.value - -24) / 30) * 100}%`); };
+    paint();
+    lvl.oninput = () => { state.levels[i] = Number(lvl.value); lab.textContent = fmtDb(state.levels[i]); paint(); };
+    lvl.onchange = () => { if (state.tracks.includes(i)) levelsChanged(); };
+    lvl.ondblclick = () => { lvl.value = 0; lvl.oninput(); lvl.onchange(); };
+    box.appendChild(row);
+  });
+  const sel = state.tracks.map((i) => names[i]);
+  $("track-note").textContent = sel.length > 1 ? `${sel.join(" + ")} mixed into one track` : `Only ${sel[0]} is kept`;
+}
+let levelTimer = 0;
+function levelsChanged() {
+  clearTimeout(levelTimer);
+  levelTimer = setTimeout(() => {
+    if (state.busy) return levelsChanged(); // wait for the running preview
+    scheduleLoudness();
+    applyTrackPreview();
+  }, 250);
+}
+function toggleTrack(i) {
+  if (state.busy || !state.probe) return;
+  const cur = new Set(state.tracks);
+  if (cur.has(i)) { if (cur.size === 1) return; cur.delete(i); } else cur.add(i);
+  state.tracks = [...cur].sort((a, b) => a - b);
+  renderTracks();
+  updatePlan();
+  scheduleLoudness();
+  applyTrackPreview();
+}
+// Make the player play the chosen tracks: the original file when it is the first one, else a preview copy with them mixed.
+function applyTrackPreview() {
+  const p = state.probe;
+  if (!p || (p.audio_tracks?.length || 0) < 2) return;
+  if (isDefaultTracks() && NATIVE.includes(p.vcodec)) {
+    if (state.previewStage === 0) return; // already playing the original
+    const t = video.currentTime || 0, wasPlaying = !video.paused;
+    state.previewStage = 0;
+    $("preview-note").hidden = true;
+    video.src = convertFileSrc(p.path);
+    video.load();
+    video.currentTime = t;
+    if (wasPlaying) video.addEventListener("loadedmetadata", () => video.play().catch(() => {}), { once: true });
+    return;
+  }
+  usePreview(["h264", "vp9", "av1"].includes(p.vcodec));
 }
 
 // Codecs the built-in (Chromium) player decodes. Anything else gets a converted preview.
@@ -305,12 +394,14 @@ async function usePreview(remux) {
   $("preview-note").textContent = remux ? "Preparing preview…" : "Converting preview…";
   setBusy(true);
   try {
-    const prev = await invoke("make_preview", { probe, remux });
-    if (state.probe !== probe) return; // another file was opened meanwhile
+    const tracks = state.tracks, wasPlaying = !video.paused;
+    const prev = await invoke("make_preview", { probe, remux, tracks, levels: state.levels });
+    if (state.probe !== probe || state.tracks !== tracks) return; // another file was opened, or other tracks picked, meanwhile
     const t = video.currentTime || 0;
     video.src = convertFileSrc(prev);
     video.load();
     video.currentTime = t;
+    if (wasPlaying) video.addEventListener("loadedmetadata", () => video.play().catch(() => {}), { once: true });
     if (remux) $("preview-note").hidden = true; // full quality, nothing to mention
     else $("preview-note").textContent = "Converted preview · export uses the original";
   } catch (e) {
@@ -504,7 +595,7 @@ let scrubSound = false, scrubTimer = null, lastScrub = 0;
 
 // Play a short slice of audio at the new position while dragging (only when paused).
 function scrubAudio() {
-  if (!scrubSound || video.muted || video.volume === 0) return;
+  if (!scrubSound || video.muted || gainOff()) return;
   const now = performance.now();
   if (now - lastScrub < 90) return;
   lastScrub = now;
@@ -808,37 +899,55 @@ $("in-btn").onclick = setIn;
 $("out-btn").onclick = setOut;
 video.onclick = togglePlay;
 
-// ------------------------------------------------------------ preview volume
+// ------------------------------------------------------------ master gain
+let audio = null; // { ctx, gain, master, an }, or false when Web Audio can't be used
+// The bar on the right is the master gain: it sets the preview's loudness and is applied to the
+// exported clip too (0 dB leaves the sound as it is). Mute only silences the preview.
 const volEl = $("volume");
-video.volume = Number(localStorage.getItem("volume") ?? 0.5);
+const GAIN_MIN = -60, GAIN_MAX = 12;
+let gainDb = clamp(Number(localStorage.getItem("gainDb") ?? 0) || 0, GAIN_MIN, GAIN_MAX);
 video.muted = localStorage.getItem("muted") === "1";
+const gainOff = () => gainDb <= GAIN_MIN + 0.01;
+const masterDb = () => (gainOff() ? -60 : Math.round(gainDb * 10) / 10);
+// Boosting needs the player's sound in Web Audio; without it the element's volume can only turn it down.
+function applyGain() {
+  const lin = gainOff() ? 0 : 10 ** (gainDb / 20);
+  if (audio && audio.master) {
+    audio.master.gain.value = lin;
+    video.volume = 1;
+  } else video.volume = Math.min(1, lin);
+}
 function saveVolume() {
-  localStorage.setItem("volume", video.volume);
+  localStorage.setItem("gainDb", gainDb);
   localStorage.setItem("muted", video.muted ? "1" : "0");
+  applyGain();
   renderVolume();
 }
 function renderVolume() {
-  const v = video.muted ? 0 : video.volume;
-  volEl.value = v;
-  $("vol-pct").textContent = `${Math.round(v * 100)}%`;
-  $("vol-btn").textContent = v === 0 ? "🔇" : v < 0.5 ? "🔉" : "🔊";
+  volEl.value = gainDb;
+  $("vol-pct").textContent = (gainOff() ? "−∞" : (gainDb > 0.04 ? "+" : gainDb < -0.04 ? "−" : "") + Math.abs(gainDb).toFixed(1)) + "\ndB";
+  $("vol-btn").textContent = video.muted || gainOff() ? "🔇" : gainDb < -12 ? "🔉" : "🔊";
+  $("vol-btn").title = "Mute the preview (M). The bar above is the gain of the exported clip too";
 }
 volEl.addEventListener("input", () => {
-  video.volume = Number(volEl.value);
-  video.muted = video.volume === 0;
+  gainDb = clamp(Number(volEl.value), GAIN_MIN, GAIN_MAX);
+  if (Math.abs(gainDb) < 0.6) gainDb = 0; // snaps to 0 dB
+  video.muted = false;
   saveVolume();
 });
+volEl.addEventListener("dblclick", () => { gainDb = 0; saveVolume(); }); // back to 0 dB
 function toggleMute() {
-  if (video.volume === 0) video.volume = 0.5;
+  if (gainOff()) gainDb = 0;
   video.muted = !video.muted;
   saveVolume();
 }
 function nudgeVolume(d) {
   video.muted = false;
-  video.volume = clamp(Math.round((video.volume + d) * 100) / 100, 0, 1);
+  gainDb = clamp(Math.round(gainDb + d * 20), GAIN_MIN, GAIN_MAX); // 0.05 = 1 dB
   saveVolume();
 }
 $("vol-btn").onclick = toggleMute;
+applyGain();
 renderVolume();
 
 // ------------------------------------------------------------ normalize preview
@@ -847,7 +956,6 @@ renderVolume();
 // It's an approximation (the export evens out peaks as well), and the preview can only be
 // boosted once the player's audio goes through the Web Audio API.
 const TARGET_LUFS = -14;
-let audio = null; // { ctx, gain }
 let loudTimer = null, loudSeq = 0;
 
 function setNormNote(html) {
@@ -883,18 +991,23 @@ async function ensureAudioGraph() {
     const ctx = new AudioContext();
     const node = ctx.createMediaElementSource(video);
     const gain = ctx.createGain();
+    const master = ctx.createGain(); // the master gain bar
     const limiter = ctx.createDynamicsCompressor(); // keeps a boosted preview from clipping
     limiter.threshold.value = -2;
     limiter.knee.value = 0;
     limiter.ratio.value = 20;
     limiter.attack.value = 0.003;
     limiter.release.value = 0.1;
-    node.connect(gain).connect(limiter).connect(ctx.destination);
-    audio = { ctx, gain };
+    node.connect(gain).connect(master).connect(limiter).connect(ctx.destination);
+    const an = ctx.createAnalyser(); // drives the level meter in the volume bar
+    an.fftSize = 1024;
+    limiter.connect(an);
+    audio = { ctx, gain, master, an };
   } catch (e) {
     audio = false;
   }
   video.currentTime = t;
+  applyGain();
   if (wasPlaying) video.play().catch(() => {});
   return !!audio;
 }
@@ -910,7 +1023,7 @@ function applyLoudness() {
   if (audio) audio.ctx.resume?.(), (audio.gain.gain.value = 10 ** (db / 20));
   setNormNote(audio ? `Preview normalized <b>${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB</b> · approximate` : "Preview can't be normalized here · export still will be");
 }
-const loudKey = () => `${state.probe?.path}|${state.cuts.map((c) => c.a.toFixed(2) + "-" + c.b.toFixed(2)).join(",")}`;
+const loudKey = () => `${state.probe?.path}|${state.tracks}|${state.levels}|${state.cuts.map((c) => c.a.toFixed(2) + "-" + c.b.toFixed(2)).join(",")}`;
 
 function scheduleLoudness() {
   clearTimeout(loudTimer);
@@ -923,7 +1036,7 @@ function scheduleLoudness() {
     const segments = state.cuts.map((c) => [c.a, c.b]);
     let lufs = -Infinity;
     try {
-      lufs = await invoke("measure_loudness", { path: probe.path, segments });
+      lufs = await invoke("measure_loudness", { path: probe.path, segments, tracks: state.tracks, levels: state.levels });
     } catch (e) {
       if (seq === loudSeq && state.probe === probe) return setNormNote("Couldn't measure loudness for the preview");
       return;
@@ -980,7 +1093,7 @@ function syncAudioOpts() {
   $("norm-label").classList.toggle("disabled", !!off);
 }
 $("exact").onchange = updatePlan;
-$("mute").onchange = () => (syncAudioOpts(), updatePlan(), scheduleLoudness());
+$("mute").onchange = () => (syncAudioOpts(), renderTracks(), updatePlan(), scheduleLoudness());
 $("normalize").addEventListener("change", () => (updatePlan(), scheduleLoudness()));
 $("gpu").addEventListener("change", updatePlan);
 
@@ -1007,6 +1120,9 @@ function jobFrom(c) {
     mute: c.mute,
     gpu: useGpu(),
     normalize: c.normalize && !c.mute && !!c.probe.has_audio,
+    master_db: masterDb() === 0 || c.mute || !c.probe.has_audio ? 0 : masterDb(),
+    tracks: validTracks(c.tracks, c.probe),
+    levels: validLevels(c.levels, c.probe),
     parts: (c.joins || []).map(clipById).filter(Boolean).map((x) => {
       const live = x === state.clips[state.cur]; // the clip on screen has newer cuts than its saved copy
       return { probe: live ? state.probe : x.probe, segments: (live ? state.cuts : x.cuts).map((k) => [k.a, k.b]) };
@@ -1359,7 +1475,7 @@ async function recycleOriginal(c, out) {
   try {
     const status = c.status, result = c.result;
     const p = await invoke("probe", { path: out.path });
-    const nc = { ...c, path: out.path, probe: p, cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
+    const nc = { ...c, path: out.path, probe: p, tracks: [0], levels: [], cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
     state.clips[i] = nc;
     if (runClip === c) runClip = nc;
     if (isCur) applyClip(nc);
@@ -1890,7 +2006,7 @@ function sessionSnapshot() {
     if (e.kind === "clip") {
       const c = state.clips.find((x) => x.id === e.key);
       if (!c) continue;
-      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, t: c.t || 0 });
+      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, tracks: c.tracks, levels: c.levels, t: c.t || 0 });
     } else if (e.ref?.path) tabs.push({ kind: e.kind, path: e.ref.path });
   }
   return { tabs, active };
@@ -1925,6 +2041,8 @@ async function restoreSession() {
         if (cuts.length) { c.cuts = cuts; c.active = clamp(t.active | 0, 0, cuts.length - 1); }
         c.outName = t.outName ?? null;
         for (const k of ["targetMb", "exact", "mute", "normalize"]) if (t[k] !== undefined) c[k] = t[k];
+        c.tracks = validTracks(t.tracks, c.probe);
+        c.levels = validLevels(t.levels, c.probe);
         c.t = clamp(+t.t || 0, 0, d);
       }
     }
@@ -2671,7 +2789,8 @@ function renderReplay() {
   $("rp-sub").textContent = sub;
   $("rp-sub").classList.toggle("num", state === "recording");
   $("rp-target").hidden = !(state === "recording" && st.target);
-  $("rp-target").textContent = st.target ? `${st.target}${cfg.game_only && st.target !== "Desktop" ? " · game audio only" : ""}` : "";
+  const tr = [cfg.audio_game && st.target && st.target !== "Desktop" ? "game" : "", cfg.audio_desktop ? "desktop" : "", cfg.audio_mic ? "mic" : ""].filter(Boolean);
+  $("rp-target").textContent = st.target ? `${st.target}${tr.length ? " · " + tr.join(" + ") + " audio" : ""}` : "";
   document.querySelector(".rp-hk-wrap").hidden = !cfg.enabled;
   $("rp-len").textContent = fmtLen(cfg.length_secs);
   $("rp-hk").textContent = hkLabel(cfg.hotkey);
@@ -2734,6 +2853,10 @@ function syncDialog() {
   $("rp-hotkey").textContent = hkLabel(d.hotkey);
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
+  $("rp-aud-game").checked = d.audio_game;
+  $("rp-aud-desktop").checked = d.audio_desktop;
+  $("rp-aud-mic").checked = d.audio_mic;
+  $("rp-mic-row").style.display = d.audio_mic ? "" : "none";
   $("rp-tray").checked = d.keep_in_tray !== false;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer";
@@ -2747,6 +2870,13 @@ $("rp-settings").onclick = async () => {
   for (const m of mons) sel.add(new Option(m.label, m.id));
   const main = mons.find((m) => m.primary);
   sel.value = mons.some((m) => m.id === rp.draft.monitor) ? rp.draft.monitor : main?.id ?? "";
+  const mics = await invoke("replay_mics").catch(() => []);
+  const ms = $("rp-mic");
+  ms.innerHTML = "";
+  ms.add(new Option("Windows default microphone", ""));
+  for (const m of mics) ms.add(new Option(m.name, m.id));
+  if (rp.draft.mic_device && !mics.some((m) => m.id === rp.draft.mic_device)) ms.add(new Option("Unplugged microphone (using the default)", rp.draft.mic_device));
+  ms.value = rp.draft.mic_device || "";
   syncDialog();
   await capLoad().catch(() => {});
   $("rp-dlg").hidden = false;
@@ -2796,6 +2926,10 @@ for (const id of ["rp-len-min", "rp-len-sec"]) {
 }
 $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
+$("rp-aud-game").onchange = (e) => { rp.draft.audio_game = e.target.checked; };
+$("rp-aud-desktop").onchange = (e) => { rp.draft.audio_desktop = e.target.checked; };
+$("rp-aud-mic").onchange = (e) => { rp.draft.audio_mic = e.target.checked; syncDialog(); };
+$("rp-mic").onchange = (e) => { rp.draft.mic_device = e.target.value; };
 $("rp-tray").onchange = (e) => { rp.draft.keep_in_tray = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 function finishKey(hotkey) {
@@ -3207,3 +3341,26 @@ function updateDlChip() {
 }
 $("dl-chip").onclick = showLibrary;
 setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);
+
+
+// ------------------------------------------------------------ level meter (inside the volume bar)
+{
+  const fill = $("vol-meter").firstElementChild, buf = new Float32Array(1024);
+  let shown = -60;
+  const loop = () => {
+    let db = -60;
+    if (audio && audio.an && !video.paused && !video.muted) {
+      audio.an.getFloatTimeDomainData(buf);
+      let pk = 0;
+      for (let i = 0; i < buf.length; i++) pk = Math.max(pk, Math.abs(buf[i]));
+      db = pk > 0 ? Math.max(-60, 20 * Math.log10(pk)) : -60;
+    }
+    shown = db > shown ? db : Math.max(db, shown - 1.2); // quick attack, slow fall
+    fill.style.setProperty("--mh", `${fill.parentElement.clientHeight}px`);
+    fill.style.height = `${((shown + 60) / 60) * 100}%`;
+    requestAnimationFrame(loop);
+  };
+  loop();
+  // The meter needs the player's sound in Web Audio, which is set up once a file has loaded.
+  video.addEventListener("loadeddata", () => { if (audio === null && state.probe?.has_audio) ensureAudioGraph(); });
+}

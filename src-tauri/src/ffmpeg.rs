@@ -59,6 +59,10 @@ pub struct Probe {
     pub has_audio: bool,
     pub acodec: String,
     pub size_bytes: u64,
+    /// Names of the audio tracks in file order ("Game", "Desktop", "Mic" in an instant replay,
+    /// else "Track N"). Empty when there is no audio.
+    #[serde(default)]
+    pub audio_tracks: Vec<String>,
 }
 
 /// How far the first audio sample is from the first video frame in the file, in seconds
@@ -209,7 +213,32 @@ fn parse_probe(text: &str, path: &str, size_bytes: u64) -> Result<Probe, String>
         has_audio: aline.is_some(),
         acodec,
         size_bytes,
+        audio_tracks: audio_track_names(text),
     })
+}
+
+/// One name per audio stream. Replays tag their tracks through the stream's handler name.
+fn audio_track_names(text: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut in_audio = false;
+    for l in text.lines() {
+        if l.contains("Stream #") {
+            in_audio = l.contains(" Audio: ");
+            if in_audio {
+                v.push(format!("Track {}", v.len() + 1));
+            }
+        } else if in_audio {
+            if let Some(h) = l.trim().strip_prefix("handler_name") {
+                let h = h.trim_start_matches(|c: char| c == ' ' || c == ':').trim();
+                if matches!(h, "Game" | "Desktop" | "Mic") {
+                    if let Some(last) = v.last_mut() {
+                        *last = h.to_string();
+                    }
+                }
+            }
+        }
+    }
+    v
 }
 
 // ---------------------------------------------------------------- plan
@@ -235,6 +264,15 @@ pub struct Job {
     /// Other clips joined after this one, in order (each with its own cuts).
     #[serde(default)]
     pub parts: Vec<Part>,
+    /// Audio tracks of this clip to keep (several are mixed together). Empty = the first one.
+    #[serde(default)]
+    pub tracks: Vec<usize>,
+    /// Master gain in dB for the whole export (the volume bar), applied after everything else.
+    #[serde(default)]
+    pub master_db: f64,
+    /// Level of each audio track in dB (indexed by track number, missing = 0), applied before mixing.
+    #[serde(default)]
+    pub levels: Vec<f64>,
 }
 
 /// A clip joined onto the end of the job's own clip.
@@ -251,6 +289,10 @@ struct Src {
     start: f64,
     end: f64,
     audio: bool,
+    /// Audio tracks of this file to keep (never empty).
+    tracks: Vec<usize>,
+    /// Level in dB of each of `tracks`.
+    db: Vec<f64>,
 }
 
 /// Single-pass loudness normalisation to -14 LUFS. loudnorm upsamples to
@@ -372,17 +414,49 @@ impl Job {
         let mut v: Vec<Src> = self
             .cuts(p)
             .into_iter()
-            .map(|(a, b)| Src { path: p.path.clone(), start: a, end: b, audio: p.has_audio })
+            .map(|(a, b)| Src { path: p.path.clone(), start: a, end: b, audio: p.has_audio, tracks: self.tracks_of(p), db: self.db_of(p) })
             .collect();
         for part in &self.parts {
             for [a, b] in &part.segments {
                 let (a, b) = (a.max(0.0), b.min(part.probe.duration));
                 if b - a >= 0.05 {
-                    v.push(Src { path: part.probe.path.clone(), start: a, end: b, audio: part.probe.has_audio });
+                    v.push(Src { path: part.probe.path.clone(), start: a, end: b, audio: part.probe.has_audio, tracks: vec![0], db: vec![0.0] });
                 }
             }
         }
         v
+    }
+
+    /// The chosen audio tracks that exist in the clip, or just the first.
+    fn tracks_of(&self, p: &Probe) -> Vec<usize> {
+        let mut v: Vec<usize> = self.tracks.iter().copied().filter(|t| *t < p.audio_tracks.len().max(1)).collect();
+        v.sort_unstable();
+        v.dedup();
+        if v.is_empty() {
+            v.push(0);
+        }
+        v
+    }
+
+    /// Level in dB of each chosen track, in the order of `tracks_of`.
+    fn db_of(&self, p: &Probe) -> Vec<f64> {
+        self.tracks_of(p).iter().map(|t| clamp_db(self.levels.get(*t).copied().unwrap_or(0.0))).collect()
+    }
+
+    /// Filters that run on the final audio: loudness normalisation, then the master gain.
+    fn post_a(&self) -> Option<String> {
+        let mut v: Vec<String> = Vec::new();
+        if self.normalize {
+            v.push(LOUDNORM.to_string());
+        }
+        let g = clamp_db(self.master_db);
+        if g.abs() > 0.04 {
+            v.push(format!("volume={g:.1}dB"));
+            if g > 0.0 {
+                v.push("alimiter=limit=0.95".into()); // a boost must not clip
+            }
+        }
+        (!v.is_empty()).then(|| v.join(","))
     }
 
     fn any_audio(&self, p: &Probe) -> bool {
@@ -755,9 +829,22 @@ fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v:
     let mut a = vec![s("-y")];
     if let ([x], None) = (srcs, dims) {
         a.extend([s("-ss"), format!("{:.3}", x.start), s("-i"), x.path.clone(), s("-t"), format!("{:.3}", x.end - x.start)]);
+        if audio && (needs_mix(&x.tracks, &x.db) || post_a.is_some()) {
+            // Several tracks mixed into one: needs a filter graph (video joins it only when it has filters).
+            let (mix, label) = pick_audio(0, &x.tracks, &x.db);
+            let mut graph = format!("{mix}{label}{}[a]", post_a.unwrap_or("anull"));
+            if post_v.is_empty() {
+                a.extend([s("-map"), s("0:v:0")]);
+                a.extend([s("-filter_complex"), graph, s("-map"), s("[a]")]);
+            } else {
+                graph += &format!(";[0:v:0]{}[v]", post_v.join(","));
+                a.extend([s("-filter_complex"), graph, s("-map"), s("[v]"), s("-map"), s("[a]")]);
+            }
+            return (a, true);
+        }
         a.extend([s("-map"), s("0:v:0")]);
         if audio {
-            a.extend([s("-map"), s("0:a:0?")]);
+            a.extend([s("-map"), format!("0:a:{}?", x.tracks[0])]);
         }
         return (a, false);
     }
@@ -774,10 +861,11 @@ fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v:
         graph += &format!("[{i}:v:0]setpts=PTS-STARTPTS{norm}[v{i}];");
         joined += &format!("[v{i}]");
         if audio {
+            let (mix, label) = pick_audio(i, &x.tracks, &x.db);
             if dims.is_none() {
-                graph += &format!("[{i}:a:0]asetpts=PTS-STARTPTS[a{i}];");
+                graph += &format!("{mix}{label}asetpts=PTS-STARTPTS[a{i}];");
             } else if x.audio {
-                graph += &format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}];");
+                graph += &format!("{mix}{label}aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}];");
             } else {
                 // a clip without sound gets silence, so the join keeps its length
                 graph += &format!("anullsrc=r=48000:cl=stereo,atrim=duration={d:.3},asetpts=PTS-STARTPTS[a{i}];");
@@ -803,6 +891,43 @@ fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v:
     (a, true)
 }
 
+fn clamp_db(v: f64) -> f64 {
+    if v.is_finite() { (v * 10.0).round() / 10.0 } else { 0.0 }.clamp(-60.0, 12.0)
+}
+
+/// True when the chosen tracks need a filter graph: several to mix, or a level change.
+fn needs_mix(tracks: &[usize], db: &[f64]) -> bool {
+    tracks.len() > 1 || db.iter().any(|d| d.abs() > 0.04)
+}
+
+/// Graph part that picks the audio of input `i`: one track, or several mixed together (the
+/// limiter keeps the sum from clipping when game and desktop sound overlap).
+/// Returns (graph text ending in `;` or empty, the label to read the audio from).
+fn pick_audio(i: usize, tracks: &[usize], db: &[f64]) -> (String, String) {
+    let level = |k: usize| db.get(k).copied().unwrap_or(0.0);
+    if tracks.is_empty() {
+        return (String::new(), format!("[{i}:a:0]"));
+    }
+    if tracks.len() == 1 && level(0).abs() <= 0.04 {
+        return (String::new(), format!("[{i}:a:{}]", tracks[0]));
+    }
+    let mut g = String::new();
+    let mut ins = String::new();
+    for (k, t) in tracks.iter().enumerate() {
+        if level(k).abs() > 0.04 {
+            g += &format!("[{i}:a:{t}]volume={:.1}dB[l{i}_{k}];", level(k));
+            ins += &format!("[l{i}_{k}]");
+        } else {
+            ins += &format!("[{i}:a:{t}]");
+        }
+    }
+    if tracks.len() == 1 {
+        // one track with a level change: the filtered stream itself
+        return (g, format!("[l{i}_0]"));
+    }
+    (format!("{g}{ins}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.95[m{i}];", tracks.len()), format!("[m{i}]"))
+}
+
 /// Audio encoder options after `source_args`.
 fn audio_args(codec: &str, kbps: u32, normalize: bool, filtered: bool) -> Vec<String> {
     let mut v = vec![s("-c:a"), s(codec), s("-b:a"), format!("{kbps}k")];
@@ -823,6 +948,9 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let audio = p.has_audio && !job.mute;
+    let tracks = job.tracks_of(p);
+    let db = job.db_of(p);
+    let mixed = needs_mix(&tracks, &db);
     let total: f64 = cuts.iter().map(|(a, b)| b - a).sum::<f64>().max(0.001);
     let n = cuts.len();
     let result = (|| {
@@ -833,7 +961,10 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
             let d = end - start;
             let mut a = vec![s("-y"), s("-ss"), format!("{start:.3}"), s("-i"), p.path.clone(), s("-t"), format!("{d:.3}"), s("-map"), s("0:v:0")];
             if audio {
-                a.extend([s("-map"), s("0:a:0?")]);
+                // each cut keeps just the chosen tracks, so the join below sees them as 0, 1, ...
+                for t in &tracks {
+                    a.extend([s("-map"), format!("0:a:{t}?")]);
+                }
             }
             a.extend([s("-c"), s("copy"), s("-avoid_negative_ts"), s("make_zero"), part.to_string_lossy().into()]);
             let label = format!("Cutting {} of {n}", i + 1);
@@ -845,7 +976,16 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
         let list_path = tmp.join("list.txt");
         std::fs::write(&list_path, list).map_err(|e| e.to_string())?;
         let mut a = vec![s("-y"), s("-f"), s("concat"), s("-safe"), s("0"), s("-i"), list_path.to_string_lossy().into(), s("-map"), s("0:v:0")];
-        if audio {
+        let post_all = job.post_a();
+        if audio && (mixed || post_all.is_some()) {
+            let own: Vec<usize> = (0..tracks.len()).collect();
+            let (mix, label) = pick_audio(0, &own, &db);
+            let post = post_all.clone().unwrap_or_else(|| "anull".into());
+            a.extend([s("-filter_complex"), format!("{mix}{label}{post}[a]"), s("-map"), s("[a]"), s("-c:v"), s("copy"), s("-c:a"), s(if ext == "webm" { "libopus" } else { "aac" }), s("-b:a"), s("192k")]);
+            if job.normalize {
+                a.extend([s("-ar"), s("48000")]);
+            }
+        } else if audio {
             a.extend([s("-map"), s("0:a:0?")]);
             if job.normalize {
                 a.extend([s("-c:v"), s("copy")]);
@@ -892,13 +1032,14 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 export_copy_multi(runner, job, p, &cuts, &out, &ext, progress)?;
                 return Ok(out);
             }
-            let (mut a, _) = source_args(&srcs, dims, audio, &[], None);
+            let post = job.post_a();
+            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], post.as_deref());
             if !audio {
                 a.extend([s("-c"), s("copy"), s("-an")]);
-            } else if job.normalize {
-                // Video stays a lossless copy; only the audio is re-encoded.
+            } else if job.normalize || filtered || post.is_some() {
+                // Video stays a lossless copy; only the audio is re-encoded (also when tracks are mixed).
                 a.extend([s("-c:v"), s("copy")]);
-                a.extend(audio_args(if ext == "webm" { "libopus" } else { "aac" }, 192, true, false));
+                a.extend(audio_args(if ext == "webm" { "libopus" } else { "aac" }, 192, job.normalize, filtered));
             } else {
                 a.extend([s("-c"), s("copy")]);
             }
@@ -912,7 +1053,8 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
         }
         Mode::Reencode => {
             let (out, _) = output_path(input, "mp4", name);
-            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], job.normalize.then_some(LOUDNORM));
+            let post = job.post_a();
+            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], post.as_deref());
             match gpu {
                 Some(g) => {
                     a.extend([s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
@@ -948,7 +1090,8 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             }
             let with_audio = pl.audio_kbps > 0;
             let (src1, _) = source_args(&srcs, dims, false, &vf, None);
-            let (src2, filtered) = source_args(&srcs, dims, with_audio, &vf, job.normalize.then_some(LOUDNORM));
+            let post = job.post_a();
+            let (src2, filtered) = source_args(&srcs, dims, with_audio, &vf, post.as_deref());
             let video_args = |kbps: u32, pass: u8| {
                 let mut v = match gpu {
                     Some(g) => {
@@ -1030,7 +1173,7 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
 
 /// Integrated loudness (LUFS) of the selected cuts joined together, so the
 /// preview can play at roughly the level "Normalize audio" will produce.
-pub fn measure_loudness(path: &str, segments: &[[f64; 2]]) -> Result<f64, String> {
+pub fn measure_loudness(path: &str, segments: &[[f64; 2]], tracks: &[usize], levels: &[f64]) -> Result<f64, String> {
     let mut a = vec![s("-hide_banner"), s("-nostats")];
     let mut graph = String::new();
     let cuts: Vec<_> = segments.iter().filter(|[x, y]| y - x >= 0.05).collect();
@@ -1039,7 +1182,9 @@ pub fn measure_loudness(path: &str, segments: &[[f64; 2]]) -> Result<f64, String
     }
     for (i, [start, end]) in cuts.iter().enumerate() {
         a.extend([s("-ss"), format!("{start:.3}"), s("-t"), format!("{:.3}", end - start), s("-i"), s(path)]);
-        graph += &format!("[{i}:a:0]");
+        let db: Vec<f64> = tracks.iter().map(|t| clamp_db(levels.get(*t).copied().unwrap_or(0.0))).collect();
+        let (mix, label) = pick_audio(i, if tracks.is_empty() { &[0] } else { tracks }, &db);
+        graph += &format!("{mix}{label}");
     }
     graph += &format!("concat=n={}:v=0:a=1,ebur128=framelog=quiet[out]", cuts.len());
     a.extend([s("-filter_complex"), graph, s("-map"), s("[out]"), s("-f"), s("null"), s("-")]);
@@ -1058,18 +1203,32 @@ pub fn measure_loudness(path: &str, segments: &[[f64; 2]]) -> Result<f64, String
 /// `remux`: copy the video stream into a fresh MP4 (seconds, full quality); fixes
 /// files whose container the player chokes on. Otherwise re-encode to H.264,
 /// on the GPU when available.
-pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, progress: Progress) -> Result<PathBuf, String> {
+pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, tracks: &[usize], levels: &[f64], progress: Progress) -> Result<PathBuf, String> {
     runner.cancelled.store(false, Ordering::SeqCst);
     let kind = if remux { "remux" } else { "h264" };
+    let mut tracks: Vec<usize> = tracks.iter().copied().filter(|t| *t < p.audio_tracks.len().max(1)).collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    if tracks.is_empty() {
+        tracks.push(0);
+    }
+    let db: Vec<f64> = tracks.iter().map(|t| clamp_db(levels.get(*t).copied().unwrap_or(0.0))).collect();
     let out = std::env::temp_dir().join(format!(
         "cliptrim-preview-{:x}-{kind}.mp4",
-        hash(&format!("{}{}", p.path, p.size_bytes))
+        hash(&format!("{}{}{tracks:?}{db:?}", p.path, p.size_bytes))
     ));
     if out.exists() {
         return Ok(out);
     }
     let tmp = out.with_extension("part.mp4");
-    let mut a = vec![s("-y"), s("-i"), p.path.clone(), s("-map"), s("0:v:0"), s("-map"), s("0:a:0?")];
+    let mixed = needs_mix(&tracks, &db);
+    let mut a = vec![s("-y"), s("-i"), p.path.clone(), s("-map"), s("0:v:0")];
+    if mixed {
+        let (mix, label) = pick_audio(0, &tracks, &db);
+        a.extend([s("-filter_complex"), format!("{mix}{label}anull[a]"), s("-map"), s("[a]")]);
+    } else {
+        a.extend([s("-map"), format!("0:a:{}?", tracks[0])]);
+    }
     if remux {
         a.extend([s("-c:v"), s("copy")]);
     } else {
@@ -1085,7 +1244,7 @@ pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, progress: Progress)
         }
         a.extend([s("-g"), s("30")]);
     }
-    if p.acodec == "aac" {
+    if p.acodec == "aac" && !mixed {
         a.extend([s("-c:a"), s("copy")]);
     } else {
         a.extend([s("-c:a"), s("aac"), s("-b:a"), s("160k")]);
@@ -1133,6 +1292,7 @@ mod tests {
             has_audio: true,
             acodec: "aac".into(),
             size_bytes: (size_mb * MB) as u64,
+            audio_tracks: vec!["Game".into(), "Desktop".into(), "Mic".into()],
         }
     }
 
@@ -1150,6 +1310,9 @@ mod tests {
             gpu: false,
             normalize: false,
             parts: vec![],
+            tracks: vec![],
+            levels: vec![],
+            master_db: 0.0,
         }
     }
 
@@ -1180,6 +1343,27 @@ mod tests {
         assert!(g.contains("concat=n=2:v=1:a=1") && g.contains("anullsrc") && g.contains("pad=1920:1080"));
         let t = plan(&{ let mut k = j.clone(); k.target_mb = Some(5.0); k }, &p).unwrap();
         assert_eq!(t.mode, Mode::Target);
+    }
+
+    #[test]
+    fn audio_tracks_are_named_and_mixed() {
+        let t = "  Stream #0:0[0x1](und): Video: h264, 1920x1080\n    Metadata:\n      handler_name    : VideoHandler\n  Stream #0:1[0x2](und): Audio: aac (LC)\n    Metadata:\n      handler_name    : Game\n  Stream #0:2[0x3](und): Audio: aac (LC)\n    Metadata:\n      handler_name    : SoundHandler\n";
+        assert_eq!(audio_track_names(t), vec!["Game".to_string(), "Track 2".to_string()]);
+        let p = probe_fixture(1920, 1080, 60.0, 100.0, 500.0);
+        let mut j = job(0.0, 10.0, None);
+        j.tracks = vec![2, 0, 7];
+        assert_eq!(j.tracks_of(&p), vec![0, 2]);
+        let (a, filtered) = source_args(&j.srcs(&p), None, true, &[], Some(LOUDNORM));
+        let g = a.join(" ");
+        assert!(filtered && g.contains("[0:a:0][0:a:2]amix=inputs=2:normalize=0") && g.contains("loudnorm") && g.contains("-map [a]"), "{g}");
+        j.levels = vec![0.0, -6.0, 3.0];
+        let (a, _) = source_args(&j.srcs(&p), None, true, &[], None);
+        let g = a.join(" ");
+        assert!(g.contains("[0:a:2]volume=3.0dB[l0_1]") && g.contains("[0:a:0][l0_1]amix"), "{g}");
+        j.levels.clear();
+        j.tracks = vec![1];
+        let (a, filtered) = source_args(&j.srcs(&p), None, true, &[], None);
+        assert!(!filtered && a.join(" ").contains("-map 0:a:1?"));
     }
 
     #[test]
@@ -1350,7 +1534,7 @@ mod tests {
         assert!((q.duration - 9.5).abs() < 0.15 && q.size_bytes as f64 <= 2.0 * MB && q.has_audio);
 
         // Loudness of the joined cuts (sine at -inf..0 dBFS → some finite LUFS)
-        let l = measure_loudness(src.to_str().unwrap(), &[[2.0, 5.0], [10.0, 14.0]]).unwrap();
+        let l = measure_loudness(src.to_str().unwrap(), &[[2.0, 5.0], [10.0, 14.0]], &[], &[]).unwrap();
         println!("loudness: {l} LUFS");
         assert!(l < 0.0 && l > -40.0);
 
