@@ -1002,6 +1002,7 @@ async function ensureAudioGraph() {
     const an = ctx.createAnalyser(); // drives the level meter in the volume bar
     an.fftSize = 1024;
     limiter.connect(an);
+    ctx.resume?.();
     audio = { ctx, gain, master, an };
   } catch (e) {
     audio = false;
@@ -2853,6 +2854,7 @@ function syncDialog() {
   $("rp-hotkey").textContent = hkLabel(d.hotkey);
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
+  $("rp-cursor").checked = d.capture_cursor !== false;
   $("rp-aud-game").checked = d.audio_game;
   $("rp-aud-desktop").checked = d.audio_desktop;
   $("rp-aud-mic").checked = d.audio_mic;
@@ -2931,6 +2933,7 @@ $("rp-aud-desktop").onchange = (e) => { rp.draft.audio_desktop = e.target.checke
 $("rp-aud-mic").onchange = (e) => { rp.draft.audio_mic = e.target.checked; syncDialog(); };
 $("rp-mic").onchange = (e) => { rp.draft.mic_device = e.target.value; };
 $("rp-tray").onchange = (e) => { rp.draft.keep_in_tray = e.target.checked; };
+$("rp-cursor").onchange = (e) => { rp.draft.capture_cursor = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 function finishKey(hotkey) {
   rp.listening = false;
@@ -3363,4 +3366,9 @@ setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);
   loop();
   // The meter needs the player's sound in Web Audio, which is set up once a file has loaded.
   video.addEventListener("loadeddata", () => { if (audio === null && state.probe?.has_audio) ensureAudioGraph(); });
+  // A Web Audio context can start suspended (no click yet): wake it, and set it up now if it isn't yet.
+  video.addEventListener("play", () => {
+    if (audio === null && state.probe?.has_audio) ensureAudioGraph();
+    else if (audio) audio.ctx.resume?.();
+  });
 }
