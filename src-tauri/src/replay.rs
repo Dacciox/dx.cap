@@ -1404,12 +1404,57 @@ mod hook {
         }
     }
 
+    static POLLER: AtomicBool = AtomicBool::new(false);
+
+    /// Safety net next to the hook: watch whether the save key is physically down. This is how the key
+    /// picker already sees keys (dead keys included) even while a dx.cap window is focused, where the
+    /// hook callback has been seen to miss them. A press found by both is saved once (debounce).
+    fn start_poll() {
+        if POLLER.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(|| {
+            let mut was = false;
+            loop {
+                std::thread::sleep(Duration::from_millis(15));
+                let want = KEY.lock().ok().and_then(|k| *k);
+                let Some((c, a, sh, key)) = want else {
+                    was = false;
+                    continue;
+                };
+                if CAPTURE.load(Ordering::SeqCst) {
+                    was = true; // the key picker is open: not a save
+                    continue;
+                }
+                let vk = match key {
+                    Key::Vk(v) => v,
+                    Key::Scan(sc, e) => unsafe { MapVirtualKeyW(sc | if e { 0xE000 } else { 0 }, 3) },
+                };
+                let now = unsafe { vk != 0 && held(vk as i32) && held(0x11) == c && held(0x12) == a && held(0x10) == sh };
+                if now && !was {
+                    if let Some(app) = APP.get() {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            if !app.state::<Replay>().is_enabled() || !crate::capture::debounce(3) {
+                                return;
+                            }
+                            log("hotkey seen by key-state polling");
+                            let _ = save(&app, None);
+                        });
+                    }
+                }
+                was = now;
+            }
+        });
+    }
+
     pub fn set(app: &AppHandle, hotkey: &str, block: bool) {
         let _ = APP.set(app.clone());
         *KEY.lock().unwrap() = parse(hotkey);
         BLOCK.store(block, Ordering::SeqCst);
         DOWN.store(false, Ordering::SeqCst);
         start();
+        start_poll();
     }
 }
 
