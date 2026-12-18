@@ -1271,7 +1271,11 @@ mod hook {
                     && match (k1, k2) {
                         (Key::Scan(x, e), Key::Scan(y, f)) => x == y && e == f,
                         (Key::Vk(x), Key::Vk(y)) => x == y,
-                        _ => false,
+                        // A physical key name (the page's "Equal") against a virtual key (OEM_6): compare by what
+                        // the key is on the current layout.
+                        (Key::Scan(sc, e), Key::Vk(vk)) | (Key::Vk(vk), Key::Scan(sc, e)) => unsafe {
+                            MapVirtualKeyW(sc | if e { 0xE000 } else { 0 }, 3) == vk
+                        },
                     }
             }
             _ => false,
