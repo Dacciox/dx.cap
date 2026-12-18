@@ -24,7 +24,7 @@ html, body { background: var(--bg); }
 .ib svg, .play svg { width: 16px; height: 16px; display: block; }
 .ib.edit { color: var(--accent); }
 .ib.edit svg { width: 18px; height: 18px; }
-.ib.fitbtn { width: auto; min-width: 36px; padding: 0 8px; font-size: 11.5px; }
+.ib.fitbtn { width: 46px; padding: 0; font-size: 11.5px; }
 .sep { width: 1px; height: 16px; background: var(--line); flex: none; margin: 0 3px; }
 .tm { white-space: nowrap; font-size: 12px; }
 .tm .d { color: var(--muted); }
@@ -234,3 +234,21 @@ html, body { background: var(--bg); }
 #titlebar .wc button.x:hover { background: #c42b1c; color: #fff; }
 
 #titlebar.mod .ttl::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+
+/* video speed picker */
+#spop { position: absolute; z-index: 25; width: 300px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px rgba(0,0,0,.55); animation: avpop .15s ease; }
+#spop[hidden] { display: none; }
+#spop::after { content: ""; position: absolute; left: var(--ax, 50%); bottom: -5px; width: 8px; height: 8px; margin-left: -4px; background: var(--panel); border: solid var(--line); border-width: 0 1px 1px 0; transform: rotate(45deg); }
+#vwrap:fullscreen #spop { background: rgba(28,28,30,.92); backdrop-filter: blur(10px); }
+.sptop { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.sprd { font-size: 22px; line-height: 1; font-weight: 500; }
+.sprd small { font-size: 12px; color: var(--muted); margin-left: 4px; }
+.spstep { display: flex; gap: 6px; }
+.spstep button { width: 24px; height: 22px; padding: 0; font-size: 14px; line-height: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--text); cursor: pointer; }
+.spstep button:hover { border-color: #5d5d63; }
+.spstep button:active { transform: scale(.92); }
+.sprow { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+#spind { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 6); border-radius: 6px; background: var(--accent); transition: transform .28s cubic-bezier(.2,.7,.2,1); }
+.sprow button { position: relative; border: 0; background: transparent; height: 28px; padding: 0; font-size: 12px; color: var(--muted); border-radius: 6px; cursor: pointer; }
+.sprow button:hover:not(.on) { color: var(--text); }
+.sprow button.on { color: var(--on-accent); font-weight: 700; }

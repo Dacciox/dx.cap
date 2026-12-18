@@ -635,14 +635,15 @@ const audio = (() => {
 // ============================================================ VIDEO
 const video = (() => {
   const v = $("vid"), wrap = $("vwrap"), stage = $("vstage");
-  let path = "", idleT, speedI = 0;
-  const SPEEDS = [1, 1.5, 2, 0.5];
+  let path = "", idleT, rate = 1;
+  const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  const fmtRate = (r) => r + "×";
 
   function open(p) {
     path = p;
     $("vmsg").hidden = true;
     v.src = convertFileSrc(p);
-    v.playbackRate = SPEEDS[speedI];
+    v.playbackRate = rate;
     $("vtitle").textContent = fileName(p);
     $("vedit").hidden = false;
     setTitle(fileName(p));
@@ -658,7 +659,7 @@ const video = (() => {
   function wake() {
     wrap.classList.remove("idle");
     clearTimeout(idleT);
-    if (!v.paused) idleT = setTimeout(() => wrap.classList.add("idle"), 2200);
+    if (!v.paused && $("spop").hidden) idleT = setTimeout(() => wrap.classList.add("idle"), 2200);
   }
   let seeking = false;
   v.ontimeupdate = sync;
@@ -701,7 +702,40 @@ const video = (() => {
   $("vedit").onclick = () => editInApp(path);
   $("vm-edit").onclick = () => editInApp(path);
   $("vm-ext").onclick = () => invoke("open_path", { path });
-  $("speed").onclick = () => { speedI = (speedI + 1) % SPEEDS.length; v.playbackRate = SPEEDS[speedI]; $("speed").textContent = SPEEDS[speedI] + "×"; $("speed").classList.toggle("on", SPEEDS[speedI] !== 1); };
+  // Speed picker: a small card above the speed button (pills + -/+), fixed-size button so the bar never shifts
+  const spop = $("spop");
+  function setRate(r) {
+    rate = r; v.playbackRate = r;
+    $("speed").textContent = fmtRate(r);
+    $("speed").classList.toggle("on", r !== 1);
+    $("sprd").innerHTML = fmtRate(r) + "<small>speed</small>";
+    const i = SPEEDS.indexOf(r);
+    $("spind").style.transform = `translateX(${Math.max(i, 0) * 100}%)`;
+    spop.querySelectorAll(".sprow button").forEach((b) => b.classList.toggle("on", +b.dataset.r === r));
+  }
+  function placePop() {
+    const b = $("speed").getBoundingClientRect(), w = wrap.getBoundingClientRect(), pw = spop.offsetWidth;
+    let x = b.left + b.width / 2 - pw / 2;
+    x = Math.max(w.left + 8, Math.min(x, w.right - pw - 8));
+    spop.style.left = x - w.left + "px";
+    spop.style.bottom = w.bottom - b.top + 10 + "px";
+    spop.style.setProperty("--ax", b.left + b.width / 2 - x + "px");
+  }
+  function speedPop(open) {
+    spop.hidden = !open;
+    $("speed").classList.toggle("open", open);
+    if (open) placePop();
+    wake();
+  }
+  $("sprow").innerHTML = '<span id="spind"></span>' + SPEEDS.map((s) => `<button class="num" data-r="${s}">${fmtRate(s)}</button>`).join("");
+  $("sprow").onclick = (e) => { const b = e.target.closest("button[data-r]"); if (b) setRate(+b.dataset.r); };
+  $("spdn").onclick = () => setRate(SPEEDS[Math.max(0, SPEEDS.indexOf(rate) - 1)]);
+  $("spup").onclick = () => setRate(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(rate) + 1)]);
+  $("speed").onclick = (e) => { e.stopPropagation(); speedPop(spop.hidden); };
+  spop.onclick = (e) => e.stopPropagation();
+  document.addEventListener("click", () => { if (!spop.hidden) speedPop(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !spop.hidden) { e.stopPropagation(); speedPop(false); } }, true);
+  setRate(1);
   $("vvol").oninput = (e) => setVol(+e.target.value);
   $("vmute").onclick = () => { v.muted = !v.muted; put("vmute", v.muted ? "mute" : "vol", 17); $("vmute").classList.toggle("on", v.muted); };
   const range = $("vrange");
@@ -772,7 +806,7 @@ const text = (() => {
     const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
     if (!name) return;
     const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
-    invoke("hotkey_dom", { combo: [...mods, name].join("+") }).catch(() => {});
+    invoke("hotkey_dom", { combo: [...mods, name].join("+"), info: `key=${e.key} code=${e.code} keyCode=${e.keyCode}` }).catch(() => {});
   };
   window.addEventListener("keydown", send, true);
   // Some keys only report a key-up (Print Screen, and F-keys held with Alt, which Windows treats as a menu key); the backend counts a press once.

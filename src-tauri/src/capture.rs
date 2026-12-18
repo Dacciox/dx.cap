@@ -113,9 +113,14 @@ pub fn debounce(slot: usize) -> bool {
 /// A key combo seen by the app's own window (e.g. "Ctrl+PrintScreen", "Alt+F10"), for when the global
 /// hook doesn't see it because this app has the focus.
 #[tauri::command]
-pub fn hotkey_dom(app: AppHandle, combo: String) {
+pub fn hotkey_dom(app: AppHandle, combo: String, info: Option<String>) {
     let cfg = load_config(&app);
-    let is = |k: &str| replay::hotkey_same(k, &combo);
+    // Dead keys (´ on a German keyboard) arrive with an odd name; log them so a miss can be diagnosed.
+    if let Some(i) = info.as_deref().filter(|i| i.contains("Dead")) {
+        replay::log_line(&format!("window key: {combo} ({i}) replay hotkey {}", app.state::<replay::Replay>().config().hotkey));
+    }
+    // The combo is matched by name, or else by whether the configured key is physically held (layout independent).
+    let is = |k: &str| replay::hotkey_same(k, &combo) || (info.as_deref().map_or(false, |i| i.contains("Dead")) && replay::hotkey_held(k));
     let act = if is(&cfg.full_key) {
         Some(ACT_FULL)
     } else if is(&cfg.region_key) {
