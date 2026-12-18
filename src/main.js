@@ -595,7 +595,7 @@ let scrubSound = false, scrubTimer = null, lastScrub = 0;
 
 // Play a short slice of audio at the new position while dragging (only when paused).
 function scrubAudio() {
-  if (!scrubSound || video.muted || video.volume === 0) return;
+  if (!scrubSound || video.muted || gainOff()) return;
   const now = performance.now();
   if (now - lastScrub < 90) return;
   lastScrub = now;
@@ -899,37 +899,55 @@ $("in-btn").onclick = setIn;
 $("out-btn").onclick = setOut;
 video.onclick = togglePlay;
 
-// ------------------------------------------------------------ preview volume
+// ------------------------------------------------------------ master gain
+let audio = null; // { ctx, gain, master, an }, or false when Web Audio can't be used
+// The bar on the right is the master gain: it sets the preview's loudness and is applied to the
+// exported clip too (0 dB leaves the sound as it is). Mute only silences the preview.
 const volEl = $("volume");
-video.volume = Number(localStorage.getItem("volume") ?? 0.5);
+const GAIN_MIN = -60, GAIN_MAX = 12;
+let gainDb = clamp(Number(localStorage.getItem("gainDb") ?? 0) || 0, GAIN_MIN, GAIN_MAX);
 video.muted = localStorage.getItem("muted") === "1";
+const gainOff = () => gainDb <= GAIN_MIN + 0.01;
+const masterDb = () => (gainOff() ? -60 : Math.round(gainDb * 10) / 10);
+// Boosting needs the player's sound in Web Audio; without it the element's volume can only turn it down.
+function applyGain() {
+  const lin = gainOff() ? 0 : 10 ** (gainDb / 20);
+  if (audio && audio.master) {
+    audio.master.gain.value = lin;
+    video.volume = 1;
+  } else video.volume = Math.min(1, lin);
+}
 function saveVolume() {
-  localStorage.setItem("volume", video.volume);
+  localStorage.setItem("gainDb", gainDb);
   localStorage.setItem("muted", video.muted ? "1" : "0");
+  applyGain();
   renderVolume();
 }
 function renderVolume() {
-  const v = video.muted ? 0 : video.volume;
-  volEl.value = v;
-  $("vol-pct").textContent = (v === 0 ? "−∞" : v >= 0.995 ? "0" : "−" + Math.abs(20 * Math.log10(v)).toFixed(1)) + "\ndB";
-  $("vol-btn").textContent = v === 0 ? "🔇" : v < 0.5 ? "🔉" : "🔊";
+  volEl.value = gainDb;
+  $("vol-pct").textContent = (gainOff() ? "−∞" : (gainDb > 0.04 ? "+" : gainDb < -0.04 ? "−" : "") + Math.abs(gainDb).toFixed(1)) + "\ndB";
+  $("vol-btn").textContent = video.muted || gainOff() ? "🔇" : gainDb < -12 ? "🔉" : "🔊";
+  $("vol-btn").title = "Mute the preview (M). The bar above is the gain of the exported clip too";
 }
 volEl.addEventListener("input", () => {
-  video.volume = Number(volEl.value);
-  video.muted = video.volume === 0;
+  gainDb = clamp(Number(volEl.value), GAIN_MIN, GAIN_MAX);
+  if (Math.abs(gainDb) < 0.6) gainDb = 0; // snaps to 0 dB
+  video.muted = false;
   saveVolume();
 });
+volEl.addEventListener("dblclick", () => { gainDb = 0; saveVolume(); }); // back to 0 dB
 function toggleMute() {
-  if (video.volume === 0) video.volume = 0.5;
+  if (gainOff()) gainDb = 0;
   video.muted = !video.muted;
   saveVolume();
 }
 function nudgeVolume(d) {
   video.muted = false;
-  video.volume = clamp(Math.round((video.volume + d) * 100) / 100, 0, 1);
+  gainDb = clamp(Math.round(gainDb + d * 20), GAIN_MIN, GAIN_MAX); // 0.05 = 1 dB
   saveVolume();
 }
 $("vol-btn").onclick = toggleMute;
+applyGain();
 renderVolume();
 
 // ------------------------------------------------------------ normalize preview
@@ -938,7 +956,6 @@ renderVolume();
 // It's an approximation (the export evens out peaks as well), and the preview can only be
 // boosted once the player's audio goes through the Web Audio API.
 const TARGET_LUFS = -14;
-let audio = null; // { ctx, gain }
 let loudTimer = null, loudSeq = 0;
 
 function setNormNote(html) {
@@ -974,21 +991,23 @@ async function ensureAudioGraph() {
     const ctx = new AudioContext();
     const node = ctx.createMediaElementSource(video);
     const gain = ctx.createGain();
+    const master = ctx.createGain(); // the master gain bar
     const limiter = ctx.createDynamicsCompressor(); // keeps a boosted preview from clipping
     limiter.threshold.value = -2;
     limiter.knee.value = 0;
     limiter.ratio.value = 20;
     limiter.attack.value = 0.003;
     limiter.release.value = 0.1;
-    node.connect(gain).connect(limiter).connect(ctx.destination);
+    node.connect(gain).connect(master).connect(limiter).connect(ctx.destination);
     const an = ctx.createAnalyser(); // drives the level meter in the volume bar
     an.fftSize = 1024;
     limiter.connect(an);
-    audio = { ctx, gain, an };
+    audio = { ctx, gain, master, an };
   } catch (e) {
     audio = false;
   }
   video.currentTime = t;
+  applyGain();
   if (wasPlaying) video.play().catch(() => {});
   return !!audio;
 }
@@ -1101,6 +1120,7 @@ function jobFrom(c) {
     mute: c.mute,
     gpu: useGpu(),
     normalize: c.normalize && !c.mute && !!c.probe.has_audio,
+    master_db: masterDb() === 0 || c.mute || !c.probe.has_audio ? 0 : masterDb(),
     tracks: validTracks(c.tracks, c.probe),
     levels: validLevels(c.levels, c.probe),
     parts: (c.joins || []).map(clipById).filter(Boolean).map((x) => {

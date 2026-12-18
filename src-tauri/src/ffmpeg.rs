@@ -267,6 +267,9 @@ pub struct Job {
     /// Audio tracks of this clip to keep (several are mixed together). Empty = the first one.
     #[serde(default)]
     pub tracks: Vec<usize>,
+    /// Master gain in dB for the whole export (the volume bar), applied after everything else.
+    #[serde(default)]
+    pub master_db: f64,
     /// Level of each audio track in dB (indexed by track number, missing = 0), applied before mixing.
     #[serde(default)]
     pub levels: Vec<f64>,
@@ -438,6 +441,22 @@ impl Job {
     /// Level in dB of each chosen track, in the order of `tracks_of`.
     fn db_of(&self, p: &Probe) -> Vec<f64> {
         self.tracks_of(p).iter().map(|t| clamp_db(self.levels.get(*t).copied().unwrap_or(0.0))).collect()
+    }
+
+    /// Filters that run on the final audio: loudness normalisation, then the master gain.
+    fn post_a(&self) -> Option<String> {
+        let mut v: Vec<String> = Vec::new();
+        if self.normalize {
+            v.push(LOUDNORM.to_string());
+        }
+        let g = clamp_db(self.master_db);
+        if g.abs() > 0.04 {
+            v.push(format!("volume={g:.1}dB"));
+            if g > 0.0 {
+                v.push("alimiter=limit=0.95".into()); // a boost must not clip
+            }
+        }
+        (!v.is_empty()).then(|| v.join(","))
     }
 
     fn any_audio(&self, p: &Probe) -> bool {
@@ -810,7 +829,7 @@ fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v:
     let mut a = vec![s("-y")];
     if let ([x], None) = (srcs, dims) {
         a.extend([s("-ss"), format!("{:.3}", x.start), s("-i"), x.path.clone(), s("-t"), format!("{:.3}", x.end - x.start)]);
-        if audio && needs_mix(&x.tracks, &x.db) {
+        if audio && (needs_mix(&x.tracks, &x.db) || post_a.is_some()) {
             // Several tracks mixed into one: needs a filter graph (video joins it only when it has filters).
             let (mix, label) = pick_audio(0, &x.tracks, &x.db);
             let mut graph = format!("{mix}{label}{}[a]", post_a.unwrap_or("anull"));
@@ -957,10 +976,11 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
         let list_path = tmp.join("list.txt");
         std::fs::write(&list_path, list).map_err(|e| e.to_string())?;
         let mut a = vec![s("-y"), s("-f"), s("concat"), s("-safe"), s("0"), s("-i"), list_path.to_string_lossy().into(), s("-map"), s("0:v:0")];
-        if audio && mixed {
+        let post_all = job.post_a();
+        if audio && (mixed || post_all.is_some()) {
             let own: Vec<usize> = (0..tracks.len()).collect();
             let (mix, label) = pick_audio(0, &own, &db);
-            let post = if job.normalize { LOUDNORM } else { "anull" };
+            let post = post_all.clone().unwrap_or_else(|| "anull".into());
             a.extend([s("-filter_complex"), format!("{mix}{label}{post}[a]"), s("-map"), s("[a]"), s("-c:v"), s("copy"), s("-c:a"), s(if ext == "webm" { "libopus" } else { "aac" }), s("-b:a"), s("192k")]);
             if job.normalize {
                 a.extend([s("-ar"), s("48000")]);
@@ -1012,10 +1032,11 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 export_copy_multi(runner, job, p, &cuts, &out, &ext, progress)?;
                 return Ok(out);
             }
-            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], job.normalize.then_some(LOUDNORM));
+            let post = job.post_a();
+            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], post.as_deref());
             if !audio {
                 a.extend([s("-c"), s("copy"), s("-an")]);
-            } else if job.normalize || filtered {
+            } else if job.normalize || filtered || post.is_some() {
                 // Video stays a lossless copy; only the audio is re-encoded (also when tracks are mixed).
                 a.extend([s("-c:v"), s("copy")]);
                 a.extend(audio_args(if ext == "webm" { "libopus" } else { "aac" }, 192, job.normalize, filtered));
@@ -1032,7 +1053,8 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
         }
         Mode::Reencode => {
             let (out, _) = output_path(input, "mp4", name);
-            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], job.normalize.then_some(LOUDNORM));
+            let post = job.post_a();
+            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], post.as_deref());
             match gpu {
                 Some(g) => {
                     a.extend([s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
@@ -1068,7 +1090,8 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             }
             let with_audio = pl.audio_kbps > 0;
             let (src1, _) = source_args(&srcs, dims, false, &vf, None);
-            let (src2, filtered) = source_args(&srcs, dims, with_audio, &vf, job.normalize.then_some(LOUDNORM));
+            let post = job.post_a();
+            let (src2, filtered) = source_args(&srcs, dims, with_audio, &vf, post.as_deref());
             let video_args = |kbps: u32, pass: u8| {
                 let mut v = match gpu {
                     Some(g) => {
@@ -1289,6 +1312,7 @@ mod tests {
             parts: vec![],
             tracks: vec![],
             levels: vec![],
+            master_db: 0.0,
         }
     }
 
