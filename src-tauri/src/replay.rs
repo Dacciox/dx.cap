@@ -52,6 +52,8 @@ pub struct Config {
     pub audio_mic: bool,
     /// Microphone to record (WASAPI endpoint id, "" = the Windows default).
     pub mic_device: String,
+    /// Draw the mouse cursor in the recording.
+    pub capture_cursor: bool,
 }
 
 impl Default for Config {
@@ -72,6 +74,7 @@ impl Default for Config {
             audio_desktop: true,
             audio_mic: false,
             mic_device: String::new(),
+            capture_cursor: true,
         }
     }
 }
@@ -197,7 +200,12 @@ pub fn apply(app: &AppHandle, cfg: Config) {
         || old.quality != cfg.quality
         || old.game_only != cfg.game_only
         || old.fallback_desktop != cfg.fallback_desktop
-        || old.monitor != cfg.monitor;
+        || old.monitor != cfg.monitor
+        || old.audio_game != cfg.audio_game
+        || old.audio_desktop != cfg.audio_desktop
+        || old.audio_mic != cfg.audio_mic
+        || old.mic_device != cfg.mic_device
+        || old.capture_cursor != cfg.capture_cursor;
     if running && (!cfg.enabled || restart_needed) {
         stop(app);
     }
@@ -338,9 +346,9 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
     let idx = output_index(cfg, target);
     let src = if wgc {
         let hm = monitor_handle(output_rect(cfg, target));
-        format!("gfxcapture=hmonitor={hm}:capture_cursor=0:max_framerate={fps}")
+        format!("gfxcapture=hmonitor={hm}:capture_cursor={}:max_framerate={fps}", cfg.capture_cursor as u8)
     } else {
-        format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse=0")
+        format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={}", cfg.capture_cursor as u8)
     };
     c.args(["-loglevel", "error", "-f", "lavfi", "-i", &src]);
     for port in audio_ports {
