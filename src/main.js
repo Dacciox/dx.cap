@@ -2942,7 +2942,7 @@ renderTabs();
     const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
     if (!name) return;
     const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
-    invoke("hotkey_dom", { combo: [...mods, name].join("+") }).catch(() => {});
+    invoke("hotkey_dom", { combo: [...mods, name].join("+"), info: `key=${e.key} code=${e.code} keyCode=${e.keyCode}` }).catch(() => {});
   };
   window.addEventListener("keydown", send, true);
   // Some keys only report a key-up (Print Screen, and F-keys held with Alt, which Windows treats as a menu key); the backend counts a press once.

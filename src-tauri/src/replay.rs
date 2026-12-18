@@ -1260,6 +1260,16 @@ mod hook {
         hit.then_some(1)
     }
 
+    /// Is this hotkey physically held right now (modifiers included)? Independent of the key's name.
+    pub fn held_combo(s: &str) -> bool {
+        let Some((c, a, sh, key)) = parse(s) else { return false };
+        let vk = match key {
+            Key::Vk(v) => v,
+            Key::Scan(sc, e) => unsafe { MapVirtualKeyW(sc | if e { 0xE000 } else { 0 }, 3) },
+        };
+        unsafe { vk != 0 && held(vk as i32) && held(0x11) == c && held(0x12) == a && held(0x10) == sh }
+    }
+
     /// Do these two hotkey texts name the same combo (whatever spelling each uses)?
     pub fn same(a: &str, b: &str) -> bool {
         if a.eq_ignore_ascii_case(b) {
@@ -1403,6 +1413,9 @@ mod hook {
     pub fn same(a: &str, b: &str) -> bool {
         a.eq_ignore_ascii_case(b)
     }
+    pub fn held_combo(_: &str) -> bool {
+        false
+    }
     pub fn set_binds(_: &AppHandle, _: &[(u8, &str)]) {}
     pub fn valid(_: &str) -> bool {
         true
@@ -1411,6 +1424,15 @@ mod hook {
         false
     }
     pub fn cancel_capture() {}
+}
+
+/// Is this hotkey held down right now?
+pub fn hotkey_held(s: &str) -> bool {
+    hook::held_combo(s)
+}
+
+pub fn log_line(line: &str) {
+    log(line);
 }
 
 /// Do two hotkey texts name the same combo?
