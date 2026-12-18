@@ -25,6 +25,7 @@ const app = $("app"), video = $("video"), timeline = $("timeline");
 
 const state = {
   probe: null,
+  tracks: [0],
   cuts: [{ a: 0, b: 0 }], // parts to keep, sorted, never overlapping
   active: 0,
   outName: null, // null = the default "<name>_clip"
@@ -185,6 +186,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
     cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null,
     // a new clip starts with the settings of the one you were just editing
     targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+    tracks: [0],
     status: "ready", result: null, sig: null, thumb: null, t: 0,
   };
   if (replace >= 0) Object.assign(clip, replace_keep(replace));
@@ -204,7 +206,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
 // A replaced file keeps its place, its status and its settings.
 function replace_keep(i) {
   const o = state.clips[i];
-  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize };
+  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize, tracks: o.tracks };
 }
 
 // Copy what the editor shows back into the selected clip.
@@ -214,13 +216,14 @@ function saveCurrent() {
   Object.assign(c, {
     probe: state.probe, cuts: state.cuts, active: state.active, undo: state.undo, outName: state.outName,
     targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+    tracks: state.tracks,
     t: video.currentTime || 0,
   });
 }
 const workClip = () => ({
   joins: state.clips[state.cur]?.joins,
   probe: state.probe, cuts: state.cuts, outName: state.outName, targetMb: state.targetMb,
-  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
+  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked, tracks: state.tracks,
 });
 
 function switchTo(i) {
@@ -243,6 +246,7 @@ function applyClip(c) {
   state.undo = c.undo;
   state.outName = c.outName;
   state.targetMb = c.targetMb;
+  state.tracks = validTracks(c.tracks, p);
   $("exact").checked = c.exact;
   $("mute").checked = c.mute;
   $("normalize").checked = c.normalize;
@@ -273,6 +277,7 @@ function applyClip(c) {
   renderPresets();
   renderTimeline();
   syncAudioOpts();
+  renderTracks();
   updatePlan();
   state.loud = null;
   scheduleLoudness();
@@ -285,6 +290,70 @@ function applyClip(c) {
     video.removeAttribute("src");
     usePreview(false); // e.g. HEVC: the built-in player can't decode it, convert right away
   }
+  if (!isDefaultTracks()) applyTrackPreview();
+}
+
+// ------------------------------------------------------------ audio tracks
+// An instant replay carries several audio tracks (game, desktop, mic). The ones ticked here are
+// kept on export (several are mixed); the player previews the same mix.
+const validTracks = (t, p) => {
+  const n = Math.max(1, p.audio_tracks?.length || 0);
+  const v = [...new Set((t || [0]).filter((i) => Number.isInteger(i) && i >= 0 && i < n))].sort((a, b) => a - b);
+  return v.length ? v : [0];
+};
+const isDefaultTracks = () => state.tracks.length === 1 && state.tracks[0] === 0;
+function renderTracks() {
+  const p = state.probe, names = p?.audio_tracks || [];
+  const box = $("tracks");
+  box.innerHTML = "";
+  $("audio-panel").classList.toggle("off", !!$("mute").checked);
+  if (!p || !p.has_audio) {
+    box.innerHTML = '<span class="none">No audio in this file</span>';
+    $("track-note").textContent = "";
+    return;
+  }
+  if (names.length < 2) {
+    box.innerHTML = '<span class="none">One audio track</span>';
+    $("track-note").textContent = "";
+    return;
+  }
+  names.forEach((name, i) => {
+    const b = document.createElement("button");
+    b.className = state.tracks.includes(i) ? "active" : "";
+    b.textContent = name;
+    b.title = state.tracks.includes(i) ? `Click to leave out ${name}` : `Click to include ${name}`;
+    b.onclick = () => toggleTrack(i);
+    box.appendChild(b);
+  });
+  const sel = state.tracks.map((i) => names[i]);
+  $("track-note").textContent = sel.length > 1 ? `${sel.join(" + ")} mixed into one track` : `Only ${sel[0]} is kept`;
+}
+function toggleTrack(i) {
+  if (state.busy || !state.probe) return;
+  const cur = new Set(state.tracks);
+  if (cur.has(i)) { if (cur.size === 1) return; cur.delete(i); } else cur.add(i);
+  state.tracks = [...cur].sort((a, b) => a - b);
+  renderTracks();
+  updatePlan();
+  scheduleLoudness();
+  applyTrackPreview();
+}
+// Make the player play the chosen tracks: the original file when it is the first one, else a preview copy with them mixed.
+function applyTrackPreview() {
+  const p = state.probe;
+  if (!p || (p.audio_tracks?.length || 0) < 2) return;
+  if (isDefaultTracks() && NATIVE.includes(p.vcodec)) {
+    if (state.previewStage === 0) return; // already playing the original
+    const t = video.currentTime || 0, wasPlaying = !video.paused;
+    state.previewStage = 0;
+    $("preview-note").hidden = true;
+    video.src = convertFileSrc(p.path);
+    video.load();
+    video.currentTime = t;
+    if (wasPlaying) video.addEventListener("loadedmetadata", () => video.play().catch(() => {}), { once: true });
+    return;
+  }
+  usePreview(["h264", "vp9", "av1"].includes(p.vcodec));
 }
 
 // Codecs the built-in (Chromium) player decodes. Anything else gets a converted preview.
@@ -305,12 +374,14 @@ async function usePreview(remux) {
   $("preview-note").textContent = remux ? "Preparing preview…" : "Converting preview…";
   setBusy(true);
   try {
-    const prev = await invoke("make_preview", { probe, remux });
-    if (state.probe !== probe) return; // another file was opened meanwhile
+    const tracks = state.tracks, wasPlaying = !video.paused;
+    const prev = await invoke("make_preview", { probe, remux, tracks });
+    if (state.probe !== probe || state.tracks !== tracks) return; // another file was opened, or other tracks picked, meanwhile
     const t = video.currentTime || 0;
     video.src = convertFileSrc(prev);
     video.load();
     video.currentTime = t;
+    if (wasPlaying) video.addEventListener("loadedmetadata", () => video.play().catch(() => {}), { once: true });
     if (remux) $("preview-note").hidden = true; // full quality, nothing to mention
     else $("preview-note").textContent = "Converted preview · export uses the original";
   } catch (e) {
@@ -910,7 +981,7 @@ function applyLoudness() {
   if (audio) audio.ctx.resume?.(), (audio.gain.gain.value = 10 ** (db / 20));
   setNormNote(audio ? `Preview normalized <b>${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB</b> · approximate` : "Preview can't be normalized here · export still will be");
 }
-const loudKey = () => `${state.probe?.path}|${state.cuts.map((c) => c.a.toFixed(2) + "-" + c.b.toFixed(2)).join(",")}`;
+const loudKey = () => `${state.probe?.path}|${state.tracks}|${state.cuts.map((c) => c.a.toFixed(2) + "-" + c.b.toFixed(2)).join(",")}`;
 
 function scheduleLoudness() {
   clearTimeout(loudTimer);
@@ -923,7 +994,7 @@ function scheduleLoudness() {
     const segments = state.cuts.map((c) => [c.a, c.b]);
     let lufs = -Infinity;
     try {
-      lufs = await invoke("measure_loudness", { path: probe.path, segments });
+      lufs = await invoke("measure_loudness", { path: probe.path, segments, tracks: state.tracks });
     } catch (e) {
       if (seq === loudSeq && state.probe === probe) return setNormNote("Couldn't measure loudness for the preview");
       return;
@@ -980,7 +1051,7 @@ function syncAudioOpts() {
   $("norm-label").classList.toggle("disabled", !!off);
 }
 $("exact").onchange = updatePlan;
-$("mute").onchange = () => (syncAudioOpts(), updatePlan(), scheduleLoudness());
+$("mute").onchange = () => (syncAudioOpts(), renderTracks(), updatePlan(), scheduleLoudness());
 $("normalize").addEventListener("change", () => (updatePlan(), scheduleLoudness()));
 $("gpu").addEventListener("change", updatePlan);
 
@@ -1007,6 +1078,7 @@ function jobFrom(c) {
     mute: c.mute,
     gpu: useGpu(),
     normalize: c.normalize && !c.mute && !!c.probe.has_audio,
+    tracks: validTracks(c.tracks, c.probe),
     parts: (c.joins || []).map(clipById).filter(Boolean).map((x) => {
       const live = x === state.clips[state.cur]; // the clip on screen has newer cuts than its saved copy
       return { probe: live ? state.probe : x.probe, segments: (live ? state.cuts : x.cuts).map((k) => [k.a, k.b]) };
@@ -1359,7 +1431,7 @@ async function recycleOriginal(c, out) {
   try {
     const status = c.status, result = c.result;
     const p = await invoke("probe", { path: out.path });
-    const nc = { ...c, path: out.path, probe: p, cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
+    const nc = { ...c, path: out.path, probe: p, tracks: [0], cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
     state.clips[i] = nc;
     if (runClip === c) runClip = nc;
     if (isCur) applyClip(nc);
@@ -1890,7 +1962,7 @@ function sessionSnapshot() {
     if (e.kind === "clip") {
       const c = state.clips.find((x) => x.id === e.key);
       if (!c) continue;
-      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, t: c.t || 0 });
+      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, tracks: c.tracks, t: c.t || 0 });
     } else if (e.ref?.path) tabs.push({ kind: e.kind, path: e.ref.path });
   }
   return { tabs, active };
@@ -1925,6 +1997,7 @@ async function restoreSession() {
         if (cuts.length) { c.cuts = cuts; c.active = clamp(t.active | 0, 0, cuts.length - 1); }
         c.outName = t.outName ?? null;
         for (const k of ["targetMb", "exact", "mute", "normalize"]) if (t[k] !== undefined) c[k] = t[k];
+        c.tracks = validTracks(t.tracks, c.probe);
         c.t = clamp(+t.t || 0, 0, d);
       }
     }
@@ -2671,7 +2744,8 @@ function renderReplay() {
   $("rp-sub").textContent = sub;
   $("rp-sub").classList.toggle("num", state === "recording");
   $("rp-target").hidden = !(state === "recording" && st.target);
-  $("rp-target").textContent = st.target ? `${st.target}${cfg.game_only && st.target !== "Desktop" ? " · game audio only" : ""}` : "";
+  const tr = [cfg.audio_game && st.target && st.target !== "Desktop" ? "game" : "", cfg.audio_desktop ? "desktop" : "", cfg.audio_mic ? "mic" : ""].filter(Boolean);
+  $("rp-target").textContent = st.target ? `${st.target}${tr.length ? " · " + tr.join(" + ") + " audio" : ""}` : "";
   document.querySelector(".rp-hk-wrap").hidden = !cfg.enabled;
   $("rp-len").textContent = fmtLen(cfg.length_secs);
   $("rp-hk").textContent = hkLabel(cfg.hotkey);
@@ -2734,6 +2808,10 @@ function syncDialog() {
   $("rp-hotkey").textContent = hkLabel(d.hotkey);
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
+  $("rp-aud-game").checked = d.audio_game;
+  $("rp-aud-desktop").checked = d.audio_desktop;
+  $("rp-aud-mic").checked = d.audio_mic;
+  $("rp-mic-row").style.display = d.audio_mic ? "" : "none";
   $("rp-tray").checked = d.keep_in_tray !== false;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer";
@@ -2747,6 +2825,13 @@ $("rp-settings").onclick = async () => {
   for (const m of mons) sel.add(new Option(m.label, m.id));
   const main = mons.find((m) => m.primary);
   sel.value = mons.some((m) => m.id === rp.draft.monitor) ? rp.draft.monitor : main?.id ?? "";
+  const mics = await invoke("replay_mics").catch(() => []);
+  const ms = $("rp-mic");
+  ms.innerHTML = "";
+  ms.add(new Option("Windows default microphone", ""));
+  for (const m of mics) ms.add(new Option(m.name, m.id));
+  if (rp.draft.mic_device && !mics.some((m) => m.id === rp.draft.mic_device)) ms.add(new Option("Unplugged microphone (using the default)", rp.draft.mic_device));
+  ms.value = rp.draft.mic_device || "";
   syncDialog();
   await capLoad().catch(() => {});
   $("rp-dlg").hidden = false;
@@ -2796,6 +2881,10 @@ for (const id of ["rp-len-min", "rp-len-sec"]) {
 }
 $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
+$("rp-aud-game").onchange = (e) => { rp.draft.audio_game = e.target.checked; };
+$("rp-aud-desktop").onchange = (e) => { rp.draft.audio_desktop = e.target.checked; };
+$("rp-aud-mic").onchange = (e) => { rp.draft.audio_mic = e.target.checked; syncDialog(); };
+$("rp-mic").onchange = (e) => { rp.draft.mic_device = e.target.value; };
 $("rp-tray").onchange = (e) => { rp.draft.keep_in_tray = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 function finishKey(hotkey) {

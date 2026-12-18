@@ -45,6 +45,13 @@ pub struct Config {
     pub folder: String,
     /// Show a small toast window when a replay is saved.
     pub notify: bool,
+    /// Audio tracks saved in the replay: the game alone (when a game is recorded), everything the
+    /// PC plays, and the microphone. The editor picks which of them to keep or mix.
+    pub audio_game: bool,
+    pub audio_desktop: bool,
+    pub audio_mic: bool,
+    /// Microphone to record (WASAPI endpoint id, "" = the Windows default).
+    pub mic_device: String,
 }
 
 impl Default for Config {
@@ -61,6 +68,10 @@ impl Default for Config {
             monitor: String::new(),
             folder: String::new(),
             notify: true,
+            audio_game: true,
+            audio_desktop: true,
+            audio_mic: false,
+            mic_device: String::new(),
         }
     }
 }
@@ -78,6 +89,41 @@ pub struct Status {
 
 struct Session {
     dir: PathBuf,
+    /// Names of the audio tracks, in stream order ("Game", "Desktop", "Mic").
+    tracks: Vec<&'static str>,
+}
+
+/// What one audio track listens to.
+#[derive(Clone, Debug)]
+enum Source {
+    Game(u32),
+    Desktop,
+    Mic(String),
+}
+
+impl Source {
+    fn name(&self) -> &'static str {
+        match self {
+            Source::Game(_) => "Game",
+            Source::Desktop => "Desktop",
+            Source::Mic(_) => "Mic",
+        }
+    }
+}
+
+/// The tracks a recording gets, game first so the editor's default (first track) is the game.
+fn sources_for(cfg: &Config, target: Option<&Target>) -> Vec<Source> {
+    let mut v = Vec::new();
+    if let (Some(t), true) = (target, cfg.audio_game) {
+        v.push(Source::Game(t.pid));
+    }
+    if cfg.audio_desktop {
+        v.push(Source::Desktop);
+    }
+    if cfg.audio_mic {
+        v.push(Source::Mic(cfg.mic_device.clone()));
+    }
+    v
 }
 
 struct Running {
@@ -283,7 +329,7 @@ fn ffmpeg_error() -> String {
     t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(160).collect()
 }
 
-fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u16) -> Result<Child, String> {
+fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: &[u16]) -> Result<Child, String> {
     let (max_h, fps, kbps) = scale_for(&cfg.quality);
     let mut c = ffmpeg::command();
     // Desktop Duplication (ddagrab): no cursor flicker, and it sees fullscreen games. When it is busy
@@ -297,14 +343,24 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_port: u
         format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse=0")
     };
     c.args(["-loglevel", "error", "-f", "lavfi", "-i", &src]);
-    c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{audio_port}")]);
+    for port in audio_ports {
+        c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{port}")]);
+    }
     // Even dimensions are required by the encoders; cap the height if asked to.
     let dl = "hwdownload,format=bgra,";
     let vf = if max_h > 0 { format!("{dl}scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { format!("{dl}scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12") };
-    c.args(["-map", "0:v", "-map", "1:a", "-vf", &vf, "-af", "aresample=async=1"]);
+    c.args(["-map", "0:v", "-vf", &vf]);
+    for i in 0..audio_ports.len() {
+        c.args(["-map", &format!("{}:a", i + 1)]);
+    }
+    if !audio_ports.is_empty() {
+        c.args(["-af", "aresample=async=1"]);
+    }
     c.args(encoder_args(kbps));
     c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &format!("expr:gte(t,n_forced*{SEG_SECS})")]);
-    c.args(["-c:a", "aac", "-b:a", "160k"]);
+    if !audio_ports.is_empty() {
+        c.args(["-c:a", "aac", "-b:a", "160k"]);
+    }
     c.args(["-f", "segment", "-segment_time", &SEG_SECS.to_string(), "-segment_format", "mpegts", "-reset_timestamps", "0"]);
     // Without this the segment being written stays at 0 bytes until it closes, so a save would miss the last <=2 s.
     c.args(["-segment_format_options", "flush_packets=1"]);
@@ -362,33 +418,53 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let dir = root.join(format!("s{n}"));
         let _ = std::fs::create_dir_all(&dir);
         let name = target.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| "Desktop".into());
-        let listener = match TcpListener::bind("127.0.0.1:0") {
-            Ok(l) => l,
-            Err(e) => {
-                set_status(&app, "blocked", &name, 0, &format!("Audio socket failed: {e}"));
-                sleep_until_ok = Instant::now() + Duration::from_secs(5);
-                continue;
+        let sources = sources_for(&cfg, target.as_ref());
+        let mut listeners = Vec::new();
+        let mut bind_err = None;
+        for _ in &sources {
+            match TcpListener::bind("127.0.0.1:0") {
+                Ok(l) => listeners.push(l),
+                Err(e) => {
+                    bind_err = Some(e);
+                    break;
+                }
+            }
+        }
+        if let Some(e) = bind_err {
+            set_status(&app, "blocked", &name, 0, &format!("Audio socket failed: {e}"));
+            sleep_until_ok = Instant::now() + Duration::from_secs(5);
+            continue;
+        }
+        let ports: Vec<u16> = listeners.iter().map(|l| l.local_addr().map(|a| a.port()).unwrap_or(0)).collect();
+        let audio_stop = Arc::new(AtomicBool::new(false));
+        let tracks: Vec<&'static str> = sources.iter().map(|s| s.name()).collect();
+        // A game track that cannot be tapped falls back to the whole desktop only when there is no desktop track.
+        let fallback = !cfg.audio_desktop;
+        let audio: Vec<_> = listeners
+            .into_iter()
+            .zip(sources)
+            .map(|(l, src)| {
+                let s = audio_stop.clone();
+                std::thread::spawn(move || audio_source_thread(l, src, s, fallback))
+            })
+            .collect();
+        let join_audio = |audio: Vec<std::thread::JoinHandle<()>>| {
+            for h in audio {
+                let _ = h.join();
             }
         };
-        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-        let audio_stop = Arc::new(AtomicBool::new(false));
-        let pid = target.as_ref().map(|t| t.pid);
-        let audio = {
-            let s = audio_stop.clone();
-            std::thread::spawn(move || audio_thread(listener, pid, s))
-        };
         let used_wgc = USE_WGC.load(Ordering::SeqCst);
-        let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, port) {
+        let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, &ports) {
             Ok(c) => c,
             Err(e) => {
                 audio_stop.store(true, Ordering::SeqCst);
-                let _ = audio.join();
+                join_audio(audio);
                 set_status(&app, "blocked", &name, 0, &e);
                 sleep_until_ok = Instant::now() + Duration::from_secs(10);
                 continue;
             }
         };
-        *session.lock().unwrap() = Some(Session { dir: dir.clone() });
+        *session.lock().unwrap() = Some(Session { dir: dir.clone(), tracks });
         let started = Instant::now();
         let mut ticks = 0u32;
         let mut ended_by_exit = false;
@@ -429,7 +505,7 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let _ = child.kill();
         let _ = child.wait();
         audio_stop.store(true, Ordering::SeqCst);
-        let _ = audio.join();
+        join_audio(audio);
         *session.lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(&dir);
         last_target = None;
@@ -463,9 +539,16 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Capture audio (one process, or the default output device) and stream raw
-/// 48 kHz stereo f32 to FFmpeg. Silence is padded in so the stream tracks real time.
+/// Capture one process's audio (`Some(pid)`) or the default output device (`None`), as for region recording.
 pub(crate) fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<AtomicBool>) {
+    let src = pid.map(Source::Game).unwrap_or(Source::Desktop);
+    audio_source_thread(listener, src, stop, true)
+}
+
+/// Capture one audio source and stream raw 48 kHz stereo f32 to FFmpeg. Silence is padded in
+/// so the stream tracks real time. With `fallback`, a game that cannot be tapped records the
+/// whole desktop instead of silence.
+fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>, fallback: bool) {
     let _ = listener.set_nonblocking(true);
     let mut stream: Option<TcpStream> = None;
     for _ in 0..200 {
@@ -486,20 +569,20 @@ pub(crate) fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<At
 
     #[cfg(windows)]
     {
-        match capture_wasapi(&mut out, pid, &stop) {
+        match capture_wasapi(&mut out, &src, &stop) {
             Ok(()) => return,
-            Err(e) => log(&format!("replay audio: capture for pid {pid:?} failed: {e}")),
+            Err(e) => log(&format!("replay audio: capture for {src:?} failed: {e}")),
         }
         // The game's own audio could not be tapped (protected or odd audio setup): record what the
         // PC plays instead of silence, so the clip is never mute.
-        if pid.is_some() && !stop.load(Ordering::SeqCst) {
-            match capture_wasapi(&mut out, None, &stop) {
+        if matches!(src, Source::Game(_)) && fallback && !stop.load(Ordering::SeqCst) {
+            match capture_wasapi(&mut out, &Source::Desktop, &stop) {
                 Ok(()) => return,
                 Err(e) => log(&format!("replay audio: system capture failed too: {e}")),
             }
         }
     }
-    let _ = pid;
+    let _ = (&src, fallback);
     // No audio source: send silence so the video still records.
     let start = Instant::now();
     let mut written = 0u64;
@@ -517,16 +600,23 @@ pub(crate) fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<At
 }
 
 #[cfg(windows)]
-fn capture_wasapi(out: &mut TcpStream, pid: Option<u32>, stop: &AtomicBool) -> Result<(), String> {
+fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool) -> Result<(), String> {
     use std::collections::VecDeque;
     use wasapi::{initialize_mta, AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
     let _ = initialize_mta();
     let fmt = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
-    let mut client = match pid {
-        Some(p) => AudioClient::new_application_loopback_client(p, true).map_err(|e| e.to_string())?,
-        None => {
+    let mut client = match src {
+        Source::Game(p) => AudioClient::new_application_loopback_client(*p, true).map_err(|e| e.to_string())?,
+        Source::Desktop => {
             let dev = DeviceEnumerator::new()
                 .and_then(|e| e.get_default_device(Direction::Render))
+                .map_err(|e| e.to_string())?;
+            dev.get_iaudioclient().map_err(|e| e.to_string())?
+        }
+        Source::Mic(id) => {
+            let en = DeviceEnumerator::new().map_err(|e| e.to_string())?;
+            // A microphone that was unplugged falls back to the Windows default one.
+            let dev = if id.is_empty() { en.get_default_device(Direction::Capture) } else { en.get_device(id).or_else(|_| en.get_default_device(Direction::Capture)) }
                 .map_err(|e| e.to_string())?;
             dev.get_iaudioclient().map_err(|e| e.to_string())?
         }
@@ -561,8 +651,37 @@ fn capture_wasapi(out: &mut TcpStream, pid: Option<u32>, stop: &AtomicBool) -> R
         }
     }
     let _ = client.stop_stream();
-    log(&format!("replay audio: pid {pid:?} delivered {:.1}s of sound in {:.1}s", real as f64 / 48000.0, start.elapsed().as_secs_f64()));
+    log(&format!("replay audio: {src:?} delivered {:.1}s of sound in {:.1}s", real as f64 / 48000.0, start.elapsed().as_secs_f64()));
     Ok(())
+}
+
+#[derive(Clone, Serialize)]
+pub struct MicInfo {
+    pub id: String,
+    pub name: String,
+}
+
+/// Active recording devices (microphones), for the settings list.
+#[cfg(windows)]
+pub fn mics() -> Vec<MicInfo> {
+    use wasapi::{initialize_mta, DeviceEnumerator, Direction};
+    let _ = initialize_mta();
+    let Ok(en) = DeviceEnumerator::new() else { return vec![] };
+    let Ok(coll) = en.get_device_collection(Direction::Capture) else { return vec![] };
+    let mut v = Vec::new();
+    for d in &coll {
+        if let Ok(d) = d {
+            if let (Ok(id), Ok(name)) = (d.get_id(), d.get_friendlyname()) {
+                v.push(MicInfo { id, name });
+            }
+        }
+    }
+    v
+}
+
+#[cfg(not(windows))]
+pub fn mics() -> Vec<MicInfo> {
+    vec![]
 }
 
 // ---------------------------------------------------------------- monitors
@@ -649,6 +768,11 @@ pub struct Saved {
     pub size_bytes: u64,
 }
 
+/// `-metadata:s:a:N handler_name=Game` per track, so the editor can label them.
+fn track_names(tracks: &[&str]) -> Vec<String> {
+    tracks.iter().enumerate().flat_map(|(i, n)| [format!("-metadata:s:a:{i}"), format!("handler_name={n}")]).collect()
+}
+
 fn sanitize(s: &str) -> String {
     let t: String = s.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c }).collect();
     t.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -659,7 +783,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
     let r = app.state::<Replay>();
     let cfg = r.config();
     let _guard = r.saving.lock().map_err(|_| "busy".to_string())?;
-    let dir = r.session.lock().unwrap().as_ref().map(|s| s.dir.clone()).ok_or("Replay isn't recording right now.")?;
+    let (dir, tracks) = r.session.lock().unwrap().as_ref().map(|s| (s.dir.clone(), s.tracks.clone())).ok_or("Replay isn't recording right now.")?;
     let prev = r.status();
     set_status(app, "saving", &prev.target, prev.buffered, "");
 
@@ -693,7 +817,9 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         let res = ffmpeg::command()
             .args(["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
             .arg(&list)
-            .args(["-t", &want.to_string(), "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
+            // `-map 0:v -map 0:a`: keep every audio track (FFmpeg would otherwise pick just one).
+            .args(["-t", &want.to_string(), "-map", "0:v", "-map", "0:a?", "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
+            .args(track_names(&tracks))
             .arg(&out)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
