@@ -2085,7 +2085,7 @@ const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name
 function dateBucket(ms) {
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(new Date()) - day(new Date(ms))) / 86400000);
-  return diff <= 0 ? [0, "Today"] : diff < 7 ? [1, "This week"] : diff < 31 ? [2, "This month"] : [3, "Older"];
+  return diff <= 0 ? [0, "Today"] : diff === 1 ? [1, "Yesterday"] : diff < 7 ? [2, "This week"] : diff < 31 ? [3, "This month"] : [4, "Older"];
 }
 // [rank, title] of the group a file falls in (rank orders the groups)
 function groupOf(e) {
@@ -2441,6 +2441,10 @@ document.addEventListener("keydown", (e) => {
 
 // Deleted cards dissolve (soft blur) one after another in reading order, a wave across the grid, then the rest slides into the gaps.
 async function animateRemoval(paths) {
+  if (lib.group !== "none" && lib.groupOf) { // keep the group counts in step for headers rendered later (pagination)
+    lib.groups = new Map();
+    for (const e of lib.shown) { const t = lib.groupOf.get(e)?.[1]; if (t != null) lib.groups.set(t, (lib.groups.get(t) || 0) + 1); }
+  }
   const gone = [...$("lib-grid").querySelectorAll(".clip")].filter((el) => paths.includes(el.dataset.path)); // grid order = reading order
   if (!gone.length) return;
   const ease = "cubic-bezier(.2,.8,.2,1)";
@@ -2448,9 +2452,18 @@ async function animateRemoval(paths) {
   await Promise.all(gone.map((el, i) => el.animate(
     [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "scale(.97)", filter: "blur(6px)" }],
     { duration: 320, delay: i * gap, easing: ease, fill: "forwards" }).finished.catch(() => {})));
-  const stay = [...$("lib-grid").querySelectorAll(".clip")].filter((el) => !gone.includes(el));
+  const grid = $("lib-grid");
+  const stay = [...grid.querySelectorAll(".clip, .lib-sec")].filter((el) => !gone.includes(el));
   const first = new Map(stay.map((el) => [el, el.getBoundingClientRect()]));
   gone.forEach((el) => el.remove());
+  // Date/folder/... group headers: update the count, and drop a header whose group is now empty.
+  const left = new Map();
+  for (const el of grid.querySelectorAll(".clip")) if (el.dataset.g) left.set(el.dataset.g, (left.get(el.dataset.g) || 0) + 1);
+  for (const hd of grid.querySelectorAll(".lib-sec")) {
+    const n = left.get(hd.querySelector("b").textContent) || 0;
+    if (n) hd.querySelector(".n").textContent = n;
+    else { hd.remove(); stay.splice(stay.indexOf(hd), 1); }
+  }
   for (const el of stay) {
     const a = first.get(el), b = el.getBoundingClientRect();
     const dx = a.left - b.left, dy = a.top - b.top;
