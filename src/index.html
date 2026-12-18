@@ -89,8 +89,8 @@
       </div>
 
       <div id="vol" class="panel">
-        <span id="vol-pct" class="num">50%</span>
-        <input id="volume" type="range" min="0" max="1" step="0.01" title="Preview volume (↑/↓)" />
+        <span id="vol-pct" class="num">−6 dB</span>
+        <div id="vol-wrap"><div id="vol-meter"><div class="mf"></div></div><input id="volume" type="range" min="0" max="1" step="0.01" title="Preview volume (↑/↓)" /></div>
         <button id="vol-btn" title="Mute preview (M)">🔊</button>
       </div>
 
@@ -161,7 +161,7 @@
         <div id="audgrid">
           <label class="check"><input type="checkbox" id="mute" /> Remove audio</label>
           <label class="check" id="norm-label" title="Evens out the loudness so quiet and loud clips play at a similar volume (-14 LUFS). Only the audio is re-encoded.">
-            <input type="checkbox" id="normalize" /> Normalize audio
+            <input type="checkbox" id="normalize" /> Normalize
           </label>
         </div>
       </div>

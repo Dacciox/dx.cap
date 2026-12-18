@@ -26,6 +26,7 @@ const app = $("app"), video = $("video"), timeline = $("timeline");
 const state = {
   probe: null,
   tracks: [0],
+  levels: [], // dB per audio track (index = track), missing = 0
   cuts: [{ a: 0, b: 0 }], // parts to keep, sorted, never overlapping
   active: 0,
   outName: null, // null = the default "<name>_clip"
@@ -186,7 +187,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
     cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null,
     // a new clip starts with the settings of the one you were just editing
     targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
-    tracks: [0],
+    tracks: [0], levels: [],
     status: "ready", result: null, sig: null, thumb: null, t: 0,
   };
   if (replace >= 0) Object.assign(clip, replace_keep(replace));
@@ -206,7 +207,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
 // A replaced file keeps its place, its status and its settings.
 function replace_keep(i) {
   const o = state.clips[i];
-  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize, tracks: o.tracks };
+  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize, tracks: o.tracks, levels: o.levels };
 }
 
 // Copy what the editor shows back into the selected clip.
@@ -216,14 +217,14 @@ function saveCurrent() {
   Object.assign(c, {
     probe: state.probe, cuts: state.cuts, active: state.active, undo: state.undo, outName: state.outName,
     targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
-    tracks: state.tracks,
+    tracks: state.tracks, levels: state.levels,
     t: video.currentTime || 0,
   });
 }
 const workClip = () => ({
   joins: state.clips[state.cur]?.joins,
   probe: state.probe, cuts: state.cuts, outName: state.outName, targetMb: state.targetMb,
-  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked, tracks: state.tracks,
+  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked, tracks: state.tracks, levels: state.levels,
 });
 
 function switchTo(i) {
@@ -247,6 +248,7 @@ function applyClip(c) {
   state.outName = c.outName;
   state.targetMb = c.targetMb;
   state.tracks = validTracks(c.tracks, p);
+  state.levels = validLevels(c.levels, p);
   $("exact").checked = c.exact;
   $("mute").checked = c.mute;
   $("normalize").checked = c.normalize;
@@ -301,7 +303,9 @@ const validTracks = (t, p) => {
   const v = [...new Set((t || [0]).filter((i) => Number.isInteger(i) && i >= 0 && i < n))].sort((a, b) => a - b);
   return v.length ? v : [0];
 };
-const isDefaultTracks = () => state.tracks.length === 1 && state.tracks[0] === 0;
+const validLevels = (l, p) => Array.from({ length: Math.max(1, p.audio_tracks?.length || 0) }, (_, i) => clamp(Math.round((Number(l?.[i]) || 0) * 10) / 10, -60, 12));
+const isDefaultTracks = () => state.tracks.length === 1 && state.tracks[0] === 0 && !state.levels[0];
+const fmtDb = (d) => `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d)} dB`;
 function renderTracks() {
   const p = state.probe, names = p?.audio_tracks || [];
   const box = $("tracks");
@@ -318,15 +322,31 @@ function renderTracks() {
     return;
   }
   names.forEach((name, i) => {
-    const b = document.createElement("button");
-    b.className = state.tracks.includes(i) ? "active" : "";
-    b.textContent = name;
-    b.title = state.tracks.includes(i) ? `Click to leave out ${name}` : `Click to include ${name}`;
-    b.onclick = () => toggleTrack(i);
-    box.appendChild(b);
+    const on = state.tracks.includes(i), db = state.levels[i] || 0;
+    const row = document.createElement("div");
+    row.className = "trk" + (on ? "" : " off");
+    row.innerHTML = `<label class="check" title="${on ? "Leave out" : "Include"} ${escapeHtml(name)}"><input type="checkbox"${on ? " checked" : ""}><span>${escapeHtml(name)}</span></label>
+      <input class="lvl" type="range" min="-24" max="6" step="1" value="${db}" title="Level of ${escapeHtml(name)} in the mix (double-click to reset)"><span class="db num">${fmtDb(db)}</span>`;
+    const lvl = row.querySelector(".lvl"), lab = row.querySelector(".db");
+    row.querySelector("input[type=checkbox]").onchange = () => toggleTrack(i);
+    const paint = () => { lvl.style.setProperty("--p", `${((lvl.value - -24) / 30) * 100}%`); };
+    paint();
+    lvl.oninput = () => { state.levels[i] = Number(lvl.value); lab.textContent = fmtDb(state.levels[i]); paint(); };
+    lvl.onchange = () => { if (state.tracks.includes(i)) levelsChanged(); };
+    lvl.ondblclick = () => { lvl.value = 0; lvl.oninput(); lvl.onchange(); };
+    box.appendChild(row);
   });
   const sel = state.tracks.map((i) => names[i]);
   $("track-note").textContent = sel.length > 1 ? `${sel.join(" + ")} mixed into one track` : `Only ${sel[0]} is kept`;
+}
+let levelTimer = 0;
+function levelsChanged() {
+  clearTimeout(levelTimer);
+  levelTimer = setTimeout(() => {
+    if (state.busy) return levelsChanged(); // wait for the running preview
+    scheduleLoudness();
+    applyTrackPreview();
+  }, 250);
 }
 function toggleTrack(i) {
   if (state.busy || !state.probe) return;
@@ -375,7 +395,7 @@ async function usePreview(remux) {
   setBusy(true);
   try {
     const tracks = state.tracks, wasPlaying = !video.paused;
-    const prev = await invoke("make_preview", { probe, remux, tracks });
+    const prev = await invoke("make_preview", { probe, remux, tracks, levels: state.levels });
     if (state.probe !== probe || state.tracks !== tracks) return; // another file was opened, or other tracks picked, meanwhile
     const t = video.currentTime || 0;
     video.src = convertFileSrc(prev);
@@ -891,7 +911,7 @@ function saveVolume() {
 function renderVolume() {
   const v = video.muted ? 0 : video.volume;
   volEl.value = v;
-  $("vol-pct").textContent = `${Math.round(v * 100)}%`;
+  $("vol-pct").textContent = (v === 0 ? "−∞" : v >= 0.995 ? "0" : "−" + Math.abs(20 * Math.log10(v)).toFixed(1)) + "\ndB";
   $("vol-btn").textContent = v === 0 ? "🔇" : v < 0.5 ? "🔉" : "🔊";
 }
 volEl.addEventListener("input", () => {
@@ -961,7 +981,10 @@ async function ensureAudioGraph() {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.1;
     node.connect(gain).connect(limiter).connect(ctx.destination);
-    audio = { ctx, gain };
+    const an = ctx.createAnalyser(); // drives the level meter in the volume bar
+    an.fftSize = 1024;
+    limiter.connect(an);
+    audio = { ctx, gain, an };
   } catch (e) {
     audio = false;
   }
@@ -981,7 +1004,7 @@ function applyLoudness() {
   if (audio) audio.ctx.resume?.(), (audio.gain.gain.value = 10 ** (db / 20));
   setNormNote(audio ? `Preview normalized <b>${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB</b> · approximate` : "Preview can't be normalized here · export still will be");
 }
-const loudKey = () => `${state.probe?.path}|${state.tracks}|${state.cuts.map((c) => c.a.toFixed(2) + "-" + c.b.toFixed(2)).join(",")}`;
+const loudKey = () => `${state.probe?.path}|${state.tracks}|${state.levels}|${state.cuts.map((c) => c.a.toFixed(2) + "-" + c.b.toFixed(2)).join(",")}`;
 
 function scheduleLoudness() {
   clearTimeout(loudTimer);
@@ -994,7 +1017,7 @@ function scheduleLoudness() {
     const segments = state.cuts.map((c) => [c.a, c.b]);
     let lufs = -Infinity;
     try {
-      lufs = await invoke("measure_loudness", { path: probe.path, segments, tracks: state.tracks });
+      lufs = await invoke("measure_loudness", { path: probe.path, segments, tracks: state.tracks, levels: state.levels });
     } catch (e) {
       if (seq === loudSeq && state.probe === probe) return setNormNote("Couldn't measure loudness for the preview");
       return;
@@ -1079,6 +1102,7 @@ function jobFrom(c) {
     gpu: useGpu(),
     normalize: c.normalize && !c.mute && !!c.probe.has_audio,
     tracks: validTracks(c.tracks, c.probe),
+    levels: validLevels(c.levels, c.probe),
     parts: (c.joins || []).map(clipById).filter(Boolean).map((x) => {
       const live = x === state.clips[state.cur]; // the clip on screen has newer cuts than its saved copy
       return { probe: live ? state.probe : x.probe, segments: (live ? state.cuts : x.cuts).map((k) => [k.a, k.b]) };
@@ -1431,7 +1455,7 @@ async function recycleOriginal(c, out) {
   try {
     const status = c.status, result = c.result;
     const p = await invoke("probe", { path: out.path });
-    const nc = { ...c, path: out.path, probe: p, tracks: [0], cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
+    const nc = { ...c, path: out.path, probe: p, tracks: [0], levels: [], cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
     state.clips[i] = nc;
     if (runClip === c) runClip = nc;
     if (isCur) applyClip(nc);
@@ -1962,7 +1986,7 @@ function sessionSnapshot() {
     if (e.kind === "clip") {
       const c = state.clips.find((x) => x.id === e.key);
       if (!c) continue;
-      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, tracks: c.tracks, t: c.t || 0 });
+      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, tracks: c.tracks, levels: c.levels, t: c.t || 0 });
     } else if (e.ref?.path) tabs.push({ kind: e.kind, path: e.ref.path });
   }
   return { tabs, active };
@@ -1998,6 +2022,7 @@ async function restoreSession() {
         c.outName = t.outName ?? null;
         for (const k of ["targetMb", "exact", "mute", "normalize"]) if (t[k] !== undefined) c[k] = t[k];
         c.tracks = validTracks(t.tracks, c.probe);
+        c.levels = validLevels(t.levels, c.probe);
         c.t = clamp(+t.t || 0, 0, d);
       }
     }
@@ -3296,3 +3321,26 @@ function updateDlChip() {
 }
 $("dl-chip").onclick = showLibrary;
 setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);
+
+
+// ------------------------------------------------------------ level meter (inside the volume bar)
+{
+  const fill = $("vol-meter").firstElementChild, buf = new Float32Array(1024);
+  let shown = -60;
+  const loop = () => {
+    let db = -60;
+    if (audio && audio.an && !video.paused && !video.muted) {
+      audio.an.getFloatTimeDomainData(buf);
+      let pk = 0;
+      for (let i = 0; i < buf.length; i++) pk = Math.max(pk, Math.abs(buf[i]));
+      db = pk > 0 ? Math.max(-60, 20 * Math.log10(pk)) : -60;
+    }
+    shown = db > shown ? db : Math.max(db, shown - 1.2); // quick attack, slow fall
+    fill.style.setProperty("--mh", `${fill.parentElement.clientHeight}px`);
+    fill.style.height = `${((shown + 60) / 60) * 100}%`;
+    requestAnimationFrame(loop);
+  };
+  loop();
+  // The meter needs the player's sound in Web Audio, which is set up once a file has loaded.
+  video.addEventListener("loadeddata", () => { if (audio === null && state.probe?.has_audio) ensureAudioGraph(); });
+}

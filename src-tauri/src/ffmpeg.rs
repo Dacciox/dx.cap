@@ -267,6 +267,9 @@ pub struct Job {
     /// Audio tracks of this clip to keep (several are mixed together). Empty = the first one.
     #[serde(default)]
     pub tracks: Vec<usize>,
+    /// Level of each audio track in dB (indexed by track number, missing = 0), applied before mixing.
+    #[serde(default)]
+    pub levels: Vec<f64>,
 }
 
 /// A clip joined onto the end of the job's own clip.
@@ -285,6 +288,8 @@ struct Src {
     audio: bool,
     /// Audio tracks of this file to keep (never empty).
     tracks: Vec<usize>,
+    /// Level in dB of each of `tracks`.
+    db: Vec<f64>,
 }
 
 /// Single-pass loudness normalisation to -14 LUFS. loudnorm upsamples to
@@ -406,13 +411,13 @@ impl Job {
         let mut v: Vec<Src> = self
             .cuts(p)
             .into_iter()
-            .map(|(a, b)| Src { path: p.path.clone(), start: a, end: b, audio: p.has_audio, tracks: self.tracks_of(p) })
+            .map(|(a, b)| Src { path: p.path.clone(), start: a, end: b, audio: p.has_audio, tracks: self.tracks_of(p), db: self.db_of(p) })
             .collect();
         for part in &self.parts {
             for [a, b] in &part.segments {
                 let (a, b) = (a.max(0.0), b.min(part.probe.duration));
                 if b - a >= 0.05 {
-                    v.push(Src { path: part.probe.path.clone(), start: a, end: b, audio: part.probe.has_audio, tracks: vec![0] });
+                    v.push(Src { path: part.probe.path.clone(), start: a, end: b, audio: part.probe.has_audio, tracks: vec![0], db: vec![0.0] });
                 }
             }
         }
@@ -428,6 +433,11 @@ impl Job {
             v.push(0);
         }
         v
+    }
+
+    /// Level in dB of each chosen track, in the order of `tracks_of`.
+    fn db_of(&self, p: &Probe) -> Vec<f64> {
+        self.tracks_of(p).iter().map(|t| clamp_db(self.levels.get(*t).copied().unwrap_or(0.0))).collect()
     }
 
     fn any_audio(&self, p: &Probe) -> bool {
@@ -800,9 +810,9 @@ fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v:
     let mut a = vec![s("-y")];
     if let ([x], None) = (srcs, dims) {
         a.extend([s("-ss"), format!("{:.3}", x.start), s("-i"), x.path.clone(), s("-t"), format!("{:.3}", x.end - x.start)]);
-        if audio && x.tracks.len() > 1 {
+        if audio && needs_mix(&x.tracks, &x.db) {
             // Several tracks mixed into one: needs a filter graph (video joins it only when it has filters).
-            let (mix, label) = pick_audio(0, &x.tracks);
+            let (mix, label) = pick_audio(0, &x.tracks, &x.db);
             let mut graph = format!("{mix}{label}{}[a]", post_a.unwrap_or("anull"));
             if post_v.is_empty() {
                 a.extend([s("-map"), s("0:v:0")]);
@@ -832,7 +842,7 @@ fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v:
         graph += &format!("[{i}:v:0]setpts=PTS-STARTPTS{norm}[v{i}];");
         joined += &format!("[v{i}]");
         if audio {
-            let (mix, label) = pick_audio(i, &x.tracks);
+            let (mix, label) = pick_audio(i, &x.tracks, &x.db);
             if dims.is_none() {
                 graph += &format!("{mix}{label}asetpts=PTS-STARTPTS[a{i}];");
             } else if x.audio {
@@ -862,18 +872,41 @@ fn source_args(srcs: &[Src], dims: Option<(u32, u32, f64)>, audio: bool, post_v:
     (a, true)
 }
 
+fn clamp_db(v: f64) -> f64 {
+    if v.is_finite() { (v * 10.0).round() / 10.0 } else { 0.0 }.clamp(-60.0, 12.0)
+}
+
+/// True when the chosen tracks need a filter graph: several to mix, or a level change.
+fn needs_mix(tracks: &[usize], db: &[f64]) -> bool {
+    tracks.len() > 1 || db.iter().any(|d| d.abs() > 0.04)
+}
+
 /// Graph part that picks the audio of input `i`: one track, or several mixed together (the
 /// limiter keeps the sum from clipping when game and desktop sound overlap).
 /// Returns (graph text ending in `;` or empty, the label to read the audio from).
-fn pick_audio(i: usize, tracks: &[usize]) -> (String, String) {
-    match tracks {
-        [] => (String::new(), format!("[{i}:a:0]")),
-        [t] => (String::new(), format!("[{i}:a:{t}]")),
-        _ => {
-            let ins: String = tracks.iter().map(|t| format!("[{i}:a:{t}]")).collect();
-            (format!("{ins}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.95[m{i}];", tracks.len()), format!("[m{i}]"))
+fn pick_audio(i: usize, tracks: &[usize], db: &[f64]) -> (String, String) {
+    let level = |k: usize| db.get(k).copied().unwrap_or(0.0);
+    if tracks.is_empty() {
+        return (String::new(), format!("[{i}:a:0]"));
+    }
+    if tracks.len() == 1 && level(0).abs() <= 0.04 {
+        return (String::new(), format!("[{i}:a:{}]", tracks[0]));
+    }
+    let mut g = String::new();
+    let mut ins = String::new();
+    for (k, t) in tracks.iter().enumerate() {
+        if level(k).abs() > 0.04 {
+            g += &format!("[{i}:a:{t}]volume={:.1}dB[l{i}_{k}];", level(k));
+            ins += &format!("[l{i}_{k}]");
+        } else {
+            ins += &format!("[{i}:a:{t}]");
         }
     }
+    if tracks.len() == 1 {
+        // one track with a level change: the filtered stream itself
+        return (g, format!("[l{i}_0]"));
+    }
+    (format!("{g}{ins}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.95[m{i}];", tracks.len()), format!("[m{i}]"))
 }
 
 /// Audio encoder options after `source_args`.
@@ -897,7 +930,8 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let audio = p.has_audio && !job.mute;
     let tracks = job.tracks_of(p);
-    let mixed = tracks.len() > 1;
+    let db = job.db_of(p);
+    let mixed = needs_mix(&tracks, &db);
     let total: f64 = cuts.iter().map(|(a, b)| b - a).sum::<f64>().max(0.001);
     let n = cuts.len();
     let result = (|| {
@@ -925,7 +959,7 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
         let mut a = vec![s("-y"), s("-f"), s("concat"), s("-safe"), s("0"), s("-i"), list_path.to_string_lossy().into(), s("-map"), s("0:v:0")];
         if audio && mixed {
             let own: Vec<usize> = (0..tracks.len()).collect();
-            let (mix, label) = pick_audio(0, &own);
+            let (mix, label) = pick_audio(0, &own, &db);
             let post = if job.normalize { LOUDNORM } else { "anull" };
             a.extend([s("-filter_complex"), format!("{mix}{label}{post}[a]"), s("-map"), s("[a]"), s("-c:v"), s("copy"), s("-c:a"), s(if ext == "webm" { "libopus" } else { "aac" }), s("-b:a"), s("192k")]);
             if job.normalize {
@@ -1116,7 +1150,7 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
 
 /// Integrated loudness (LUFS) of the selected cuts joined together, so the
 /// preview can play at roughly the level "Normalize audio" will produce.
-pub fn measure_loudness(path: &str, segments: &[[f64; 2]], tracks: &[usize]) -> Result<f64, String> {
+pub fn measure_loudness(path: &str, segments: &[[f64; 2]], tracks: &[usize], levels: &[f64]) -> Result<f64, String> {
     let mut a = vec![s("-hide_banner"), s("-nostats")];
     let mut graph = String::new();
     let cuts: Vec<_> = segments.iter().filter(|[x, y]| y - x >= 0.05).collect();
@@ -1125,7 +1159,8 @@ pub fn measure_loudness(path: &str, segments: &[[f64; 2]], tracks: &[usize]) -> 
     }
     for (i, [start, end]) in cuts.iter().enumerate() {
         a.extend([s("-ss"), format!("{start:.3}"), s("-t"), format!("{:.3}", end - start), s("-i"), s(path)]);
-        let (mix, label) = pick_audio(i, if tracks.is_empty() { &[0] } else { tracks });
+        let db: Vec<f64> = tracks.iter().map(|t| clamp_db(levels.get(*t).copied().unwrap_or(0.0))).collect();
+        let (mix, label) = pick_audio(i, if tracks.is_empty() { &[0] } else { tracks }, &db);
         graph += &format!("{mix}{label}");
     }
     graph += &format!("concat=n={}:v=0:a=1,ebur128=framelog=quiet[out]", cuts.len());
@@ -1145,7 +1180,7 @@ pub fn measure_loudness(path: &str, segments: &[[f64; 2]], tracks: &[usize]) -> 
 /// `remux`: copy the video stream into a fresh MP4 (seconds, full quality); fixes
 /// files whose container the player chokes on. Otherwise re-encode to H.264,
 /// on the GPU when available.
-pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, tracks: &[usize], progress: Progress) -> Result<PathBuf, String> {
+pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, tracks: &[usize], levels: &[f64], progress: Progress) -> Result<PathBuf, String> {
     runner.cancelled.store(false, Ordering::SeqCst);
     let kind = if remux { "remux" } else { "h264" };
     let mut tracks: Vec<usize> = tracks.iter().copied().filter(|t| *t < p.audio_tracks.len().max(1)).collect();
@@ -1154,18 +1189,19 @@ pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, tracks: &[usize], p
     if tracks.is_empty() {
         tracks.push(0);
     }
+    let db: Vec<f64> = tracks.iter().map(|t| clamp_db(levels.get(*t).copied().unwrap_or(0.0))).collect();
     let out = std::env::temp_dir().join(format!(
         "cliptrim-preview-{:x}-{kind}.mp4",
-        hash(&format!("{}{}{tracks:?}", p.path, p.size_bytes))
+        hash(&format!("{}{}{tracks:?}{db:?}", p.path, p.size_bytes))
     ));
     if out.exists() {
         return Ok(out);
     }
     let tmp = out.with_extension("part.mp4");
-    let mixed = tracks.len() > 1;
+    let mixed = needs_mix(&tracks, &db);
     let mut a = vec![s("-y"), s("-i"), p.path.clone(), s("-map"), s("0:v:0")];
     if mixed {
-        let (mix, label) = pick_audio(0, &tracks);
+        let (mix, label) = pick_audio(0, &tracks, &db);
         a.extend([s("-filter_complex"), format!("{mix}{label}anull[a]"), s("-map"), s("[a]")]);
     } else {
         a.extend([s("-map"), format!("0:a:{}?", tracks[0])]);
@@ -1252,6 +1288,7 @@ mod tests {
             normalize: false,
             parts: vec![],
             tracks: vec![],
+            levels: vec![],
         }
     }
 
@@ -1295,6 +1332,11 @@ mod tests {
         let (a, filtered) = source_args(&j.srcs(&p), None, true, &[], Some(LOUDNORM));
         let g = a.join(" ");
         assert!(filtered && g.contains("[0:a:0][0:a:2]amix=inputs=2:normalize=0") && g.contains("loudnorm") && g.contains("-map [a]"), "{g}");
+        j.levels = vec![0.0, -6.0, 3.0];
+        let (a, _) = source_args(&j.srcs(&p), None, true, &[], None);
+        let g = a.join(" ");
+        assert!(g.contains("[0:a:2]volume=3.0dB[l0_1]") && g.contains("[0:a:0][l0_1]amix"), "{g}");
+        j.levels.clear();
         j.tracks = vec![1];
         let (a, filtered) = source_args(&j.srcs(&p), None, true, &[], None);
         assert!(!filtered && a.join(" ").contains("-map 0:a:1?"));
@@ -1468,7 +1510,7 @@ mod tests {
         assert!((q.duration - 9.5).abs() < 0.15 && q.size_bytes as f64 <= 2.0 * MB && q.has_audio);
 
         // Loudness of the joined cuts (sine at -inf..0 dBFS → some finite LUFS)
-        let l = measure_loudness(src.to_str().unwrap(), &[[2.0, 5.0], [10.0, 14.0]], &[]).unwrap();
+        let l = measure_loudness(src.to_str().unwrap(), &[[2.0, 5.0], [10.0, 14.0]], &[], &[]).unwrap();
         println!("loudness: {l} LUFS");
         assert!(l < 0.0 && l > -40.0);
 

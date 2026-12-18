@@ -98,11 +98,11 @@ async fn export(app: AppHandle, runner: State<'_, Runner>, job: Job, probe: Prob
 }
 
 #[tauri::command]
-async fn make_preview(app: AppHandle, runner: State<'_, Runner>, probe: Probe, remux: bool, tracks: Vec<usize>) -> Result<String, String> {
+async fn make_preview(app: AppHandle, runner: State<'_, Runner>, probe: Probe, remux: bool, tracks: Vec<usize>, levels: Vec<f64>) -> Result<String, String> {
     let runner = runner.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut emit = emitter(app);
-        ffmpeg::make_preview(&runner, &probe, remux, &tracks, &mut emit).map(|p| p.to_string_lossy().into_owned())
+        ffmpeg::make_preview(&runner, &probe, remux, &tracks, &levels, &mut emit).map(|p| p.to_string_lossy().into_owned())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -179,8 +179,8 @@ async fn rename_file(path: String, name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn measure_loudness(path: String, segments: Vec<[f64; 2]>, tracks: Vec<usize>) -> Result<f64, String> {
-    tauri::async_runtime::spawn_blocking(move || ffmpeg::measure_loudness(&path, &segments, &tracks))
+async fn measure_loudness(path: String, segments: Vec<[f64; 2]>, tracks: Vec<usize>, levels: Vec<f64>) -> Result<f64, String> {
+    tauri::async_runtime::spawn_blocking(move || ffmpeg::measure_loudness(&path, &segments, &tracks, &levels))
         .await
         .map_err(|e| e.to_string())?
 }
