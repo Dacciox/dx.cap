@@ -2458,13 +2458,6 @@ async function animateRemoval(paths) {
 async function deleteSelected() {
   const paths = [...lib.sel].filter((p) => lib.all.some((x) => x.path === p));
   if (!paths.length) return;
-  const one = paths.length === 1;
-  const ok = await askConfirm(
-    one ? `Delete “${fileName(paths[0])}”?` : `Delete ${paths.length} items?`,
-    "They go to the Recycle Bin, so you can restore them from there.",
-    "Move to Recycle Bin",
-  );
-  if (!ok) return;
   const failed = [];
   const done = [];
   for (const p of paths) {
