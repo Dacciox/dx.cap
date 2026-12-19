@@ -643,7 +643,7 @@ timeline.addEventListener("pointerdown", (e) => {
       setActive(h.i);
       if (h.edge) kind = h.edge; // grab its edge straight away
       else drag = "seek";
-    } else if (t0 > c.a && t0 < c.b) kind = "move";
+    } else if (e.shiftKey && t0 > c.a && t0 < c.b) kind = "move"; // Shift+drag slides the cut; a plain drag scrubs
     else drag = "seek";
   }
   const cc = cur();
@@ -665,7 +665,7 @@ timeline.addEventListener("pointermove", (e) => {
   }
   timeline.classList.toggle("edge", !!h?.edge);
   const t = timeAt(e.clientX), c = cur();
-  timeline.classList.toggle("grab", !h && t > c.a && t < c.b && e.target.id !== "h-in" && e.target.id !== "h-out");
+  timeline.classList.toggle("grab", e.shiftKey && !h && t > c.a && t < c.b && e.target.id !== "h-in" && e.target.id !== "h-out");
 });
 timeline.addEventListener("pointerleave", () => {
   if (hoverCut !== -1) (hoverCut = -1), renderTimeline();
