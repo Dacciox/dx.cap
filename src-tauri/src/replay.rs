@@ -13,7 +13,7 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -99,7 +99,8 @@ struct Session {
 /// What one audio track listens to.
 #[derive(Clone, Debug)]
 enum Source {
-    Game(u32),
+    /// One app's sound: the detected game, or (no game found) whichever app has focus right now.
+    Game(Option<u32>),
     Desktop,
     Mic(String),
 }
@@ -117,8 +118,8 @@ impl Source {
 /// The tracks a recording gets, game first so the editor's default (first track) is the game.
 fn sources_for(cfg: &Config, target: Option<&Target>) -> Vec<Source> {
     let mut v = Vec::new();
-    if let (Some(t), true) = (target, cfg.audio_game) {
-        v.push(Source::Game(t.pid));
+    if cfg.audio_game {
+        v.push(Source::Game(target.map(|t| t.pid)));
     }
     if cfg.audio_desktop {
         v.push(Source::Desktop);
@@ -448,12 +449,17 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let tracks: Vec<&'static str> = sources.iter().map(|s| s.name()).collect();
         // A game track that cannot be tapped falls back to the whole desktop only when there is no desktop track.
         let fallback = !cfg.audio_desktop;
+        // FFmpeg opens its inputs one after another. Every track starts counting its time only once all of
+        // them are connected, so they begin together with the video and not up to a few hundred ms apart.
+        let ready = Arc::new(AtomicUsize::new(0));
+        let total = sources.len();
         let audio: Vec<_> = listeners
             .into_iter()
             .zip(sources)
             .map(|(l, src)| {
                 let s = audio_stop.clone();
-                std::thread::spawn(move || audio_source_thread(l, src, s, fallback))
+                let ready = ready.clone();
+                std::thread::spawn(move || audio_source_thread(l, src, s, fallback, ready, total))
             })
             .collect();
         let join_audio = |audio: Vec<std::thread::JoinHandle<()>>| {
@@ -549,14 +555,14 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 
 /// Capture one process's audio (`Some(pid)`) or the default output device (`None`), as for region recording.
 pub(crate) fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<AtomicBool>) {
-    let src = pid.map(Source::Game).unwrap_or(Source::Desktop);
-    audio_source_thread(listener, src, stop, true)
+    let src = pid.map(|p| Source::Game(Some(p))).unwrap_or(Source::Desktop);
+    audio_source_thread(listener, src, stop, true, Arc::new(AtomicUsize::new(0)), 1)
 }
 
 /// Capture one audio source and stream raw 48 kHz stereo f32 to FFmpeg. Silence is padded in
 /// so the stream tracks real time. With `fallback`, a game that cannot be tapped records the
 /// whole desktop instead of silence.
-fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>, fallback: bool) {
+fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>, fallback: bool, ready: Arc<AtomicUsize>, total: usize) {
     let _ = listener.set_nonblocking(true);
     let mut stream: Option<TcpStream> = None;
     for _ in 0..200 {
@@ -574,17 +580,23 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
         }
     }
     let Some(mut out) = stream else { return };
+    ready.fetch_add(1, Ordering::SeqCst);
+    let wait = Instant::now();
+    while ready.load(Ordering::SeqCst) < total && wait.elapsed() < Duration::from_secs(5) && !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let t0 = Instant::now();
 
     #[cfg(windows)]
     {
-        match capture_wasapi(&mut out, &src, &stop) {
+        match capture_wasapi(&mut out, &src, &stop, t0) {
             Ok(()) => return,
             Err(e) => log(&format!("replay audio: capture for {src:?} failed: {e}")),
         }
         // The game's own audio could not be tapped (protected or odd audio setup): record what the
         // PC plays instead of silence, so the clip is never mute.
         if matches!(src, Source::Game(_)) && fallback && !stop.load(Ordering::SeqCst) {
-            match capture_wasapi(&mut out, &Source::Desktop, &stop) {
+            match capture_wasapi(&mut out, &Source::Desktop, &stop, t0) {
                 Ok(()) => return,
                 Err(e) => log(&format!("replay audio: system capture failed too: {e}")),
             }
@@ -592,7 +604,7 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
     }
     let _ = (&src, fallback);
     // No audio source: send silence so the video still records.
-    let start = Instant::now();
+    let start = t0;
     let mut written = 0u64;
     while !stop.load(Ordering::SeqCst) {
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
@@ -608,13 +620,20 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
 }
 
 #[cfg(windows)]
-fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool) -> Result<(), String> {
-    use std::collections::VecDeque;
-    use wasapi::{initialize_mta, AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
-    let _ = initialize_mta();
+struct Cap {
+    client: wasapi::AudioClient,
+    event: wasapi::Handle,
+    capture: wasapi::AudioCaptureClient,
+}
+
+/// Open and start one capture stream: a process, the default output, or a microphone.
+#[cfg(windows)]
+fn open_capture(src: &Source) -> Result<Cap, String> {
+    use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
     let fmt = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
     let mut client = match src {
-        Source::Game(p) => AudioClient::new_application_loopback_client(*p, true).map_err(|e| e.to_string())?,
+        Source::Game(Some(p)) => AudioClient::new_application_loopback_client(*p, true).map_err(|e| e.to_string())?,
+        Source::Game(None) => return Err("the focused window is not resolved yet".into()),
         Source::Desktop => {
             let dev = DeviceEnumerator::new()
                 .and_then(|e| e.get_default_device(Direction::Render))
@@ -634,15 +653,51 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool) -> Resul
     let event = client.set_get_eventhandle().map_err(|e| e.to_string())?;
     let capture = client.get_audiocaptureclient().map_err(|e| e.to_string())?;
     client.start_stream().map_err(|e| e.to_string())?;
+    Ok(Cap { client, event, capture })
+}
 
-    let start = Instant::now();
+#[cfg(windows)]
+fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Instant) -> Result<(), String> {
+    use std::collections::VecDeque;
+    use wasapi::initialize_mta;
+    let _ = initialize_mta();
+    let follow = matches!(src, Source::Game(None));
+    // For a focus-following track: the process being tapped now (None = nothing to tap, silence).
+    let mut cur_pid: Option<u32> = None;
+    let mut cap: Option<Cap> = if follow { None } else { Some(open_capture(src)?) };
+    let mut last_check = Instant::now() - Duration::from_secs(1);
+
+    // Time zero is when the tracks were released together, so a slow device start (the game's process
+    // loopback can take a moment) is filled with silence below instead of shifting the sound.
+    let start = t0;
     let mut written = 0u64; // frames
     let mut real = 0u64; // frames that came from the device (the rest is padding silence)
     let mut queue: VecDeque<u8> = VecDeque::new();
     while !stop.load(Ordering::SeqCst) {
-        let _ = event.wait_for_event(50);
-        if capture.get_next_packet_size().ok().flatten().unwrap_or(0) > 0 {
-            let _ = capture.read_from_device_to_deque(&mut queue);
+        if follow && last_check.elapsed() >= Duration::from_millis(250) {
+            last_check = Instant::now();
+            let now = win::foreground_pid();
+            if now != cur_pid {
+                if let Some(c) = cap.take() {
+                    let _ = c.client.stop_stream();
+                }
+                cur_pid = now;
+                if let Some(p) = now {
+                    match open_capture(&Source::Game(Some(p))) {
+                        Ok(c) => cap = Some(c),
+                        Err(e) => log(&format!("replay audio: cannot tap focused window (pid {p}): {e}")),
+                    }
+                }
+            }
+        }
+        match &cap {
+            Some(c) => {
+                let _ = c.event.wait_for_event(50);
+                if c.capture.get_next_packet_size().ok().flatten().unwrap_or(0) > 0 {
+                    let _ = c.capture.read_from_device_to_deque(&mut queue);
+                }
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
         }
         if !queue.is_empty() {
             let bytes: Vec<u8> = queue.drain(..).collect();
@@ -658,7 +713,9 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool) -> Resul
             written += n as u64;
         }
     }
-    let _ = client.stop_stream();
+    if let Some(c) = cap {
+        let _ = c.client.stop_stream();
+    }
     log(&format!("replay audio: {src:?} delivered {:.1}s of sound in {:.1}s", real as f64 / 48000.0, start.elapsed().as_secs_f64()));
     Ok(())
 }
@@ -989,6 +1046,29 @@ mod win {
             let path = String::from_utf16_lossy(&buf[..len as usize]);
             let file = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
             Some(file)
+        }
+    }
+
+    /// Process of the focused window, for the "follow the focused window" sound track. The taskbar, desktop
+    /// and this app itself have no track of their own (None = silence).
+    pub fn foreground_pid() -> Option<u32> {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return None;
+            }
+            let mut cls = [0u16; 64];
+            let n = GetClassNameW(hwnd, cls.as_mut_ptr(), 64);
+            let class = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+            if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"].contains(&class.as_str()) {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 || pid == std::process::id() {
+                return None;
+            }
+            Some(pid)
         }
     }
 

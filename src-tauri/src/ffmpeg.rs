@@ -1048,8 +1048,11 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 a.extend([s("-movflags"), s("+faststart")]);
             }
             a.push(out.to_string_lossy().into());
-            runner.run(&a, dur, &mut |f| progress("Cutting", f))?;
-            Ok(out)
+            let r = runner.run(&a, dur, &mut |f| progress("Cutting", f));
+            if r.is_err() {
+                let _ = std::fs::remove_file(&out); // don't leave a half-written clip behind
+            }
+            r.map(|_| out)
         }
         Mode::Reencode => {
             let (out, _) = output_path(input, "mp4", name);
@@ -1196,6 +1199,30 @@ pub fn measure_loudness(path: &str, segments: &[[f64; 2]], tracks: &[usize], lev
         .last()
         .map(|c| c[1].parse::<f64>().unwrap_or(-70.0))
         .ok_or_else(|| err.lines().last().unwrap_or("No audio").to_string())?;
+    Ok(v)
+}
+
+/// Peak level in dB of the chosen audio tracks (mixed, with their levels) every 50 ms, for the volume bar's meter.
+pub fn audio_envelope(path: &str, tracks: &[usize], levels: &[f64]) -> Result<Vec<f32>, String> {
+    let tracks: Vec<usize> = if tracks.is_empty() { vec![0] } else { tracks.to_vec() };
+    let db: Vec<f64> = tracks.iter().map(|t| clamp_db(levels.get(*t).copied().unwrap_or(0.0))).collect();
+    let (mix, label) = pick_audio(0, &tracks, &db);
+    let graph = format!("{mix}{label}aresample=48000,aformat=channel_layouts=mono,asetnsamples=n=2400:p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.Peak_level:file=-[o]");
+    let out = command()
+        .args(["-v", "error", "-nostats", "-i", path, "-vn", "-filter_complex", &graph, "-map", "[o]", "-f", "null", "-"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let v: Vec<f32> = text
+        .lines()
+        .filter_map(|l| l.split("Peak_level=").nth(1))
+        .map(|x| x.trim().parse::<f32>().unwrap_or(-60.0).max(-60.0))
+        .collect();
+    if v.is_empty() {
+        return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("No audio").to_string());
+    }
     Ok(v)
 }
 
