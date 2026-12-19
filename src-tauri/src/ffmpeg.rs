@@ -230,7 +230,7 @@ fn audio_track_names(text: &str) -> Vec<String> {
         } else if in_audio {
             if let Some(h) = l.trim().strip_prefix("handler_name") {
                 let h = h.trim_start_matches(|c: char| c == ' ' || c == ':').trim();
-                if matches!(h, "Game" | "Desktop" | "Mic") {
+                if matches!(h, "Game" | "Window" | "Desktop" | "Mic") {
                     if let Some(last) = v.last_mut() {
                         *last = h.to_string();
                     }

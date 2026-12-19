@@ -50,6 +50,8 @@ pub struct Config {
     pub audio_game: bool,
     pub audio_desktop: bool,
     pub audio_mic: bool,
+    /// The "game" track follows whichever window has focus, game or not, instead of the detected game.
+    pub audio_follow_focus: bool,
     /// Microphone to record (WASAPI endpoint id, "" = the Windows default).
     pub mic_device: String,
     /// Draw the mouse cursor in the recording.
@@ -73,6 +75,7 @@ impl Default for Config {
             audio_game: true,
             audio_desktop: true,
             audio_mic: false,
+            audio_follow_focus: false,
             mic_device: String::new(),
             capture_cursor: true,
         }
@@ -100,6 +103,8 @@ struct Session {
 #[derive(Clone, Debug)]
 enum Source {
     Game(u32),
+    /// The sound of whichever app has focus right now.
+    Focus,
     Desktop,
     Mic(String),
 }
@@ -108,6 +113,7 @@ impl Source {
     fn name(&self) -> &'static str {
         match self {
             Source::Game(_) => "Game",
+            Source::Focus => "Window",
             Source::Desktop => "Desktop",
             Source::Mic(_) => "Mic",
         }
@@ -117,7 +123,9 @@ impl Source {
 /// The tracks a recording gets, game first so the editor's default (first track) is the game.
 fn sources_for(cfg: &Config, target: Option<&Target>) -> Vec<Source> {
     let mut v = Vec::new();
-    if let (Some(t), true) = (target, cfg.audio_game) {
+    if cfg.audio_game && cfg.audio_follow_focus {
+        v.push(Source::Focus);
+    } else if let (Some(t), true) = (target, cfg.audio_game) {
         v.push(Source::Game(t.pid));
     }
     if cfg.audio_desktop {
@@ -204,6 +212,7 @@ pub fn apply(app: &AppHandle, cfg: Config) {
         || old.audio_game != cfg.audio_game
         || old.audio_desktop != cfg.audio_desktop
         || old.audio_mic != cfg.audio_mic
+        || old.audio_follow_focus != cfg.audio_follow_focus
         || old.mic_device != cfg.mic_device
         || old.capture_cursor != cfg.capture_cursor;
     if running && (!cfg.enabled || restart_needed) {
@@ -619,13 +628,20 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
 }
 
 #[cfg(windows)]
-fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Instant) -> Result<(), String> {
-    use std::collections::VecDeque;
-    use wasapi::{initialize_mta, AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
-    let _ = initialize_mta();
+struct Cap {
+    client: wasapi::AudioClient,
+    event: wasapi::Handle,
+    capture: wasapi::AudioCaptureClient,
+}
+
+/// Open and start one capture stream: a process, the default output, or a microphone.
+#[cfg(windows)]
+fn open_capture(src: &Source) -> Result<Cap, String> {
+    use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
     let fmt = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
     let mut client = match src {
         Source::Game(p) => AudioClient::new_application_loopback_client(*p, true).map_err(|e| e.to_string())?,
+        Source::Focus => return Err("the focused window is not resolved yet".into()),
         Source::Desktop => {
             let dev = DeviceEnumerator::new()
                 .and_then(|e| e.get_default_device(Direction::Render))
@@ -645,6 +661,19 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
     let event = client.set_get_eventhandle().map_err(|e| e.to_string())?;
     let capture = client.get_audiocaptureclient().map_err(|e| e.to_string())?;
     client.start_stream().map_err(|e| e.to_string())?;
+    Ok(Cap { client, event, capture })
+}
+
+#[cfg(windows)]
+fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Instant) -> Result<(), String> {
+    use std::collections::VecDeque;
+    use wasapi::initialize_mta;
+    let _ = initialize_mta();
+    let follow = matches!(src, Source::Focus);
+    // For a focus-following track: the process being tapped now (None = nothing to tap, silence).
+    let mut cur_pid: Option<u32> = None;
+    let mut cap: Option<Cap> = if follow { None } else { Some(open_capture(src)?) };
+    let mut last_check = Instant::now() - Duration::from_secs(1);
 
     // Time zero is when the tracks were released together, so a slow device start (the game's process
     // loopback can take a moment) is filled with silence below instead of shifting the sound.
@@ -653,9 +682,30 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
     let mut real = 0u64; // frames that came from the device (the rest is padding silence)
     let mut queue: VecDeque<u8> = VecDeque::new();
     while !stop.load(Ordering::SeqCst) {
-        let _ = event.wait_for_event(50);
-        if capture.get_next_packet_size().ok().flatten().unwrap_or(0) > 0 {
-            let _ = capture.read_from_device_to_deque(&mut queue);
+        if follow && last_check.elapsed() >= Duration::from_millis(250) {
+            last_check = Instant::now();
+            let now = win::foreground_pid();
+            if now != cur_pid {
+                if let Some(c) = cap.take() {
+                    let _ = c.client.stop_stream();
+                }
+                cur_pid = now;
+                if let Some(p) = now {
+                    match open_capture(&Source::Game(p)) {
+                        Ok(c) => cap = Some(c),
+                        Err(e) => log(&format!("replay audio: cannot tap focused window (pid {p}): {e}")),
+                    }
+                }
+            }
+        }
+        match &cap {
+            Some(c) => {
+                let _ = c.event.wait_for_event(50);
+                if c.capture.get_next_packet_size().ok().flatten().unwrap_or(0) > 0 {
+                    let _ = c.capture.read_from_device_to_deque(&mut queue);
+                }
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
         }
         if !queue.is_empty() {
             let bytes: Vec<u8> = queue.drain(..).collect();
@@ -671,7 +721,9 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
             written += n as u64;
         }
     }
-    let _ = client.stop_stream();
+    if let Some(c) = cap {
+        let _ = c.client.stop_stream();
+    }
     log(&format!("replay audio: {src:?} delivered {:.1}s of sound in {:.1}s", real as f64 / 48000.0, start.elapsed().as_secs_f64()));
     Ok(())
 }
@@ -1002,6 +1054,29 @@ mod win {
             let path = String::from_utf16_lossy(&buf[..len as usize]);
             let file = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
             Some(file)
+        }
+    }
+
+    /// Process of the focused window, for the "follow the focused window" sound track. The taskbar, desktop
+    /// and this app itself have no track of their own (None = silence).
+    pub fn foreground_pid() -> Option<u32> {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return None;
+            }
+            let mut cls = [0u16; 64];
+            let n = GetClassNameW(hwnd, cls.as_mut_ptr(), 64);
+            let class = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+            if ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow"].contains(&class.as_str()) {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 || pid == std::process::id() {
+                return None;
+            }
+            Some(pid)
         }
     }
 
