@@ -700,10 +700,21 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
             None => std::thread::sleep(Duration::from_millis(20)),
         }
         if !queue.is_empty() {
-            let bytes: Vec<u8> = queue.drain(..).collect();
+            let mut bytes: Vec<u8> = queue.drain(..).collect();
+            // A sound card's clock runs a little off the PC clock the video is stamped with (tens of ms over
+            // a couple of minutes). FFmpeg counts samples, so that surplus would show up as sound running ahead
+            // of the picture. When the audio is more than 40 ms ahead of real time, drop the surplus (a few ms).
+            let want_now = (start.elapsed().as_secs_f64() * 48000.0) as u64;
+            let frames = (bytes.len() / 8) as u64;
+            if written + frames > want_now + 1920 {
+                let drop = (written + frames - want_now - 960).min(frames);
+                bytes.drain(..(drop * 8) as usize);
+            }
             written += (bytes.len() / 8) as u64;
             real += (bytes.len() / 8) as u64;
-            out.write_all(&bytes).map_err(|e| e.to_string())?;
+            if !bytes.is_empty() {
+                out.write_all(&bytes).map_err(|e| e.to_string())?;
+            }
         }
         // Silent sources deliver no packets: pad with zeros to keep pace with the video.
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
