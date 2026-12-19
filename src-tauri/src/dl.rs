@@ -45,7 +45,8 @@ fn command(args: &[String]) -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
-    c.args(args).stdin(Stdio::null());
+    // Titles with non-ASCII characters otherwise come back in the console code page, not UTF-8.
+    c.args(args).stdin(Stdio::null()).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     c
 }
 
@@ -170,6 +171,20 @@ fn clean_partials(folder: &str, since: std::time::SystemTime) {
     }
 }
 
+/// Newest finished media file in `folder` modified since `since` (ignores partial files).
+fn newest_since(folder: &str, since: std::time::SystemTime) -> Option<String> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for e in std::fs::read_dir(folder).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".part-") || name.ends_with(".json") { continue; }
+        let Ok(t) = e.metadata().and_then(|m| m.modified()) else { continue };
+        if e.path().is_file() && t >= since && best.as_ref().map_or(true, |b| t > b.0) {
+            best = Some((t, e.path()));
+        }
+    }
+    best.map(|b| b.1.display().to_string())
+}
+
 fn num(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok()
 }
@@ -194,6 +209,8 @@ fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, hei
         "--progress-template".into(), "download:DXP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s".into(),
         "--print".into(), "after_move:DXF %(filepath)s".into(),
         "--no-simulate".into(),
+        // `--print` implies `--quiet`, which also hides the progress lines and the [Merger] notices we parse.
+        "--no-quiet".into(), "--progress".into(), "--encoding".into(), "utf-8".into(),
     ];
     if ff.is_absolute() {
         if let Some(d) = ff.parent() {
@@ -226,10 +243,17 @@ fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, hei
     if cancelled().lock().unwrap().contains(id) {
         let _ = child.lock().unwrap().kill();
     }
+    let started = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
     let mut path = String::new();
     let mut phase = "download";
     let mut files = 0;
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    let mut reader = BufReader::new(stdout);
+    let mut buf: Vec<u8> = Vec::new();
+    // Read raw bytes: a single non-UTF-8 line must not end the loop early (that lost the file path and
+    // made a finished download look failed).
+    while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
+        let line = String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string();
+        buf.clear();
         if let Some(rest) = line.strip_prefix("DXP ") {
             let p: Vec<&str> = rest.split_whitespace().collect();
             if p.len() >= 5 {
@@ -255,6 +279,8 @@ fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, hei
     }
     match status {
         Ok(s) if s.success() && !path.is_empty() => Ok(path),
+        // Finished fine but the path line was missed: use the newest file this run wrote.
+        Ok(s) if s.success() => newest_since(folder, started).ok_or_else(|| last_error(&err)),
         _ => Err(last_error(&err)),
     }
 }
