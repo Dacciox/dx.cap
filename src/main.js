@@ -2100,7 +2100,11 @@ renderAutostart();
 // ------------------------------------------------------------ clip library (start screen)
 const lib = {
   thumbs: new Map(), // "path|mtime" -> { url, duration }
-  root: localStorage.getItem("libFolder") || "",
+  root: localStorage.getItem("libFolder") || "", // the main folder: new downloads, text files and recordings go here
+  roots: [], // every library folder (roots[0] is the main one)
+  off: new Set(), // folders ticked off: kept in the list, hidden from the grid
+  bad: new Set(), // folders that could not be read the last time (unplugged drive, deleted)
+  counts: new Map(),
   kind: localStorage.getItem("libKind") || "all", // all | video | image
   all: [],
   shown: [],
@@ -2111,6 +2115,26 @@ const lib = {
   sel: new Set(),
 };
 const LIB_PAGE = 120;
+try { lib.roots = JSON.parse(localStorage.getItem("libRoots") || "[]").filter((p) => typeof p === "string" && p); } catch { lib.roots = []; }
+try { lib.off = new Set(JSON.parse(localStorage.getItem("libOff") || "[]")); } catch { /* keep empty */ }
+if (lib.root && !lib.roots.includes(lib.root)) lib.roots.unshift(lib.root);
+lib.root = lib.roots[0] || "";
+const samePath = (a, b) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+const baseName = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+const multiRoot = () => lib.roots.length > 1;
+function saveRoots() {
+  lib.root = lib.roots[0] || "";
+  localStorage.setItem("libRoots", JSON.stringify(lib.roots));
+  localStorage.setItem("libOff", JSON.stringify([...lib.off].filter((p) => lib.roots.includes(p))));
+  localStorage.setItem("libFolder", lib.root);
+}
+// Make `dir` the main folder (adding it when new); the others keep their order behind it.
+function setMainRoot(dir) {
+  const ex = lib.roots.find((p) => samePath(p, dir));
+  lib.roots = [ex || dir, ...lib.roots.filter((p) => p !== ex)];
+  lib.off.delete(lib.roots[0]);
+  saveRoots();
+}
 
 function fmtDate(ms) {
   const d = new Date(ms), now = new Date();
@@ -2125,10 +2149,13 @@ function fmtDate(ms) {
 async function chooseLibFolder() {
   const dir = await open({ directory: true, multiple: false, defaultPath: lib.root || undefined });
   if (!dir) return;
-  lib.root = dir;
-  localStorage.setItem("libFolder", dir);
+  const ex = lib.roots.find((p) => samePath(p, dir));
+  if (ex) lib.off.delete(ex);
+  else lib.roots.push(dir);
+  saveRoots();
   localStorage.removeItem("libSub");
   $("lib-search").value = "";
+  lib.all = []; // a new set of folders: show "Loading…" instead of morphing the old grid
   refreshLibrary();
 }
 
@@ -2136,16 +2163,23 @@ async function refreshLibrary() {
   const has = !!lib.root;
   $("library").classList.toggle("has-folder", has);
   for (const id of ["lib-search", "lib-open", "lib-size-wrap", "lib-live", "vw-wrap", "lib-dir", "lib-view"]) $(id).hidden = !has;
-  $("lib-pick").textContent = has ? "Change folder…" : "Choose folder…";
-  $("lib-path").textContent = lib.root;
-  $("lib-path").title = lib.root;
+  renderFolderPop();
   if (!has) return;
   const gen = ++lib.gen;
   const hadClips = !!lib.all.length && !!$("lib-grid").querySelector(".clip");
   if (!lib.all.length) $("lib-grid").innerHTML = '<div class="lib-msg">Loading clips…</div>';
   try {
-    const list = await invoke("list_videos", { folder: lib.root });
+    const active = lib.roots.filter((p) => !lib.off.has(p));
+    const res = await Promise.allSettled(active.map((p) => invoke("list_videos", { folder: p })));
     if (gen !== lib.gen) return;
+    lib.bad = new Set(); lib.counts = new Map();
+    const list = [];
+    res.forEach((r, i) => {
+      if (r.status === "fulfilled") { lib.counts.set(active[i], r.value.length); for (const e of r.value) { e.root = active[i]; list.push(e); } }
+      else lib.bad.add(active[i]);
+    });
+    if (active.length && lib.bad.size === active.length) throw res[0].reason;
+    renderFolderPop();
     const sig = (l) => l.length + "|" + l.map((e) => e.path + e.mtime).join("|");
     if (lib.all.length && sig(list) === sig(lib.all) && $("lib-grid").querySelector(".clip")) return;
     lib.all = list;
@@ -2184,6 +2218,22 @@ function animateArrivals(olds) {
   }
 }
 
+function renderFolderPop() {
+  const n = lib.roots.length, shown = lib.roots.filter((p) => !lib.off.has(p)).length;
+  $("fl-label").textContent = !n ? "Choose folder…" : n === 1 ? baseName(lib.roots[0]) : shown === n ? `${n} folders` : `${shown} of ${n} folders`;
+  $("lib-pick").title = n === 1 ? lib.roots[0] : "Library folders";
+  $("fl-car").hidden = !n;
+  $("fl-pop").innerHTML = `<h5>Library folders</h5>` + lib.roots.map((p, i) => {
+    const off = lib.off.has(p), bad = lib.bad.has(p), c = lib.counts.get(p);
+    const note = bad ? '<small class="warn">Folder not found: drive disconnected?</small>'
+      : `<small>${off ? "hidden" : c == null ? "…" : c + (c === 1 ? " item" : " items")}${i === 0 ? " · main folder (saves go here)" : ""}</small>`;
+    return `<div class="fl-row${off ? " off" : ""}" data-i="${i}"><span class="fl-cb${off ? "" : " on"}"></span><i class="rdot r${i % 6}"></i>
+      <div class="fl-p" title="${escapeHtml(p)}"><b>${escapeHtml(p)}</b>${note}</div>
+      ${n > 1 ? `<span class="fl-act" data-a="only">Only this</span>` : ""}${i ? `<span class="fl-act" data-a="main" title="New downloads and recordings are saved here">Make main</span>` : ""}
+      <span class="fl-x" data-a="rm" title="Remove from library">×</span></div>`;
+  }).join("") + `<div class="fl-add"><b>＋</b> Add folder…</div><div class="fl-foot">Clips from every ticked folder are shown together. Subfolders are always included.</div>`;
+}
+
 function renderFolderSelect() {
   const subs = [...new Set(lib.all.map((e) => e.folder))].sort((a, b) => a.localeCompare(b));
   const sel = $("lib-folder");
@@ -2213,7 +2263,11 @@ function dateBucket(ms) {
 function groupOf(e) {
   switch (lib.group) {
     case "date": return dateBucket(e.mtime);
-    case "folder": return [e.folder ? 0 : 1, e.folder || "Top folder"];
+    case "folder": {
+      if (!multiRoot()) return [e.folder ? 0 : 1, e.folder || "Top folder"];
+      const ri = lib.roots.indexOf(e.root); // several library folders: the group names the library folder too, so two "Boss runs" don't merge
+      return [ri * 2 + (e.folder ? 0 : 1), baseName(e.root) + (e.folder ? " / " + e.folder : "")];
+    }
     case "type": return [["video", "image", "audio", "doc"].indexOf(e.kind), KIND_LABEL[e.kind] || "Other"];
     case "tag": { const t = specialTag(e); return [t ? 0 : 1, t || "Untagged"]; }
     default: return [0, ""];
@@ -2310,7 +2364,7 @@ function filterLibrary() {
   lib.lastG = null;
   lib.queue = [];
   if (!lib.shown.length) {
-    grid.innerHTML = `<div class="lib-msg">${lib.all.length ? "Nothing matches." : "No clips in this folder yet."}</div>`;
+    grid.innerHTML = `<div class="lib-msg">${lib.all.length ? "Nothing matches." : lib.roots.length && lib.roots.every((p) => lib.off.has(p)) ? "All library folders are hidden. Tick one in the folders list." : multiRoot() ? "No clips in these folders yet." : "No clips in this folder yet."}</div>`;
     return;
   }
   renderMoreClips();
@@ -2374,7 +2428,8 @@ function renderMoreClips() {
       : `<div class="th">${ph}<img alt="" /><span class="d num"></span>${tag}</div>
       <div class="nm">${escapeHtml(e.name)}</div>
       <div class="mt">${lib.group === "date" ? "" : `<span class="num">${dateTxt}</span><span>·</span>`}<span class="num">${sizeTxt}</span>${
-        e.folder && lib.group !== "folder" ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
+        multiRoot() && lib.group !== "folder" ? `<span>·</span><span class="f rt"><i class="rdot r${Math.max(0, lib.roots.indexOf(e.root)) % 6}"></i>${escapeHtml(baseName(e.root))}${e.folder ? " / " + escapeHtml(e.folder) : ""}</span>`
+        : e.folder && lib.group !== "folder" ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
     if (lib.sel.has(e.path)) c.classList.add("sel");
     c.onclick = (ev) => {
       if (ev.target.closest("input")) return;
@@ -2730,7 +2785,32 @@ function pumpThumbs() {
   }
 }
 
-$("lib-pick").onclick = chooseLibFolder;
+$("lib-pick").onclick = (e) => {
+  if (!lib.roots.length) return chooseLibFolder();
+  e.stopPropagation();
+  $("fl-pop").hidden = !$("fl-pop").hidden;
+  if (!$("fl-pop").hidden) renderFolderPop();
+};
+document.addEventListener("mousedown", (e) => { if (!e.target.closest("#fl-wrap")) $("fl-pop").hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("fl-pop").hidden) { $("fl-pop").hidden = true; e.stopPropagation(); } }, true);
+$("fl-pop").onclick = (e) => {
+  if (e.target.closest(".fl-add")) { $("fl-pop").hidden = true; return chooseLibFolder(); }
+  const row = e.target.closest(".fl-row"), p = row && lib.roots[+row.dataset.i];
+  if (!p) return;
+  const act = e.target.closest("[data-a]")?.dataset.a;
+  if (act === "rm") {
+    lib.roots.splice(+row.dataset.i, 1); lib.off.delete(p);
+  } else if (act === "only") {
+    lib.off = new Set(lib.roots.filter((q) => q !== p));
+  } else if (act === "main") {
+    setMainRoot(p); lib.off.delete(p);
+  } else { // the checkbox / the row itself
+    lib.off.has(p) ? lib.off.delete(p) : lib.off.add(p);
+  }
+  saveRoots();
+  lib.all = [];
+  refreshLibrary();
+};
 $("lib-pick2").onclick = chooseLibFolder;
 $("lib-open").onclick = () => lib.root && invoke("open_path", { path: lib.root });
 
@@ -2902,9 +2982,8 @@ $("rp-ok").onclick = async () => {
   if (!(await capSave())) return;
   rp.cfg = { ...rp.draft };
   invoke("replay_set_config", { config: rp.cfg });
-  if (rp.cfg.folder && rp.cfg.folder !== lib.root) { // clips, screenshots and the library share one folder
-    lib.root = rp.cfg.folder;
-    localStorage.setItem("libFolder", lib.root);
+  if (rp.cfg.folder && !samePath(rp.cfg.folder, lib.root || "")) { // clips, screenshots and the library share one folder: it becomes the main one
+    setMainRoot(rp.cfg.folder);
     localStorage.removeItem("libSub");
     refreshLibrary();
   }
