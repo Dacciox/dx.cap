@@ -332,7 +332,8 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 .tab.lib svg { color: var(--accent); }
 .tab-plus { width: 28px; height: 28px; padding: 0; margin-bottom: 3px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--accent); }
 .tab .nm .ic { color: var(--accent); margin-right: 5px; vertical-align: -1px; }
-.tab.drag { z-index: 5; opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.5); cursor: grabbing; }
+.tab { user-select: none; touch-action: none; }
+.tab.drag { z-index: 5; will-change: transform; transition: none; opacity: .92; box-shadow: 0 6px 18px rgba(0,0,0,.5); cursor: grabbing; }
 #tabs .hint { margin-bottom: 11px; white-space: nowrap; }
 
 .sz-h { display: flex; align-items: baseline; gap: 10px; }
@@ -980,3 +981,5 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 .rdot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: #3dbfb2; }
 .rdot.r1 { background: #e0a14a; } .rdot.r2 { background: #8f7cf0; } .rdot.r3 { background: #e0607a; } .rdot.r4 { background: #5aa9e6; } .rdot.r5 { background: #9ccc65; }
 .mt .f.rt { display: inline-flex; align-items: center; gap: 5px; }
+/* a tab being dragged follows the pointer with no easing (the #tabs .tab transition would make it lag) */
+#tabs .tab.drag { transition: none; }
