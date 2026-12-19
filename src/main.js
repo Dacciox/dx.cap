@@ -280,6 +280,7 @@ function applyClip(c) {
   renderTimeline();
   syncAudioOpts();
   renderTracks();
+  loadEnvelope();
   updatePlan();
   state.loud = null;
   scheduleLoudness();
@@ -344,6 +345,7 @@ function levelsChanged() {
   clearTimeout(levelTimer);
   levelTimer = setTimeout(() => {
     if (state.busy) return levelsChanged(); // wait for the running preview
+    loadEnvelope();
     scheduleLoudness();
     applyTrackPreview();
   }, 250);
@@ -354,6 +356,7 @@ function toggleTrack(i) {
   if (cur.has(i)) { if (cur.size === 1) return; cur.delete(i); } else cur.add(i);
   state.tracks = [...cur].sort((a, b) => a - b);
   renderTracks();
+  loadEnvelope();
   updatePlan();
   scheduleLoudness();
   applyTrackPreview();
@@ -3347,16 +3350,28 @@ setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);
 
 
 // ------------------------------------------------------------ level meter (inside the volume bar)
+// FFmpeg measures the peak level of the chosen tracks every 50 ms (once per file/track choice), and the bar follows
+// the playhead through that list. No Web Audio is needed, so playback itself is never touched.
+const env = { key: "", data: null, seq: 0 };
+function loadEnvelope() {
+  const p = state.probe;
+  if (!p || !p.has_audio) { env.key = ""; env.data = null; return; }
+  const key = `${p.path}|${state.tracks}|${state.levels}`;
+  if (key === env.key) return;
+  env.key = key; env.data = null;
+  const seq = ++env.seq;
+  invoke("audio_envelope", { path: p.path, tracks: state.tracks, levels: state.levels })
+    .then((d) => { if (seq === env.seq) env.data = d; })
+    .catch(() => {});
+}
 {
-  const fill = $("vol-meter").firstElementChild, buf = new Float32Array(1024);
+  const fill = $("vol-meter").firstElementChild;
   let shown = -60;
   const loop = () => {
     let db = -60;
-    if (audio && audio.an && !video.paused && !video.muted) {
-      audio.an.getFloatTimeDomainData(buf);
-      let pk = 0;
-      for (let i = 0; i < buf.length; i++) pk = Math.max(pk, Math.abs(buf[i]));
-      db = pk > 0 ? Math.max(-60, 20 * Math.log10(pk)) : -60;
+    if (env.data && !video.paused && !video.muted) {
+      const i = Math.min(env.data.length - 1, Math.max(0, Math.floor((video.currentTime || 0) * 20)));
+      db = Math.max(-60, Math.min(0, env.data[i] + (gainOff() ? -999 : gainDb))); // what leaves the speakers
     }
     shown = db > shown ? db : Math.max(db, shown - 1.2); // quick attack, slow fall
     fill.style.setProperty("--mh", `${fill.parentElement.clientHeight}px`);
@@ -3364,11 +3379,4 @@ setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);
     requestAnimationFrame(loop);
   };
   loop();
-  // The meter needs the player's sound in Web Audio, which is set up once a file has loaded.
-  video.addEventListener("loadeddata", () => { if (audio === null && state.probe?.has_audio) ensureAudioGraph(); });
-  // A Web Audio context can start suspended (no click yet): wake it, and set it up now if it isn't yet.
-  video.addEventListener("play", () => {
-    if (audio === null && state.probe?.has_audio) ensureAudioGraph();
-    else if (audio) audio.ctx.resume?.();
-  });
 }

@@ -13,7 +13,7 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -448,12 +448,17 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let tracks: Vec<&'static str> = sources.iter().map(|s| s.name()).collect();
         // A game track that cannot be tapped falls back to the whole desktop only when there is no desktop track.
         let fallback = !cfg.audio_desktop;
+        // FFmpeg opens its inputs one after another. Every track starts counting its time only once all of
+        // them are connected, so they begin together with the video and not up to a few hundred ms apart.
+        let ready = Arc::new(AtomicUsize::new(0));
+        let total = sources.len();
         let audio: Vec<_> = listeners
             .into_iter()
             .zip(sources)
             .map(|(l, src)| {
                 let s = audio_stop.clone();
-                std::thread::spawn(move || audio_source_thread(l, src, s, fallback))
+                let ready = ready.clone();
+                std::thread::spawn(move || audio_source_thread(l, src, s, fallback, ready, total))
             })
             .collect();
         let join_audio = |audio: Vec<std::thread::JoinHandle<()>>| {
@@ -550,13 +555,13 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 /// Capture one process's audio (`Some(pid)`) or the default output device (`None`), as for region recording.
 pub(crate) fn audio_thread(listener: TcpListener, pid: Option<u32>, stop: Arc<AtomicBool>) {
     let src = pid.map(Source::Game).unwrap_or(Source::Desktop);
-    audio_source_thread(listener, src, stop, true)
+    audio_source_thread(listener, src, stop, true, Arc::new(AtomicUsize::new(0)), 1)
 }
 
 /// Capture one audio source and stream raw 48 kHz stereo f32 to FFmpeg. Silence is padded in
 /// so the stream tracks real time. With `fallback`, a game that cannot be tapped records the
 /// whole desktop instead of silence.
-fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>, fallback: bool) {
+fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>, fallback: bool, ready: Arc<AtomicUsize>, total: usize) {
     let _ = listener.set_nonblocking(true);
     let mut stream: Option<TcpStream> = None;
     for _ in 0..200 {
@@ -574,17 +579,23 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
         }
     }
     let Some(mut out) = stream else { return };
+    ready.fetch_add(1, Ordering::SeqCst);
+    let wait = Instant::now();
+    while ready.load(Ordering::SeqCst) < total && wait.elapsed() < Duration::from_secs(5) && !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let t0 = Instant::now();
 
     #[cfg(windows)]
     {
-        match capture_wasapi(&mut out, &src, &stop) {
+        match capture_wasapi(&mut out, &src, &stop, t0) {
             Ok(()) => return,
             Err(e) => log(&format!("replay audio: capture for {src:?} failed: {e}")),
         }
         // The game's own audio could not be tapped (protected or odd audio setup): record what the
         // PC plays instead of silence, so the clip is never mute.
         if matches!(src, Source::Game(_)) && fallback && !stop.load(Ordering::SeqCst) {
-            match capture_wasapi(&mut out, &Source::Desktop, &stop) {
+            match capture_wasapi(&mut out, &Source::Desktop, &stop, t0) {
                 Ok(()) => return,
                 Err(e) => log(&format!("replay audio: system capture failed too: {e}")),
             }
@@ -592,7 +603,7 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
     }
     let _ = (&src, fallback);
     // No audio source: send silence so the video still records.
-    let start = Instant::now();
+    let start = t0;
     let mut written = 0u64;
     while !stop.load(Ordering::SeqCst) {
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
@@ -608,7 +619,7 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
 }
 
 #[cfg(windows)]
-fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool) -> Result<(), String> {
+fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Instant) -> Result<(), String> {
     use std::collections::VecDeque;
     use wasapi::{initialize_mta, AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
     let _ = initialize_mta();
@@ -635,7 +646,9 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool) -> Resul
     let capture = client.get_audiocaptureclient().map_err(|e| e.to_string())?;
     client.start_stream().map_err(|e| e.to_string())?;
 
-    let start = Instant::now();
+    // Time zero is when the tracks were released together, so a slow device start (the game's process
+    // loopback can take a moment) is filled with silence below instead of shifting the sound.
+    let start = t0;
     let mut written = 0u64; // frames
     let mut real = 0u64; // frames that came from the device (the rest is padding silence)
     let mut queue: VecDeque<u8> = VecDeque::new();

@@ -1199,6 +1199,30 @@ pub fn measure_loudness(path: &str, segments: &[[f64; 2]], tracks: &[usize], lev
     Ok(v)
 }
 
+/// Peak level in dB of the chosen audio tracks (mixed, with their levels) every 50 ms, for the volume bar's meter.
+pub fn audio_envelope(path: &str, tracks: &[usize], levels: &[f64]) -> Result<Vec<f32>, String> {
+    let tracks: Vec<usize> = if tracks.is_empty() { vec![0] } else { tracks.to_vec() };
+    let db: Vec<f64> = tracks.iter().map(|t| clamp_db(levels.get(*t).copied().unwrap_or(0.0))).collect();
+    let (mix, label) = pick_audio(0, &tracks, &db);
+    let graph = format!("{mix}{label}aresample=48000,aformat=channel_layouts=mono,asetnsamples=n=2400:p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.Peak_level:file=-[o]");
+    let out = command()
+        .args(["-v", "error", "-nostats", "-i", path, "-vn", "-filter_complex", &graph, "-map", "[o]", "-f", "null", "-"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let v: Vec<f32> = text
+        .lines()
+        .filter_map(|l| l.split("Peak_level=").nth(1))
+        .map(|x| x.trim().parse::<f32>().unwrap_or(-60.0).max(-60.0))
+        .collect();
+    if v.is_empty() {
+        return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("No audio").to_string());
+    }
+    Ok(v)
+}
+
 /// Make a copy the built-in player can play. Exports always use the original.
 /// `remux`: copy the video stream into a fresh MP4 (seconds, full quality); fixes
 /// files whose container the player chokes on. Otherwise re-encode to H.264,
