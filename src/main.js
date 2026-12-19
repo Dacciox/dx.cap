@@ -643,7 +643,7 @@ timeline.addEventListener("pointerdown", (e) => {
       setActive(h.i);
       if (h.edge) kind = h.edge; // grab its edge straight away
       else drag = "seek";
-    } else if (t0 > c.a && t0 < c.b) kind = "move";
+    } else if (e.shiftKey && t0 > c.a && t0 < c.b) kind = "move"; // Shift+drag slides the cut; a plain drag scrubs
     else drag = "seek";
   }
   const cc = cur();
@@ -665,7 +665,7 @@ timeline.addEventListener("pointermove", (e) => {
   }
   timeline.classList.toggle("edge", !!h?.edge);
   const t = timeAt(e.clientX), c = cur();
-  timeline.classList.toggle("grab", !h && t > c.a && t < c.b && e.target.id !== "h-in" && e.target.id !== "h-out");
+  timeline.classList.toggle("grab", e.shiftKey && !h && t > c.a && t < c.b && e.target.id !== "h-in" && e.target.id !== "h-out");
 });
 timeline.addEventListener("pointerleave", () => {
   if (hoverCut !== -1) (hoverCut = -1), renderTimeline();
@@ -1808,7 +1808,14 @@ function renderTabs() {
     };
     list.appendChild(el);
   }
-  list.querySelector(".tab.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // Horizontal only: scrollIntoView also scrolled the row vertically while a new tab was still animating in, which made every tab jump up and back.
+  const selTab = list.querySelector(".tab.sel");
+  if (selTab) {
+    const l = selTab.offsetLeft - list.offsetLeft, r = l + selTab.offsetWidth;
+    if (l < list.scrollLeft) list.scrollLeft = l;
+    else if (r > list.scrollLeft + list.clientWidth) list.scrollLeft = r - list.clientWidth;
+  }
+  list.scrollTop = 0;
   updateTabArrows();
   renderClipFoot();
 }
@@ -1853,32 +1860,78 @@ function closeEntry(e) {
 let tabDragged = false;
 function startTabDrag(ev, el) {
   if (ev.button !== 0 || ev.target.closest(".x")) return;
-  const list = $("tab-list"), startX = ev.clientX;
-  let started = false, grab = 0;
+  const list = $("tab-list"), startX = ev.clientX, pid = ev.pointerId;
+  let started = false, grab = 0, lastX = startX, raf = 0, scrollV = 0;
+  // Where the tab wants to be under the cursor, clamped to the visible row.
+  const place = () => {
+    const lr = list.getBoundingClientRect();
+    el.style.transform = "none";
+    const nat = el.getBoundingClientRect().left;
+    const w = el.offsetWidth;
+    const x = Math.max(lr.left, Math.min(lastX - grab, lr.right - w));
+    el.style.transform = `translateX(${x - nat}px)`;
+    return x + w / 2;
+  };
+  // Siblings glide to their new slot (FLIP) instead of jumping.
+  const reorder = (mid) => {
+    for (;;) {
+      const next = el.nextElementSibling, prev = el.previousElementSibling;
+      let other = null, before = false;
+      if (next) { const r = next.getBoundingClientRect(); if (mid > r.left + r.width / 2) other = next; }
+      if (!other && prev) { const r = prev.getBoundingClientRect(); if (mid < r.left + r.width / 2) { other = prev; before = true; } }
+      if (!other) return;
+      const first = other.getBoundingClientRect().left;
+      if (before) list.insertBefore(el, other); else list.insertBefore(other, el);
+      const d = first - other.getBoundingClientRect().left;
+      other.style.transition = "none";
+      other.style.transform = `translateX(${d}px)`;
+      other.getBoundingClientRect();
+      other.style.transition = "transform .16s cubic-bezier(.2,.8,.2,1)";
+      other.style.transform = "";
+      mid = place();
+    }
+  };
+  const frame = () => {
+    raf = 0;
+    if (!started) return;
+    if (scrollV) { list.scrollLeft += scrollV; }
+    reorder(place());
+    if (scrollV) raf = requestAnimationFrame(frame);
+  };
   const move = (m) => {
+    if (m.pointerId !== pid) return;
+    lastX = m.clientX;
     if (!started) {
       if (Math.abs(m.clientX - startX) < 5) return;
       started = true;
       tabDragged = true;
+      try { el.setPointerCapture(pid); } catch {}
       el.classList.add("drag");
       grab = startX - el.getBoundingClientRect().left;
     }
-    el.style.transform = "none";
-    const nat = el.getBoundingClientRect().left, x = m.clientX - grab;
-    el.style.transform = `translateX(${x - nat}px)`;
-    const mid = x + el.offsetWidth / 2, prev = el.previousElementSibling, next = el.nextElementSibling;
-    if (next && mid > next.getBoundingClientRect().left + next.offsetWidth / 2) list.insertBefore(next, el);
-    else if (prev && mid < prev.getBoundingClientRect().left + prev.offsetWidth / 2) list.insertBefore(el, prev);
+    const lr = list.getBoundingClientRect(), edge = 36;
+    scrollV = m.clientX < lr.left + edge ? -((lr.left + edge - m.clientX) / edge) * 14 : m.clientX > lr.right - edge ? ((m.clientX - (lr.right - edge)) / edge) * 14 : 0;
+    if (!raf) raf = requestAnimationFrame(frame);
   };
-  const up = () => {
+  const up = (u) => {
+    if (u && u.pointerId !== pid) return;
     document.removeEventListener("pointermove", move);
     document.removeEventListener("pointerup", up);
     document.removeEventListener("pointercancel", up);
+    cancelAnimationFrame(raf);
     if (!started) return;
+    try { el.releasePointerCapture(pid); } catch {}
     const uids = [...list.children].map((t) => t.dataset.uid);
     state.order.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid));
     setTimeout(() => (tabDragged = false), 0);
-    renderTabs();
+    // settle into the slot, then rebuild
+    const done = () => { el.classList.remove("drag"); el.style.transition = el.style.transform = ""; renderTabs(); };
+    el.style.transition = "transform .14s cubic-bezier(.2,.8,.2,1)";
+    el.style.transform = "translateX(0)";
+    let fin = false;
+    const once = () => { if (!fin) { fin = true; done(); } };
+    el.addEventListener("transitionend", once, { once: true });
+    setTimeout(once, 200);
   };
   document.addEventListener("pointermove", move);
   document.addEventListener("pointerup", up);
@@ -3369,7 +3422,7 @@ listen("dl-done", async ({ payload: p }) => {
   renderDl(); pumpDl();
   await refreshLibrary();
   const name = fileName(p.path);
-  for (const c of $("lib-grid").querySelectorAll(".clip")) if (c.dataset.path === p.path) { c.classList.add("just"); setTimeout(() => c.classList.remove("just"), 6000); c.scrollIntoView({ block: "nearest" }); }
+  for (const c of $("lib-grid").querySelectorAll(".clip")) if (c.dataset.path === p.path) { c.classList.add("just"); const off = () => c.classList.remove("just"); setTimeout(off, 4000); window.addEventListener("pointerdown", off, { once: true, capture: true }); c.scrollIntoView({ block: "nearest" }); }
   const t = $("toast");
   $("toast-t").textContent = "Saved " + name;
   $("toast-s").textContent = "Downloaded to " + lib.root;
@@ -3383,7 +3436,10 @@ listen("dl-done", async ({ payload: p }) => {
 function renderDl() {
   const g = $("dl-grid");
   g.hidden = !dl.jobs.length;
-  g.innerHTML = dl.jobs.map((j) => {
+  // Update cards in place: rebuilding the HTML on every progress tick reloaded the thumbnail (flicker).
+  const have = new Map([...g.children].map((el) => [el.dataset.id, el]));
+  for (const el of have.values()) if (!dl.jobs.some((j) => j.id === el.dataset.id)) el.remove();
+  dl.jobs.forEach((j, i) => {
     const run = j.state === "run", err = j.state === "err";
     const ind = run && (j.pct < 0 || j.phase !== "download");
     let a = "", b = "";
@@ -3395,11 +3451,27 @@ function renderDl() {
       a = j.pct >= 0 ? Math.round(j.pct * 100) + "%" : "Downloading…";
       b = [j.speed ? (j.speed / 1e6).toFixed(1) + " MB/s" : "", j.eta != null && j.eta > 0 ? fmtClock(j.eta) + " left" : ""].filter(Boolean).join(" · ");
     }
-    const img = j.thumb ? `<img src="${escapeHtml(j.thumb)}" alt="" />` : "";
-    return `<div class="clip dl${err ? " err" : ""}" data-id="${j.id}"><div class="th"><div class="scene"></div>${img}<span class="rp-tag src">${escapeHtml(j.site || "LINK")}</span><button class="dlx" title="${run || j.state === "wait" ? "Cancel" : "Dismiss"}">✕</button>`
-      + `<div class="dlov"><div class="st"><span>${a}</span><span class="num">${b}</span></div>${err ? "" : `<div class="bar${ind ? " ind" : ""}"><i style="width:${Math.max(0, (j.pct || 0) * 100)}%"></i></div>`}</div></div>`
-      + `<div class="nm">${escapeHtml(j.title)}</div><div class="mt"><span class="num">${j.audio ? "Audio" : j.height ? j.height + "p" : "Best quality"}</span></div></div>`;
-  }).join("");
+    const bar = err ? "" : `<div class="bar${ind ? " ind" : ""}"><i style="width:${Math.max(0, (j.pct || 0) * 100)}%"></i></div>`;
+    let el = have.get(j.id);
+    if (!el) {
+      const img = j.thumb ? `<img src="${escapeHtml(j.thumb)}" alt="" />` : "";
+      el = document.createElement("div");
+      el.className = "clip dl"; el.dataset.id = j.id;
+      el.innerHTML = `<div class="th"><div class="scene"></div>${img}<span class="rp-tag src">${escapeHtml(j.site || "LINK")}</span><button class="dlx"></button><div class="dlov"></div></div>`
+        + `<div class="nm">${escapeHtml(j.title)}</div><div class="mt"><span class="num">${j.audio ? "Audio" : j.height ? j.height + "p" : "Best quality"}</span></div>`;
+    }
+    el.classList.toggle("err", err);
+    const x = el.querySelector(".dlx"); x.title = run || j.state === "wait" ? "Cancel" : "Dismiss"; x.textContent = "✕";
+    const html = `<div class="st"><span>${a}</span><span class="num">${b}</span></div>${bar}`;
+    const ov = el.querySelector(".dlov");
+    const bi = ov.querySelector(".bar"), want = !err;
+    if (bi && want && ov.querySelector(".st span")?.textContent !== undefined && !!bi.classList.contains("ind") === ind) {
+      const sp = ov.querySelectorAll(".st span");
+      sp[0].innerHTML = a; sp[1].textContent = b;
+      bi.firstElementChild.style.width = Math.max(0, (j.pct || 0) * 100) + "%";
+    } else ov.innerHTML = html;
+    if (g.children[i] !== el) g.insertBefore(el, g.children[i] || null);
+  });
   g.querySelectorAll(".dlx").forEach((x) => x.onclick = () => {
     const id = x.closest(".clip").dataset.id;
     const j = dl.jobs.find((y) => y.id === id);
