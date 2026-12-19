@@ -700,16 +700,8 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
             None => std::thread::sleep(Duration::from_millis(20)),
         }
         if !queue.is_empty() {
-            let mut bytes: Vec<u8> = queue.drain(..).collect();
-            // A sound card's clock runs a little off the PC clock the video is stamped with (tens of ms over
-            // a couple of minutes). FFmpeg counts samples, so that surplus would show up as sound running ahead
-            // of the picture. When the audio is more than 40 ms ahead of real time, drop the surplus (a few ms).
-            let want_now = (start.elapsed().as_secs_f64() * 48000.0) as u64;
-            let frames = (bytes.len() / 8) as u64;
-            if written + frames > want_now + 1920 {
-                let drop = (written + frames - want_now - 960).min(frames);
-                bytes.drain(..(drop * 8) as usize);
-            }
+            let bytes: Vec<u8> = queue.drain(..).collect();
+            let bytes = keep_pace(bytes, written, start.elapsed().as_secs_f64());
             written += (bytes.len() / 8) as u64;
             real += (bytes.len() / 8) as u64;
             if !bytes.is_empty() {
@@ -718,8 +710,9 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
         }
         // Silent sources deliver no packets: pad with zeros to keep pace with the video.
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
-        if want > written + 2400 {
-            let n = (want - written - 960) as usize;
+        // Only a real silence (no packets for 150 ms) is filled in; a packet that is merely late is not.
+        if want > written + 7200 {
+            let n = (want - written - 1920) as usize;
             out.write_all(&vec![0u8; n * 8]).map_err(|e| e.to_string())?;
             written += n as u64;
         }
@@ -729,6 +722,37 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
     }
     log(&format!("replay audio: {src:?} delivered {:.1}s of sound in {:.1}s", real as f64 / 48000.0, start.elapsed().as_secs_f64()));
     Ok(())
+}
+
+/// A sound card's clock never matches the PC clock the video is stamped with, and packets arrive in bursts.
+/// FFmpeg counts samples, so the audio has to be kept near real time here: when it is more than 20 ms off, a
+/// frame is dropped or repeated every 50 frames (a 2% stretch, inaudible) until it is back; only a big surplus
+/// (over 300 ms) is cut at once. `bytes` is stereo f32, `written` the frames already sent, `elapsed` seconds since time zero.
+fn keep_pace(bytes: Vec<u8>, written: u64, elapsed: f64) -> Vec<u8> {
+    const FRAME: usize = 8;
+    let frames = bytes.len() / FRAME;
+    let skew = written as i64 + frames as i64 - (elapsed * 48000.0) as i64; // > 0: the audio is ahead
+    if frames < 100 || skew.abs() <= 960 {
+        return bytes;
+    }
+    if skew > 14400 {
+        let cut = ((skew - 960) as usize).min(frames);
+        return bytes[cut * FRAME..].to_vec();
+    }
+    let adj = (frames / 50).min((skew.abs() - 960) as usize).max(1);
+    let step = (frames / adj).max(2);
+    let mut v = Vec::with_capacity(bytes.len() + adj * FRAME);
+    for (i, f) in bytes.chunks_exact(FRAME).enumerate() {
+        let nth = i % step == step - 1 && i / step < adj;
+        if skew > 0 && nth {
+            continue; // drop this frame
+        }
+        v.extend_from_slice(f);
+        if skew < 0 && nth {
+            v.extend_from_slice(f); // repeat it
+        }
+    }
+    v
 }
 
 #[derive(Clone, Serialize)]
@@ -1720,4 +1744,27 @@ pub fn hotkey_same(a: &str, b: &str) -> bool {
 /// Does this hotkey text name a key the listener understands?
 pub fn hotkey_valid(s: &str) -> bool {
     hook::valid(s)
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::keep_pace;
+
+    fn chunk(frames: usize) -> Vec<u8> {
+        vec![1u8; frames * 8]
+    }
+
+    #[test]
+    fn leaves_small_skew_alone_and_nudges_big_skew() {
+        // on time: untouched
+        assert_eq!(keep_pace(chunk(480), 48000, 1.01).len(), 480 * 8);
+        // 100 ms ahead: some frames dropped, but never more than 2%
+        let out = keep_pace(chunk(480), 48000 + 4800, 1.01).len() / 8;
+        assert!(out < 480 && out >= 480 - 10, "{out}");
+        // 100 ms behind: some frames repeated
+        let out = keep_pace(chunk(480), 48000 - 4800, 1.01).len() / 8;
+        assert!(out > 480 && out <= 490, "{out}");
+        // half a second ahead: cut at once
+        assert!(keep_pace(chunk(480), 48000 + 24000, 1.01).len() / 8 < 100);
+    }
 }
