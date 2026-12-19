@@ -911,12 +911,21 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
             "save pressed {} · {} segments joined · newest segment {} KB, last written {} ms ago · target {}",
             pressed.format("%H:%M:%S%.3f"), segs.len(), newest.map(|m| m.len() / 1024).unwrap_or(0), newest_age, prev.target
         ));
-        let list = dir.join("join.txt");
-        let body: String = segs.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''"))).collect();
-        std::fs::write(&list, body).map_err(|e| e.to_string())?;
+        // Join the segments byte for byte into one transport stream. Their timestamps already continue from one
+        // segment to the next, and FFmpeg's concat demuxer used to open a small gap (~40 ms) at every join, which
+        // players handle differently: sound running ahead of the picture, or tiny dropouts.
+        let joined = dir.with_file_name(format!("join-{}.ts", dir.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
+        {
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&joined).map_err(|e| e.to_string())?);
+            for p in segs {
+                let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+                std::io::copy(&mut f, &mut w).map_err(|e| e.to_string())?;
+            }
+            w.flush().map_err(|e| e.to_string())?;
+        }
         let res = ffmpeg::command()
-            .args(["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
-            .arg(&list)
+            .args(["-y", "-loglevel", "error", "-i"])
+            .arg(&joined)
             // `-map 0:v -map 0:a`: keep every audio track (FFmpeg would otherwise pick just one).
             .args(["-t", &want.to_string(), "-map", "0:v", "-map", "0:a?", "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
             .args(track_names(&tracks))
@@ -925,7 +934,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
             .stderr(Stdio::piped())
             .output()
             .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
-        let _ = std::fs::remove_file(&list);
+        let _ = std::fs::remove_file(&joined);
         if !res.status.success() {
             let _ = std::fs::remove_file(&out);
             let msg = String::from_utf8_lossy(&res.stderr);
