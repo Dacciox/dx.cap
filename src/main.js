@@ -3369,7 +3369,7 @@ listen("dl-done", async ({ payload: p }) => {
   renderDl(); pumpDl();
   await refreshLibrary();
   const name = fileName(p.path);
-  for (const c of $("lib-grid").querySelectorAll(".clip")) if (c.dataset.path === p.path) { c.classList.add("just"); setTimeout(() => c.classList.remove("just"), 6000); c.scrollIntoView({ block: "nearest" }); }
+  for (const c of $("lib-grid").querySelectorAll(".clip")) if (c.dataset.path === p.path) { c.classList.add("just"); const off = () => c.classList.remove("just"); setTimeout(off, 4000); window.addEventListener("pointerdown", off, { once: true, capture: true }); c.scrollIntoView({ block: "nearest" }); }
   const t = $("toast");
   $("toast-t").textContent = "Saved " + name;
   $("toast-s").textContent = "Downloaded to " + lib.root;
@@ -3383,7 +3383,10 @@ listen("dl-done", async ({ payload: p }) => {
 function renderDl() {
   const g = $("dl-grid");
   g.hidden = !dl.jobs.length;
-  g.innerHTML = dl.jobs.map((j) => {
+  // Update cards in place: rebuilding the HTML on every progress tick reloaded the thumbnail (flicker).
+  const have = new Map([...g.children].map((el) => [el.dataset.id, el]));
+  for (const el of have.values()) if (!dl.jobs.some((j) => j.id === el.dataset.id)) el.remove();
+  dl.jobs.forEach((j, i) => {
     const run = j.state === "run", err = j.state === "err";
     const ind = run && (j.pct < 0 || j.phase !== "download");
     let a = "", b = "";
@@ -3395,11 +3398,27 @@ function renderDl() {
       a = j.pct >= 0 ? Math.round(j.pct * 100) + "%" : "Downloading…";
       b = [j.speed ? (j.speed / 1e6).toFixed(1) + " MB/s" : "", j.eta != null && j.eta > 0 ? fmtClock(j.eta) + " left" : ""].filter(Boolean).join(" · ");
     }
-    const img = j.thumb ? `<img src="${escapeHtml(j.thumb)}" alt="" />` : "";
-    return `<div class="clip dl${err ? " err" : ""}" data-id="${j.id}"><div class="th"><div class="scene"></div>${img}<span class="rp-tag src">${escapeHtml(j.site || "LINK")}</span><button class="dlx" title="${run || j.state === "wait" ? "Cancel" : "Dismiss"}">✕</button>`
-      + `<div class="dlov"><div class="st"><span>${a}</span><span class="num">${b}</span></div>${err ? "" : `<div class="bar${ind ? " ind" : ""}"><i style="width:${Math.max(0, (j.pct || 0) * 100)}%"></i></div>`}</div></div>`
-      + `<div class="nm">${escapeHtml(j.title)}</div><div class="mt"><span class="num">${j.audio ? "Audio" : j.height ? j.height + "p" : "Best quality"}</span></div></div>`;
-  }).join("");
+    const bar = err ? "" : `<div class="bar${ind ? " ind" : ""}"><i style="width:${Math.max(0, (j.pct || 0) * 100)}%"></i></div>`;
+    let el = have.get(j.id);
+    if (!el) {
+      const img = j.thumb ? `<img src="${escapeHtml(j.thumb)}" alt="" />` : "";
+      el = document.createElement("div");
+      el.className = "clip dl"; el.dataset.id = j.id;
+      el.innerHTML = `<div class="th"><div class="scene"></div>${img}<span class="rp-tag src">${escapeHtml(j.site || "LINK")}</span><button class="dlx"></button><div class="dlov"></div></div>`
+        + `<div class="nm">${escapeHtml(j.title)}</div><div class="mt"><span class="num">${j.audio ? "Audio" : j.height ? j.height + "p" : "Best quality"}</span></div>`;
+    }
+    el.classList.toggle("err", err);
+    const x = el.querySelector(".dlx"); x.title = run || j.state === "wait" ? "Cancel" : "Dismiss"; x.textContent = "✕";
+    const html = `<div class="st"><span>${a}</span><span class="num">${b}</span></div>${bar}`;
+    const ov = el.querySelector(".dlov");
+    const bi = ov.querySelector(".bar"), want = !err;
+    if (bi && want && ov.querySelector(".st span")?.textContent !== undefined && !!bi.classList.contains("ind") === ind) {
+      const sp = ov.querySelectorAll(".st span");
+      sp[0].innerHTML = a; sp[1].textContent = b;
+      bi.firstElementChild.style.width = Math.max(0, (j.pct || 0) * 100) + "%";
+    } else ov.innerHTML = html;
+    if (g.children[i] !== el) g.insertBefore(el, g.children[i] || null);
+  });
   g.querySelectorAll(".dlx").forEach((x) => x.onclick = () => {
     const id = x.closest(".clip").dataset.id;
     const j = dl.jobs.find((y) => y.id === id);
