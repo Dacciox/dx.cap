@@ -157,6 +157,19 @@ fn last_error(stderr: &str) -> String {
     l.trim().to_string()
 }
 
+/// Removes the partial files (`.part`, `.ytdl`, fragments) a stopped or failed download left in `folder`.
+fn clean_partials(folder: &str, since: std::time::SystemTime) {
+    let Ok(rd) = std::fs::read_dir(folder) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        let partial = name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".part-");
+        let fresh = e.metadata().and_then(|m| m.modified()).map(|t| t >= since).unwrap_or(false);
+        if partial && fresh {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 fn num(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok()
 }
@@ -170,6 +183,9 @@ pub fn dl_cancel(id: String) {
 }
 
 fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, height: u32) -> Result<String, String> {
+    if cancelled().lock().unwrap().remove(id) {
+        return Err("cancelled".into());
+    }
     let ff = crate::ffmpeg::ffmpeg_path();
     let mut args: Vec<String> = vec![
         "--no-playlist".into(), "--no-warnings".into(), "--newline".into(), "--windows-filenames".into(), "--no-mtime".into(),
@@ -206,6 +222,10 @@ fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, hei
     });
     let child = Arc::new(Mutex::new(child));
     running().lock().unwrap().insert(id.to_string(), child.clone());
+    // Cancelled while yt-dlp was still being fetched/updated: stop right away instead of downloading it all.
+    if cancelled().lock().unwrap().contains(id) {
+        let _ = child.lock().unwrap().kill();
+    }
     let mut path = String::new();
     let mut phase = "download";
     let mut files = 0;
@@ -251,6 +271,7 @@ pub async fn dl_start(app: AppHandle, id: String, url: String, folder: String, a
     }
     tauri::async_runtime::spawn_blocking(move || {
         let _ = app.emit("dl-progress", serde_json::json!({ "id": id, "phase": "prepare", "pct": -1.0 }));
+        let started = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
         let r = ensure_ytdlp().and_then(|_| match run_once(&app, &id, &url, &folder, audio, height) {
             // Sites change often; an out-of-date yt-dlp is the usual cause of a failure, so update once and retry.
             Err(e) if e != "cancelled" => {
@@ -264,6 +285,7 @@ pub async fn dl_start(app: AppHandle, id: String, url: String, folder: String, a
                 let _ = app.emit("dl-done", serde_json::json!({ "id": id, "path": path }));
             }
             Err(e) => {
+                clean_partials(&folder, started);
                 let _ = app.emit("dl-error", serde_json::json!({ "id": id, "error": e }));
             }
         }

@@ -134,7 +134,13 @@ pub fn read(path: &str) -> Result<TextFile, String> {
 
 pub fn write(path: &str, text: &str, encoding: &str, eol: &str) -> Result<Saved, String> {
     let (bytes, enc) = encode(text, encoding, eol);
-    std::fs::write(path, &bytes).map_err(|e| format!("Can't write {path}: {e}"))?;
+    // Write beside the file and swap it in, so a crash or a full disk can't leave a half-written text file.
+    let tmp = format!("{path}.dxsave");
+    let swapped = std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, path).is_ok();
+    if !swapped {
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(path, &bytes).map_err(|e| format!("Can't write {path}: {e}"))?;
+    }
     let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
     Ok(Saved { encoding: enc.into(), size: md.len(), mtime: mtime_ms(&md) })
 }

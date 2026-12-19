@@ -3017,7 +3017,7 @@ async function promptUpdate(info, manual) {
     refreshTaskbar();
     updUi("Updating dx.cap", "Downloading… 0%", 0);
     try {
-      await invoke("update_install", { url: info.url, size: info.size || 0 });
+      await invoke("update_install", { url: info.url, size: info.size || 0, sha256: info.sha256 || "" });
     } catch (err) {
       upd.installing = false;
       refreshTaskbar();
@@ -3373,7 +3373,9 @@ function loadEnvelope() {
       const i = Math.min(env.data.length - 1, Math.max(0, Math.floor((video.currentTime || 0) * 20)));
       db = Math.max(-60, Math.min(0, env.data[i] + (gainOff() ? -999 : gainDb))); // what leaves the speakers
     }
+    const was = shown;
     shown = db > shown ? db : Math.max(db, shown - 1.2); // quick attack, slow fall
+    if (shown <= -60 && was <= -60) { requestAnimationFrame(loop); return; } // silent and idle: leave the DOM alone
     fill.style.setProperty("--mh", `${fill.parentElement.clientHeight}px`);
     fill.style.height = `${((shown + 60) / 60) * 100}%`;
     requestAnimationFrame(loop);
