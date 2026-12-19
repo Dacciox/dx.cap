@@ -170,6 +170,9 @@ pub fn dl_cancel(id: String) {
 }
 
 fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, height: u32) -> Result<String, String> {
+    if cancelled().lock().unwrap().remove(id) {
+        return Err("cancelled".into());
+    }
     let ff = crate::ffmpeg::ffmpeg_path();
     let mut args: Vec<String> = vec![
         "--no-playlist".into(), "--no-warnings".into(), "--newline".into(), "--windows-filenames".into(), "--no-mtime".into(),
@@ -206,6 +209,10 @@ fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, hei
     });
     let child = Arc::new(Mutex::new(child));
     running().lock().unwrap().insert(id.to_string(), child.clone());
+    // Cancelled while yt-dlp was still being fetched/updated: stop right away instead of downloading it all.
+    if cancelled().lock().unwrap().contains(id) {
+        let _ = child.lock().unwrap().kill();
+    }
     let mut path = String::new();
     let mut phase = "download";
     let mut files = 0;

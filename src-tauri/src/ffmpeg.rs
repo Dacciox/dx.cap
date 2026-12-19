@@ -1048,8 +1048,11 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 a.extend([s("-movflags"), s("+faststart")]);
             }
             a.push(out.to_string_lossy().into());
-            runner.run(&a, dur, &mut |f| progress("Cutting", f))?;
-            Ok(out)
+            let r = runner.run(&a, dur, &mut |f| progress("Cutting", f));
+            if r.is_err() {
+                let _ = std::fs::remove_file(&out); // don't leave a half-written clip behind
+            }
+            r.map(|_| out)
         }
         Mode::Reencode => {
             let (out, _) = output_path(input, "mp4", name);
