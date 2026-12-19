@@ -1853,32 +1853,78 @@ function closeEntry(e) {
 let tabDragged = false;
 function startTabDrag(ev, el) {
   if (ev.button !== 0 || ev.target.closest(".x")) return;
-  const list = $("tab-list"), startX = ev.clientX;
-  let started = false, grab = 0;
+  const list = $("tab-list"), startX = ev.clientX, pid = ev.pointerId;
+  let started = false, grab = 0, lastX = startX, raf = 0, scrollV = 0;
+  // Where the tab wants to be under the cursor, clamped to the visible row.
+  const place = () => {
+    const lr = list.getBoundingClientRect();
+    el.style.transform = "none";
+    const nat = el.getBoundingClientRect().left;
+    const w = el.offsetWidth;
+    const x = Math.max(lr.left, Math.min(lastX - grab, lr.right - w));
+    el.style.transform = `translateX(${x - nat}px)`;
+    return x + w / 2;
+  };
+  // Siblings glide to their new slot (FLIP) instead of jumping.
+  const reorder = (mid) => {
+    for (;;) {
+      const next = el.nextElementSibling, prev = el.previousElementSibling;
+      let other = null, before = false;
+      if (next) { const r = next.getBoundingClientRect(); if (mid > r.left + r.width / 2) other = next; }
+      if (!other && prev) { const r = prev.getBoundingClientRect(); if (mid < r.left + r.width / 2) { other = prev; before = true; } }
+      if (!other) return;
+      const first = other.getBoundingClientRect().left;
+      if (before) list.insertBefore(el, other); else list.insertBefore(other, el);
+      const d = first - other.getBoundingClientRect().left;
+      other.style.transition = "none";
+      other.style.transform = `translateX(${d}px)`;
+      other.getBoundingClientRect();
+      other.style.transition = "transform .16s cubic-bezier(.2,.8,.2,1)";
+      other.style.transform = "";
+      mid = place();
+    }
+  };
+  const frame = () => {
+    raf = 0;
+    if (!started) return;
+    if (scrollV) { list.scrollLeft += scrollV; }
+    reorder(place());
+    if (scrollV) raf = requestAnimationFrame(frame);
+  };
   const move = (m) => {
+    if (m.pointerId !== pid) return;
+    lastX = m.clientX;
     if (!started) {
       if (Math.abs(m.clientX - startX) < 5) return;
       started = true;
       tabDragged = true;
+      try { el.setPointerCapture(pid); } catch {}
       el.classList.add("drag");
       grab = startX - el.getBoundingClientRect().left;
     }
-    el.style.transform = "none";
-    const nat = el.getBoundingClientRect().left, x = m.clientX - grab;
-    el.style.transform = `translateX(${x - nat}px)`;
-    const mid = x + el.offsetWidth / 2, prev = el.previousElementSibling, next = el.nextElementSibling;
-    if (next && mid > next.getBoundingClientRect().left + next.offsetWidth / 2) list.insertBefore(next, el);
-    else if (prev && mid < prev.getBoundingClientRect().left + prev.offsetWidth / 2) list.insertBefore(el, prev);
+    const lr = list.getBoundingClientRect(), edge = 36;
+    scrollV = m.clientX < lr.left + edge ? -((lr.left + edge - m.clientX) / edge) * 14 : m.clientX > lr.right - edge ? ((m.clientX - (lr.right - edge)) / edge) * 14 : 0;
+    if (!raf) raf = requestAnimationFrame(frame);
   };
-  const up = () => {
+  const up = (u) => {
+    if (u && u.pointerId !== pid) return;
     document.removeEventListener("pointermove", move);
     document.removeEventListener("pointerup", up);
     document.removeEventListener("pointercancel", up);
+    cancelAnimationFrame(raf);
     if (!started) return;
+    try { el.releasePointerCapture(pid); } catch {}
     const uids = [...list.children].map((t) => t.dataset.uid);
     state.order.sort((a, b) => uids.indexOf(a.uid) - uids.indexOf(b.uid));
     setTimeout(() => (tabDragged = false), 0);
-    renderTabs();
+    // settle into the slot, then rebuild
+    const done = () => { el.classList.remove("drag"); el.style.transition = el.style.transform = ""; renderTabs(); };
+    el.style.transition = "transform .14s cubic-bezier(.2,.8,.2,1)";
+    el.style.transform = "translateX(0)";
+    let fin = false;
+    const once = () => { if (!fin) { fin = true; done(); } };
+    el.addEventListener("transitionend", once, { once: true });
+    setTimeout(once, 200);
   };
   document.addEventListener("pointermove", move);
   document.addEventListener("pointerup", up);
