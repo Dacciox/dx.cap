@@ -187,6 +187,11 @@
       <div class="dlg">
         <header>Settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
         <div class="body">
+          <div class="sect">Updates</div>
+          <div class="row"><div class="l">Automatically check for updates<small>Looks for a new version when dx.cap starts and asks before installing</small></div>
+            <label class="rp-sw"><input type="checkbox" id="upd-auto" /><span></span></label></div>
+          <div class="row"><div class="l">Version <span id="upd-ver" class="num"></span><small id="upd-note">Updates download from the GitHub releases page</small></div>
+            <button id="upd-check">Check now</button></div>
           <div class="sect">Keybinds</div>
           <div class="row"><div class="l">Save instant replay<small>Saves the last stretch of play. Works while a game is focused</small></div>
             <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
@@ -200,18 +205,6 @@
           <div class="sect">Sound</div>
           <div class="row"><div class="l">Soft camera sound<small>A quiet click and ding when a screenshot is taken or a replay is saved</small></div>
             <label class="rp-sw"><input type="checkbox" id="cap-sound" /><span></span></label></div>
-          <div class="sect" id="ctx-sect">Windows</div>
-          <div class="row" id="ctx-menu"><div class="l">Add dx.cap to the right-click menu<small id="ctx-note">Also in the “Open with” list for videos, images, audio and text files</small></div>
-            <label class="rp-sw"><input type="checkbox" id="ctx-toggle" /><span></span></label></div>
-          <div class="row" id="defapp-row"><div class="l">Use dx.cap as the default app<small>Windows only applies the file icons once you click “Set default” on its dx.cap page</small></div>
-            <button id="defapp-open">Open Default apps</button></div>
-          <div class="row" id="auto-menu"><div class="l">Start dx.cap when I sign in to Windows<small id="auto-note">Starts minimized in the tray, without opening the window</small></div>
-            <label class="rp-sw"><input type="checkbox" id="auto-toggle" /><span></span></label></div>
-          <div class="sect">Updates</div>
-          <div class="row"><div class="l">Automatically check for updates<small>Looks for a new version when dx.cap starts and asks before installing</small></div>
-            <label class="rp-sw"><input type="checkbox" id="upd-auto" /><span></span></label></div>
-          <div class="row"><div class="l">Version <span id="upd-ver" class="num"></span><small id="upd-note">Updates download from the GitHub releases page</small></div>
-            <button id="upd-check">Check now</button></div>
           <div class="sect">Instant replay</div>
           <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
             <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span><span data-v="custom">Custom</span></div></div>
@@ -241,6 +234,13 @@
             <label class="rp-sw"><input type="checkbox" id="rp-aud-mic" /><span></span></label></div>
           <div class="row" id="rp-mic-row"><div class="l">Microphone device<small>Used for the microphone track</small></div>
             <select id="rp-mic"></select></div>
+          <div class="sect" id="ctx-sect">Windows</div>
+          <div class="row" id="ctx-menu"><div class="l">Add dx.cap to the right-click menu<small id="ctx-note">Also in the “Open with” list for videos, images, audio and text files</small></div>
+            <label class="rp-sw"><input type="checkbox" id="ctx-toggle" /><span></span></label></div>
+          <div class="row" id="auto-menu"><div class="l">Start dx.cap when I sign in to Windows<small id="auto-note">Starts minimized in the tray, without opening the window</small></div>
+            <label class="rp-sw"><input type="checkbox" id="auto-toggle" /><span></span></label></div>
+          <div class="row" id="defapp-row"><div class="l">Use dx.cap as the default app<small>Windows only applies the file icons once you click “Set default” on its dx.cap page</small></div>
+            <button id="defapp-open">Open Default apps</button></div>
         </div>
         <footer><button id="rp-cancel">Cancel</button><button id="rp-ok" class="primary">Save</button></footer>
       </div>
