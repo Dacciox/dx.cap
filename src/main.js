@@ -1808,7 +1808,14 @@ function renderTabs() {
     };
     list.appendChild(el);
   }
-  list.querySelector(".tab.sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // Horizontal only: scrollIntoView also scrolled the row vertically while a new tab was still animating in, which made every tab jump up and back.
+  const selTab = list.querySelector(".tab.sel");
+  if (selTab) {
+    const l = selTab.offsetLeft - list.offsetLeft, r = l + selTab.offsetWidth;
+    if (l < list.scrollLeft) list.scrollLeft = l;
+    else if (r > list.scrollLeft + list.clientWidth) list.scrollLeft = r - list.clientWidth;
+  }
+  list.scrollTop = 0;
   updateTabArrows();
   renderClipFoot();
 }
