@@ -2793,7 +2793,7 @@ function renderReplay() {
   $("rp-sub").textContent = sub;
   $("rp-sub").classList.toggle("num", state === "recording");
   $("rp-target").hidden = !(state === "recording" && st.target);
-  const tr = [cfg.audio_game && cfg.audio_follow_focus ? "focused window" : cfg.audio_game && st.target && st.target !== "Desktop" ? "game" : "", cfg.audio_desktop ? "desktop" : "", cfg.audio_mic ? "mic" : ""].filter(Boolean);
+  const tr = [cfg.audio_game ? (st.target && st.target !== "Desktop" ? "game" : "app") : "", cfg.audio_desktop ? "desktop" : "", cfg.audio_mic ? "mic" : ""].filter(Boolean);
   $("rp-target").textContent = st.target ? `${st.target}${tr.length ? " · " + tr.join(" + ") + " audio" : ""}` : "";
   document.querySelector(".rp-hk-wrap").hidden = !cfg.enabled;
   $("rp-len").textContent = fmtLen(cfg.length_secs);
@@ -2859,8 +2859,6 @@ function syncDialog() {
   $("rp-notify").checked = d.notify;
   $("rp-cursor").checked = d.capture_cursor !== false;
   $("rp-aud-game").checked = d.audio_game;
-  $("rp-aud-follow").checked = !!d.audio_follow_focus;
-  $("rp-follow-row").style.display = d.audio_game ? "" : "none";
   $("rp-aud-desktop").checked = d.audio_desktop;
   $("rp-aud-mic").checked = d.audio_mic;
   $("rp-mic-row").style.display = d.audio_mic ? "" : "none";
@@ -2933,8 +2931,7 @@ for (const id of ["rp-len-min", "rp-len-sec"]) {
 }
 $("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
-$("rp-aud-game").onchange = (e) => { rp.draft.audio_game = e.target.checked; syncDialog(); };
-$("rp-aud-follow").onchange = (e) => { rp.draft.audio_follow_focus = e.target.checked; };
+$("rp-aud-game").onchange = (e) => { rp.draft.audio_game = e.target.checked; };
 $("rp-aud-desktop").onchange = (e) => { rp.draft.audio_desktop = e.target.checked; };
 $("rp-aud-mic").onchange = (e) => { rp.draft.audio_mic = e.target.checked; syncDialog(); };
 $("rp-mic").onchange = (e) => { rp.draft.mic_device = e.target.value; };
