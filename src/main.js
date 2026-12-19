@@ -3014,7 +3014,7 @@ async function promptUpdate(info, manual) {
     refreshTaskbar();
     updUi("Updating dx.cap", "Downloading… 0%", 0);
     try {
-      await invoke("update_install", { url: info.url, size: info.size || 0 });
+      await invoke("update_install", { url: info.url, size: info.size || 0, sha256: info.sha256 || "" });
     } catch (err) {
       upd.installing = false;
       refreshTaskbar();
@@ -3358,7 +3358,9 @@ setInterval(() => { updateDlChip(); refreshTaskbar(); }, 1000);
       for (let i = 0; i < buf.length; i++) pk = Math.max(pk, Math.abs(buf[i]));
       db = pk > 0 ? Math.max(-60, 20 * Math.log10(pk)) : -60;
     }
+    const was = shown;
     shown = db > shown ? db : Math.max(db, shown - 1.2); // quick attack, slow fall
+    if (shown <= -60 && was <= -60) { requestAnimationFrame(loop); return; } // silent and idle: leave the DOM alone
     fill.style.setProperty("--mh", `${fill.parentElement.clientHeight}px`);
     fill.style.height = `${((shown + 60) / 60) * 100}%`;
     requestAnimationFrame(loop);

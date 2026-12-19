@@ -19,6 +19,8 @@ pub struct UpdateInfo {
     pub available: bool,
     pub url: String,
     pub size: u64,
+    /// SHA-256 of the zip as GitHub reports it (empty when the release has none).
+    pub sha256: String,
     pub notes: String,
 }
 
@@ -69,7 +71,7 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
              $h=@{{'User-Agent'='dxcap-updater';'Accept'='application/vnd.github+json'}}; \
              $r=Invoke-RestMethod -Uri '{API}' -Headers $h -TimeoutSec 15; \
              $a=$r.assets | Where-Object {{ $_.name -like '*portable-win64.zip' }} | Select-Object -First 1; \
-             @{{tag=$r.tag_name;url=$a.browser_download_url;size=$a.size;notes=$r.body}} | ConvertTo-Json -Compress"
+             @{{tag=$r.tag_name;url=$a.browser_download_url;size=$a.size;digest=$a.digest;notes=$r.body}} | ConvertTo-Json -Compress"
         );
         let out = powershell(&script).map_err(|e| {
             if e.contains("404") || e.contains("Not Found") {
@@ -91,6 +93,7 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
             latest,
             url,
             size: v["size"].as_u64().unwrap_or(0),
+            sha256: v["digest"].as_str().unwrap_or("").trim_start_matches("sha256:").to_ascii_lowercase(),
             notes: v["notes"].as_str().unwrap_or("").to_string(),
         })
     })
@@ -126,7 +129,7 @@ fn progress(app: &AppHandle, phase: &str, pct: f64) {
 }
 
 #[tauri::command]
-pub async fn update_install(app: AppHandle, url: String, size: u64) -> Result<(), String> {
+pub async fn update_install(app: AppHandle, url: String, size: u64, sha256: Option<String>) -> Result<(), String> {
     if !url_ok(&url) {
         return Err("Refusing to download from an unexpected address".into());
     }
@@ -137,6 +140,7 @@ pub async fn update_install(app: AppHandle, url: String, size: u64) -> Result<()
     let dir2 = dir.clone();
     let app2 = app.clone();
     let exe2 = exe.clone();
+    let sha256 = sha256.unwrap_or_default().trim().to_ascii_lowercase();
     tauri::async_runtime::spawn_blocking(move || {
         let _ = std::fs::remove_dir_all(&work2);
         std::fs::create_dir_all(&work2).map_err(|e| e.to_string())?;
@@ -166,6 +170,15 @@ pub async fn update_install(app: AppHandle, url: String, size: u64) -> Result<()
         let _ = watcher.join();
         r?;
         progress(&app2, "installing", 1.0);
+        // Check the download against the hash GitHub published for it, when there is one.
+        if sha256.len() == 64 && sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+            let got = powershell(&format!("(Get-FileHash -Algorithm SHA256 -LiteralPath '{}').Hash", zip.display()))
+                .map_err(|e| format!("Could not verify the download ({e})"))?;
+            if !got.trim().eq_ignore_ascii_case(&sha256) {
+                let _ = std::fs::remove_dir_all(&work2);
+                return Err("The download didn't match its checksum, so it was not installed. Try again.".to_string());
+            }
+        }
         powershell(&format!(
             "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
             zip.display(),

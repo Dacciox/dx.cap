@@ -51,10 +51,19 @@ fn place(x: i32, y: i32, w: u32, h: u32) -> Result<(u32, i32, i32, u32, u32), St
     Ok((m.idx, ox, oy, w, h))
 }
 
+/// Set while a recording is being set up, so a double press of the hotkey can't start two FFmpegs.
+static STARTING: AtomicBool = AtomicBool::new(false);
+
 pub fn start(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<(), String> {
-    if is_recording() {
+    if is_recording() || STARTING.swap(true, Ordering::SeqCst) {
         return Err("Already recording.".into());
     }
+    let r = start_inner(app, x, y, w, h);
+    STARTING.store(false, Ordering::SeqCst);
+    r
+}
+
+fn start_inner(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<(), String> {
     let (idx, ox, oy, w, h) = place(x, y, w, h)?;
     let dir = replay::clip_folder(app).join("Captures");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't write to {}: {e}", dir.display()))?;
@@ -205,7 +214,9 @@ fn finish(app: &AppHandle, keep: bool) {
         let _ = i.write_all(b"q\n");
     }
     let t0 = Instant::now();
-    while t0.elapsed() < Duration::from_secs(10) {
+    // A discard has no file worth finishing, so don't wait for FFmpeg to close it.
+    let wait = if keep { Duration::from_secs(10) } else { Duration::ZERO };
+    while t0.elapsed() < wait {
         if let Ok(Some(_)) = r.child.try_wait() {
             break;
         }

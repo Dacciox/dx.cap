@@ -128,6 +128,18 @@ fn thumb_key(path: &str, md: &std::fs::Metadata) -> String {
     format!("{:x}", hash(&format!("{path}|{}|{}", md.len(), mtime_ms(md))))
 }
 
+/// Deletes cached thumbnails created more than 30 days ago (the cache lives in %TEMP% and otherwise only grows).
+pub fn prune_cache() {
+    let Ok(rd) = std::fs::read_dir(cache_dir()) else { return };
+    let limit = std::time::Duration::from_secs(30 * 86400);
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > limit);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// After a rename, move the cached thumbnail along so it doesn't get rebuilt.
 pub fn move_thumb(old: &str, new: &str) {
     let Ok(md) = std::fs::metadata(new) else { return };

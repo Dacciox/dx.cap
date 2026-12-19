@@ -545,6 +545,7 @@ fn main() {
         .manage(replay::Replay::default())
         .setup(|app| {
             std::thread::spawn(updater::cleanup);
+            std::thread::spawn(library::prune_cache);
             std::thread::spawn(shell::migrate);
             build_tray(app)?;
             let handle = app.handle().clone();
