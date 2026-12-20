@@ -25,8 +25,8 @@
     document.getElementById("s").textContent = q.get("sub") || q.get("target") || "Desktop"; // what was recorded
     const th = q.get("thumb");
     if (th) { const i = document.getElementById("th"); i.src = window.__TAURI__.core.convertFileSrc(th); i.hidden = false; }
-    // Clicking anywhere on the toast opens the clip in the trimmer.
-    if (q.get("path")) t.onclick = () => window.__TAURI__.core.invoke("open_clip", { path: q.get("path") });
+    // Clicking anywhere on the toast opens the file in its viewer (image, video, ...). The editor is one click away from there.
+    if (q.get("path")) t.onclick = () => window.__TAURI__.core.invoke("toast_open", { path: q.get("path") });
     else t.classList.add("err");
   }
   requestAnimationFrame(() => requestAnimationFrame(() => (document.getElementById("bar").style.width = "0")));

@@ -996,11 +996,9 @@ html[data-look="subtle"] body::before { content: ""; position: fixed; inset: 0; 
   background: radial-gradient(ellipse at 50% 50%, rgba(16,16,17,0) 55%, rgba(16,16,17,.35) 100%); }
 html[data-look="subtle"] main { position: relative; z-index: 1; background: transparent; }
 
-/* tab bar: no band of its own, the tabs sit straight on the background and the selected one flows into the panel below */
-html[data-look="subtle"] #tabs { background: transparent; backdrop-filter: none; border-bottom: 0; }
-html[data-look="subtle"] .tab:not(.sel) { background: rgba(28,28,30,.4); border-color: rgba(255,255,255,.07); }
-html[data-look="subtle"] #tabs .tab.sel { background: linear-gradient(180deg, rgba(40,40,43,.7), rgba(36,36,39,.7)); border: 1px solid rgba(255,255,255,.09); border-bottom-color: transparent; border-top-color: transparent; }
-html[data-look="subtle"] #tabs .tab.sel::before, html[data-look="subtle"] #tabs .tab.sel::after { display: none; }
+/* tab bar: a solid bar like Plain (it does not blend into the background); only the accent slides */
+html[data-look="subtle"] #tabs { background: var(--bg); border-bottom: 1px solid #333336; }
+html[data-look="subtle"] #tabs .tab.sel { border-top-color: transparent; } /* the sliding bar below draws the accent */
 
 /* panels: frosted grey with a faint light travelling round the edge */
 html[data-look="subtle"] #library.panel, html[data-look="subtle"] #editor .panel:not(button) {
