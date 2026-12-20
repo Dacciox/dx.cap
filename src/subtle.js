@@ -119,6 +119,12 @@
     const tabs = document.getElementById("tabs");
     if (!tabs) return;
     if (!acc) { acc = document.createElement("i"); acc.id = "tab-acc"; tabs.appendChild(acc); }
+    // the window in the bar over the Library button (see styles.css), open only while the Library tab is the active one
+    const lib = document.getElementById("tab-lib");
+    if (lib?.classList.contains("sel") && root.dataset.look === "subtle") {
+      const tr0 = tabs.getBoundingClientRect(), lr = lib.getBoundingClientRect();
+      tabs.style.setProperty("--lx", lr.left - tr0.left + "px"); tabs.style.setProperty("--lw", lr.width + "px");
+    } else tabs.style.setProperty("--lw", "0px");
     const sel = tabs.querySelector(".tab.sel");
     if (!sel || root.dataset.look !== "subtle") { acc.style.opacity = "0"; return; }
     const tr = tabs.getBoundingClientRect(), r = sel.getBoundingClientRect();

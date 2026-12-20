@@ -1000,19 +1000,20 @@ html[data-look="subtle"] main { position: relative; z-index: 1; background: tran
 /* tab bar: a solid bar like Plain (it does not blend into the background); only the accent slides */
 html[data-look="subtle"] #tabs { background: var(--bg); border-bottom: 1px solid #333336; }
 html[data-look="subtle"] #tabs .tab.sel { border-top-color: transparent; } /* the sliding bar below draws the accent */
-/* The bar itself stays solid. On the Library tab only the Library button changes: it takes the panel's frosted tone, drops the divider under it and
-   bridges down into the panel, so it reads as one piece with the library. It eases in and out when you switch. */
-html[data-look="subtle"] #tab-lib { transition: background-color .3s var(--ease), border-color .3s var(--ease), color .3s; }
-html[data-look="subtle"] #tabs #tab-lib.sel { position: relative; z-index: 3; height: 40px; margin-bottom: -1px; border: 0; border-radius: 8px 8px 0 0; background-color: #212123;
-  /* the same moving plaid as the panel's top edge, so the button and the panel read as one surface */
-  background-image: linear-gradient(45deg, transparent calc(50% - .5px), rgba(255,255,255,.04) 50%, transparent calc(50% + .5px)),
-    linear-gradient(-45deg, transparent calc(50% - .5px), rgba(255,255,255,.04) 50%, transparent calc(50% + .5px));
-  background-size: 24px 24px; background-attachment: fixed; background-position: var(--gx, 0px) var(--gx, 0px); }
-html[data-look="subtle"] #tabs #tab-lib::before { display: none; }
-html[data-look="subtle"] #tabs #tab-lib::after { content: ""; bottom: auto; width: auto; display: block; position: absolute; left: -1px; right: -1px; top: 100%; height: 16px; pointer-events: none; background-color: #212123; background-image: linear-gradient(45deg, transparent calc(50% - .5px), rgba(255,255,255,.04) 50%, transparent calc(50% + .5px)), linear-gradient(-45deg, transparent calc(50% - .5px), rgba(255,255,255,.04) 50%, transparent calc(50% + .5px));
-  background-size: 24px 24px; background-attachment: fixed; background-position: var(--gx, 0px) var(--gx, 0px); -webkit-mask: linear-gradient(#000 55%, transparent); mask: linear-gradient(#000 55%, transparent);
-  opacity: 0; transition: opacity .3s var(--ease); border: 0; border-radius: 0; }
-html[data-look="subtle"] #tabs #tab-lib.sel::after { opacity: 1; }
+/* The bar stays solid, with one window cut out over the Library button when the Library tab is open: the real animated background (and its
+   grain) shows through there, so the button, the gap under it and the panel are one surface. subtle.js sets --lx/--lw (the button's place);
+   they are registered so the window slides open and shut. */
+@property --lx { syntax: "<length>"; initial-value: 0px; inherits: true; }
+@property --lw { syntax: "<length>"; initial-value: 0px; inherits: true; }
+html[data-look="subtle"] #tabs { background: transparent; border-bottom-color: transparent; transition: --lx .3s var(--ease), --lw .3s var(--ease); }
+html[data-look="subtle"] #tabs::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(#333336, #333336) bottom / 100% 1px no-repeat, var(--bg);
+  -webkit-mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0); -webkit-mask-size: 100% 100%, var(--lw) 100%; -webkit-mask-position: 0 0, var(--lx) 0;
+  -webkit-mask-repeat: no-repeat; -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0); mask-size: 100% 100%, var(--lw) 100%; mask-position: 0 0, var(--lx) 0;
+  mask-repeat: no-repeat; mask-composite: exclude; }
+html[data-look="subtle"] #tabs #tab-lib.sel { background: transparent; border-color: transparent; }
+html[data-look="subtle"] #tabs #tab-lib::before, html[data-look="subtle"] #tabs #tab-lib::after { display: none; }
 
 /* panels: frosted grey with a faint light travelling round the edge */
 html[data-look="subtle"] #library.panel, html[data-look="subtle"] #editor .panel:not(button) {
