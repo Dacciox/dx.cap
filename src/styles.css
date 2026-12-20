@@ -1011,14 +1011,17 @@ html[data-look="subtle"] #library.panel::before, html[data-look="subtle"] #edito
   animation: lookSpin 30s linear infinite; }
 /* faint plaid sheen at the top of the library, in step with the background */
 html[data-look="subtle"] #library.panel::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 110px; z-index: -1; pointer-events: none;
-  background: repeating-linear-gradient(45deg, rgba(255,255,255,.03) 0 1px, transparent 1px 24px), repeating-linear-gradient(-45deg, rgba(255,255,255,.03) 0 1px, transparent 1px 24px);
-  background-size: 96px 96px; background-attachment: fixed; background-position: var(--gx, 0px) var(--gx, 0px);
+  /* corner-to-corner diagonals in a 24px tile, so the lines join up across tiles (the offset in subtle.js wraps at a multiple of 24) */
+  background-image: linear-gradient(45deg, transparent calc(50% - .5px), rgba(255,255,255,.04) 50%, transparent calc(50% + .5px)),
+    linear-gradient(-45deg, transparent calc(50% - .5px), rgba(255,255,255,.04) 50%, transparent calc(50% + .5px));
+  background-size: 24px 24px; background-attachment: fixed; background-position: var(--gx, 0px) var(--gx, 0px);
   -webkit-mask: linear-gradient(#000, transparent); mask: linear-gradient(#000, transparent); }
 html[data-look="subtle"] #editor .panel h4 { letter-spacing: .14em; font-size: 10.5px; }
 html[data-look="subtle"] #player-wrap { background: #000; }
 
 /* group headers: small caps and a hairline */
-html[data-look="subtle"] .lib-sec { background: transparent; border-bottom: 0; padding-left: 2px; }
+/* sticky, so it must hide what scrolls under it or the names pile up */
+html[data-look="subtle"] .lib-sec { background: #202022; border-bottom: 0; padding-left: 2px; }
 html[data-look="subtle"] .lib-sec::after { content: ""; flex: 1; height: 1px; background: #33333a; order: 5; }
 html[data-look="subtle"] .lib-sec b { font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: #a9abb3; }
 html[data-look="subtle"] .lib-sec .n { font-size: 10.5px; letter-spacing: .05em; }
