@@ -992,48 +992,17 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 @keyframes lookSpin { to { --ang: 360deg; } }
 #bgfx { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; opacity: .2; filter: saturate(1.1) blur(5px); }
 #bgn { position: fixed; inset: 0; z-index: 0; pointer-events: none; background-size: 128px 128px; image-rendering: pixelated; }
-html[data-look="subtle"], html[data-look="subtle"] body { background: #101011; }
-html[data-look="subtle"] body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 50%, rgba(16,16,17,0) 55%, rgba(16,16,17,.35) 100%); }
 html[data-look="subtle"] main { position: relative; z-index: 1; background: transparent; }
+/* the window background stays the plain solid colour; the animated canvas and grain are clipped to the library and replay panels (subtle.js) */
 
-/* tab bar: a solid bar like Plain (it does not blend into the background); only the accent slides */
-html[data-look="subtle"] #tabs { background: var(--bg); border-bottom: 1px solid #333336; }
-html[data-look="subtle"] #tabs .tab.sel { border-top-color: transparent; } /* the sliding bar below draws the accent */
-/* The bar stays solid, with one window cut out over the Library button when the Library tab is open: the real animated background (and its
-   grain) shows through there, so the button, the gap under it and the panel are one surface. subtle.js sets --lx/--lw (the button's place);
-   they are registered so the window slides open and shut. */
-@property --lx { syntax: "<length>"; initial-value: 0px; inherits: true; }
-@property --lw { syntax: "<length>"; initial-value: 0px; inherits: true; }
-@property --ty { syntax: "<length>"; initial-value: 4px; inherits: true; }
-html[data-look="subtle"] #tabs { background: transparent; border-bottom-color: transparent; transition: --lx .3s var(--ease), --lw .3s var(--ease), --ty .3s var(--ease); }
-html[data-look="subtle"] #tabs::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: linear-gradient(#333336, #333336) bottom / 100% 1px no-repeat, var(--bg);
-  /* the bar minus a tab-shaped window: rounded top corners and the little outward flares at the bottom, as the old tabs had */
-  --r: 8px; --w: max(0px, var(--lw)); --h: calc(100% - var(--ty) - var(--r));
-  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; mask-composite: subtract; -webkit-mask-composite: source-out;
-  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), linear-gradient(#000 0 0),
-    radial-gradient(circle at 100% 100%, #000 7.5px, transparent 8px), radial-gradient(circle at 0 100%, #000 7.5px, transparent 8px),
-    radial-gradient(circle at 0 0, transparent 7.5px, #000 8px), radial-gradient(circle at 100% 0, transparent 7.5px, #000 8px);
-  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), linear-gradient(#000 0 0),
-    radial-gradient(circle at 100% 100%, #000 7.5px, transparent 8px), radial-gradient(circle at 0 100%, #000 7.5px, transparent 8px),
-    radial-gradient(circle at 0 0, transparent 7.5px, #000 8px), radial-gradient(circle at 100% 0, transparent 7.5px, #000 8px);
-  -webkit-mask-size: 100% 100%, var(--w) var(--h), max(0px, calc(var(--w) - 16px)) var(--r), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w));
-  mask-size: 100% 100%, var(--w) var(--h), max(0px, calc(var(--w) - 16px)) var(--r), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w));
-  -webkit-mask-position: 0 0, var(--lx) calc(var(--ty) + var(--r)), calc(var(--lx) + var(--r)) var(--ty), var(--lx) var(--ty), calc(var(--lx) + var(--w) - var(--r)) var(--ty), calc(var(--lx) - var(--r)) calc(100% - var(--r)), calc(var(--lx) + var(--w)) calc(100% - var(--r));
-  mask-position: 0 0, var(--lx) calc(var(--ty) + var(--r)), calc(var(--lx) + var(--r)) var(--ty), var(--lx) var(--ty), calc(var(--lx) + var(--w) - var(--r)) var(--ty), calc(var(--lx) - var(--r)) calc(100% - var(--r)), calc(var(--lx) + var(--w)) calc(100% - var(--r)); }
-html[data-look="subtle"] #tabs .tab.sel { background: transparent; border-color: transparent; box-shadow: none; }
-html[data-look="subtle"] #tabs .tab.sel::before, html[data-look="subtle"] #tabs .tab.sel::after { display: none; }
-/* the full-window editors (screenshot, text) sit right under the bar: without a fill of their own the same background shows there too,
-   and the views beneath them are hidden so nothing shows through */
-html[data-look="subtle"] #shot-ed, html[data-look="subtle"] #text-ed { background: transparent; }
-html[data-look="subtle"]:has(#shot-ed:not([hidden])) main > section,
-html[data-look="subtle"]:has(#text-ed:not([hidden])) main > section { visibility: hidden; }
+/* tabs keep the plain look and shape; only the accent line slides (the sliding bar below draws it) */
+html[data-look="subtle"] #tabs .tab.sel { border-top-color: transparent; }
 
-/* panels: frosted grey with a faint light travelling round the edge */
+/* panels: the library and the replay bar are frosted over the animated background (clipped to them by subtle.js); editor panels stay solid */
 html[data-look="subtle"] #library.panel, html[data-look="subtle"] #editor .panel:not(button) {
   position: relative; isolation: isolate; border-color: transparent;
   background: linear-gradient(180deg, rgba(38,38,41,.55), rgba(32,32,34,.65)); }
+html[data-look="subtle"] #editor .panel:not(button) { background: linear-gradient(180deg, #29292c, #252527); }
 html[data-look="subtle"] #library.panel { overflow: hidden; }
 html[data-look="subtle"] #library.panel::before, html[data-look="subtle"] #editor .panel:not(button)::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; z-index: -1; pointer-events: none;
