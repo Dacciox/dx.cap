@@ -380,6 +380,16 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
     c.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))
 }
 
+/// Duration of a (possibly still growing) segment, from FFmpeg's banner.
+fn seg_secs(p: &Path) -> Option<f64> {
+    let out = ffmpeg::command().arg("-i").arg(p).stdout(Stdio::null()).stderr(Stdio::piped()).output().ok()?;
+    let t = String::from_utf8_lossy(&out.stderr).into_owned();
+    let d = t.split("Duration:").nth(1)?.trim_start().split(',').next()?.trim().to_string();
+    let mut it = d.split(':');
+    let (h, m, sec): (f64, f64, f64) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+    Some(h * 3600.0 + m * 60.0 + sec)
+}
+
 fn segments(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|e| e == "ts").unwrap_or(false)).collect())
@@ -895,9 +905,17 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         let segs = segments(&dir);
         let take = (want / SEG_SECS) as usize + 1;
         let from = segs.len().saturating_sub(take);
-        let segs = &segs[from..];
+        let mut segs = &segs[from..];
         if segs.is_empty() {
             return Err("The buffer is still empty. Try again in a few seconds.".to_string());
+        }
+        // Cuts can only be made at segment boundaries without re-encoding, and the newest segment is only partly
+        // written. Everything before it is SEG_SECS long, so the total is known: when dropping the oldest segment
+        // lands closer to the wanted length, do that. The end (the moment of the key press) is never trimmed.
+        let newest_len = seg_secs(segs.last().unwrap()).unwrap_or(SEG_SECS as f64).min(SEG_SECS as f64 + 0.5);
+        let total = SEG_SECS as f64 * (segs.len() - 1) as f64 + newest_len;
+        if segs.len() > 1 && total - want as f64 > SEG_SECS as f64 / 2.0 {
+            segs = &segs[1..];
         }
         let folder = if cfg.folder.is_empty() { default_folder() } else { PathBuf::from(&cfg.folder) };
         std::fs::create_dir_all(&folder).map_err(|e| format!("Can't write to {}: {e}", folder.display()))?;
@@ -927,7 +945,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
             .args(["-y", "-loglevel", "error", "-i"])
             .arg(&joined)
             // `-map 0:v -map 0:a`: keep every audio track (FFmpeg would otherwise pick just one).
-            .args(["-t", &want.to_string(), "-map", "0:v", "-map", "0:a?", "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
+            .args(["-map", "0:v", "-map", "0:a?", "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
             .args(track_names(&tracks))
             .arg(&out)
             .stdout(Stdio::null())

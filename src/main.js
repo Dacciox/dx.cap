@@ -1378,6 +1378,7 @@ async function doExport(queued) {
   const single = true;
   video.pause();
   state.exporting = true;
+  window.dxLook?.activity("run");
   runInfo = { done: 0, total: 0, errs: new Set() };
   renderExportBtn();
   renderClipList();
@@ -1437,6 +1438,7 @@ async function doExport(queued) {
     renderClipList();
     renderExportBtn();
   }
+  window.dxLook?.activity(!cancelled && !failed.length && outs.length ? "done" : "");
   summarize(outs, failed, cancelled, single, cur);
   if (pendingPreview) {
     const { probe, remux } = pendingPreview;

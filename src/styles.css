@@ -989,26 +989,29 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
    video itself stays plain black. Every rule is scoped to html[data-look="subtle"]. */
 @property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
 @keyframes lookSpin { to { --ang: 360deg; } }
-#bgfx { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; opacity: .2; filter: saturate(1.1) blur(3px); }
+#bgfx { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; opacity: .2; filter: saturate(1.1) blur(5px); }
+#bgn { position: fixed; inset: 0; z-index: 0; pointer-events: none; background-size: 128px 128px; image-rendering: pixelated; }
 html[data-look="subtle"], html[data-look="subtle"] body { background: #101011; }
 html[data-look="subtle"] body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
   background: radial-gradient(ellipse at 50% 50%, rgba(16,16,17,0) 55%, rgba(16,16,17,.35) 100%); }
 html[data-look="subtle"] main { position: relative; z-index: 1; background: transparent; }
 
-/* tab bar */
-html[data-look="subtle"] #tabs { background: linear-gradient(180deg, rgba(22,23,26,.55), rgba(22,23,26,.35)); backdrop-filter: blur(8px); border-bottom-color: rgba(255,255,255,.07); }
-html[data-look="subtle"] .tab:not(.sel) { background: rgba(28,28,30,.45); }
+/* tab bar: no band of its own, the tabs sit straight on the background and the selected one flows into the panel below */
+html[data-look="subtle"] #tabs { background: transparent; backdrop-filter: none; border-bottom: 0; }
+html[data-look="subtle"] .tab:not(.sel) { background: rgba(28,28,30,.4); border-color: rgba(255,255,255,.07); }
+html[data-look="subtle"] #tabs .tab.sel { background: linear-gradient(180deg, rgba(40,40,43,.7), rgba(36,36,39,.7)); border: 1px solid rgba(255,255,255,.09); border-bottom-color: transparent; border-top-color: transparent; }
+html[data-look="subtle"] #tabs .tab.sel::before, html[data-look="subtle"] #tabs .tab.sel::after { display: none; }
 
 /* panels: frosted grey with a faint light travelling round the edge */
 html[data-look="subtle"] #library.panel, html[data-look="subtle"] #editor .panel:not(button) {
   position: relative; isolation: isolate; border-color: transparent;
-  background: linear-gradient(180deg, rgba(38,38,41,.55), rgba(32,32,34,.65)); backdrop-filter: blur(5px) saturate(1.15); }
+  background: linear-gradient(180deg, rgba(38,38,41,.55), rgba(32,32,34,.65)); }
 html[data-look="subtle"] #library.panel { overflow: hidden; }
 html[data-look="subtle"] #library.panel::before, html[data-look="subtle"] #editor .panel:not(button)::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; z-index: -1; pointer-events: none;
-  background: conic-gradient(from var(--ang), rgba(255,255,255,.07) 0deg, rgba(255,255,255,.2) 60deg, rgba(255,255,255,.07) 140deg, rgba(255,255,255,.07) 220deg, rgba(255,255,255,.1) 290deg, rgba(255,255,255,.07) 360deg);
+  background: conic-gradient(from var(--ang), rgba(255,255,255,.07) 0deg, var(--gl, rgba(255,255,255,.2)) 60deg, rgba(255,255,255,.07) 140deg, rgba(255,255,255,.07) 220deg, rgba(255,255,255,.1) 290deg, rgba(255,255,255,.07) 360deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
-  animation: lookSpin 30s linear infinite; }
+  animation: lookSpin var(--spd, 30s) linear infinite; }
 /* faint plaid sheen at the top of the library, in step with the background */
 html[data-look="subtle"] #library.panel::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 110px; z-index: -1; pointer-events: none;
   /* corner-to-corner diagonals in a 24px tile, so the lines join up across tiles (the offset in subtle.js wraps at a multiple of 24) */
@@ -1020,8 +1023,9 @@ html[data-look="subtle"] #editor .panel h4 { letter-spacing: .14em; font-size: 1
 html[data-look="subtle"] #player-wrap { background: #000; }
 
 /* group headers: small caps and a hairline */
-/* sticky, so it must hide what scrolls under it or the names pile up */
-html[data-look="subtle"] .lib-sec { background: #202022; border-bottom: 0; padding-left: 2px; }
+/* transparent; subtle.js hides the headers you have scrolled past (".past") so only one is pinned at a time */
+html[data-look="subtle"] .lib-sec { background: transparent; border-bottom: 0; padding-left: 2px; text-shadow: 0 0 6px rgba(16,16,17,.9), 0 0 2px rgba(16,16,17,.9); }
+html[data-look="subtle"] .lib-sec.past { visibility: hidden; }
 html[data-look="subtle"] .lib-sec::after { content: ""; flex: 1; height: 1px; background: #33333a; order: 5; }
 html[data-look="subtle"] .lib-sec b { font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: #a9abb3; }
 html[data-look="subtle"] .lib-sec .n { font-size: 10.5px; letter-spacing: .05em; }
@@ -1036,3 +1040,20 @@ html[data-look="subtle"] #sb b { position: absolute; left: 4px; top: 0; width: 4
   transition: width .15s, left .15s, background .12s, box-shadow .12s; }
 html[data-look="subtle"] #sb:hover b { background: rgba(255,255,255,.24); }
 html[data-look="subtle"] #sb.hot b { width: 6px; left: 3px; background: rgba(61,191,178,.6); box-shadow: 0 0 5px rgba(61,191,178,.22); }
+
+/* the light follows activity: faster and teal while exporting, a calm green pulse when it finishes */
+html[data-look="subtle"][data-act="run"] { --gl: rgba(61,191,178,.85); --spd: 6s; }
+html[data-look="subtle"][data-act="done"] { --gl: rgba(70,200,120,.9); --spd: 14s; }
+@keyframes lookDone { 0% { box-shadow: 0 0 0 0 rgba(70,200,120,.45); } 100% { box-shadow: 0 0 0 16px rgba(70,200,120,0); } }
+html[data-look="subtle"][data-act="done"] #library.panel, html[data-look="subtle"][data-act="done"] #editor .panel:not(button) { animation: lookDone 1.6s ease-out 1; }
+
+/* tab accent: one bar slides to the selected tab */
+html[data-look="subtle"] #tabs { position: relative; }
+#tab-acc { display: none; }
+html[data-look="subtle"] #tab-acc { display: block; position: absolute; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); pointer-events: none; z-index: 2;
+  transition: left .28s var(--ease), width .28s var(--ease), top .28s var(--ease), opacity .2s; }
+
+/* instant replay bar in the same frosted grey; the dot pulses while recording */
+html[data-look="subtle"] #replay { background: linear-gradient(180deg, rgba(38,38,41,.55), rgba(32,32,34,.65)); border-color: rgba(255,255,255,.1); }
+html[data-look="subtle"] #replay.recording { border-color: rgba(237,66,69,.35); background: linear-gradient(90deg, rgba(237,66,69,.08), rgba(32,32,34,.65) 40%); }
+html[data-look="subtle"] #replay.blocked { border-color: #7a5a1f; }
