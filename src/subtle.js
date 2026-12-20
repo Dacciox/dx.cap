@@ -1,5 +1,5 @@
 // "Subtle" look: a slow animated plaid background behind the library and editor, plus a scrollbar with a little life.
-// The look is a UI-only preference kept in localStorage ("look": "plain" | "subtle"). Plain is the classic flat look and costs nothing:
+// The look is a UI-only preference kept in localStorage ("look": "plain" | "subtle"); Subtle is the default until Plain is chosen. Plain is the classic flat look and costs nothing:
 // no canvas is created and nothing animates. Everything visual lives in styles.css under html[data-look="subtle"].
 (() => {
   const root = document.documentElement;
@@ -120,8 +120,8 @@
   }
   window.dxLook = { get: () => root.dataset.look || "plain", set: setLook };
   document.addEventListener("visibilitychange", () => { if (root.dataset.look === "subtle") document.hidden ? stop() : start(); });
-  let saved = "plain";
-  try { saved = localStorage.getItem("look") === "subtle" ? "subtle" : "plain"; } catch {}
+  let saved = "subtle"; // the default; only an explicit choice of Plain in Settings opts out
+  try { saved = localStorage.getItem("look") === "plain" ? "plain" : "subtle"; } catch {}
   root.dataset.look = saved; // set right away so the first paint is already in the chosen look
   const boot = () => { if (saved === "subtle") { start(); sbInit(); } };
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", boot) : boot();
