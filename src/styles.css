@@ -1005,14 +1005,24 @@ html[data-look="subtle"] #tabs .tab.sel { border-top-color: transparent; } /* th
    they are registered so the window slides open and shut. */
 @property --lx { syntax: "<length>"; initial-value: 0px; inherits: true; }
 @property --lw { syntax: "<length>"; initial-value: 0px; inherits: true; }
-html[data-look="subtle"] #tabs { background: transparent; border-bottom-color: transparent; transition: --lx .3s var(--ease), --lw .3s var(--ease); }
+@property --ty { syntax: "<length>"; initial-value: 4px; inherits: true; }
+html[data-look="subtle"] #tabs { background: transparent; border-bottom-color: transparent; transition: --lx .3s var(--ease), --lw .3s var(--ease), --ty .3s var(--ease); }
 html[data-look="subtle"] #tabs::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background: linear-gradient(#333336, #333336) bottom / 100% 1px no-repeat, var(--bg);
-  -webkit-mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0); -webkit-mask-size: 100% 100%, var(--lw) 100%; -webkit-mask-position: 0 0, var(--lx) 0;
-  -webkit-mask-repeat: no-repeat; -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0); mask-size: 100% 100%, var(--lw) 100%; mask-position: 0 0, var(--lx) 0;
-  mask-repeat: no-repeat; mask-composite: exclude; }
-html[data-look="subtle"] #tabs .tab.sel { background: transparent; border-color: transparent; height: 40px; margin-bottom: -1px; box-shadow: none; }
+  /* the bar minus a tab-shaped window: rounded top corners and the little outward flares at the bottom, as the old tabs had */
+  --r: 8px; --w: max(0px, var(--lw)); --h: calc(100% - var(--ty) - var(--r));
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; mask-composite: subtract; -webkit-mask-composite: source-out;
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), linear-gradient(#000 0 0),
+    radial-gradient(circle at 100% 100%, #000 7.5px, transparent 8px), radial-gradient(circle at 0 100%, #000 7.5px, transparent 8px),
+    radial-gradient(circle at 0 0, transparent 7.5px, #000 8px), radial-gradient(circle at 100% 0, transparent 7.5px, #000 8px);
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0), linear-gradient(#000 0 0),
+    radial-gradient(circle at 100% 100%, #000 7.5px, transparent 8px), radial-gradient(circle at 0 100%, #000 7.5px, transparent 8px),
+    radial-gradient(circle at 0 0, transparent 7.5px, #000 8px), radial-gradient(circle at 100% 0, transparent 7.5px, #000 8px);
+  -webkit-mask-size: 100% 100%, var(--w) var(--h), max(0px, calc(var(--w) - 16px)) var(--r), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w));
+  mask-size: 100% 100%, var(--w) var(--h), max(0px, calc(var(--w) - 16px)) var(--r), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w)), min(var(--r), var(--w)) min(var(--r), var(--w));
+  -webkit-mask-position: 0 0, var(--lx) calc(var(--ty) + var(--r)), calc(var(--lx) + var(--r)) var(--ty), var(--lx) var(--ty), calc(var(--lx) + var(--w) - var(--r)) var(--ty), calc(var(--lx) - var(--r)) calc(100% - var(--r)), calc(var(--lx) + var(--w)) calc(100% - var(--r));
+  mask-position: 0 0, var(--lx) calc(var(--ty) + var(--r)), calc(var(--lx) + var(--r)) var(--ty), var(--lx) var(--ty), calc(var(--lx) + var(--w) - var(--r)) var(--ty), calc(var(--lx) - var(--r)) calc(100% - var(--r)), calc(var(--lx) + var(--w)) calc(100% - var(--r)); }
+html[data-look="subtle"] #tabs .tab.sel { background: transparent; border-color: transparent; box-shadow: none; }
 html[data-look="subtle"] #tabs .tab.sel::before, html[data-look="subtle"] #tabs .tab.sel::after { display: none; }
 /* the full-window editors (screenshot, text) sit right under the bar: without a fill of their own the same background shows there too,
    and the views beneath them are hidden so nothing shows through */
@@ -1068,7 +1078,7 @@ html[data-look="subtle"][data-act="done"] #library.panel, html[data-look="subtle
 /* tab accent: one bar slides to the selected tab */
 html[data-look="subtle"] #tabs { position: relative; }
 #tab-acc { display: none; }
-html[data-look="subtle"] #tab-acc { display: block; position: absolute; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); pointer-events: none; z-index: 2;
+html[data-look="subtle"] #tab-acc { display: block; position: absolute; height: 8px; border-top: 2px solid var(--accent); border-radius: 8px 8px 0 0; pointer-events: none; z-index: 2;
   transition: left .28s var(--ease), width .28s var(--ease), top .28s var(--ease), opacity .2s; }
 
 /* instant replay bar in the same frosted grey; the dot pulses while recording */

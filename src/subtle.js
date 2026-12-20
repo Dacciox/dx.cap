@@ -128,7 +128,7 @@
         const lr = document.getElementById("tab-list").getBoundingClientRect();
         l = Math.max(l, lr.left); r = Math.min(r, lr.right);
       }
-      tabs.style.setProperty("--lx", l - tr0.left + "px"); tabs.style.setProperty("--lw", Math.max(0, r - l) + "px");
+      tabs.style.setProperty("--ty", sr.top - tr0.top + "px"); tabs.style.setProperty("--lx", l - tr0.left + "px"); tabs.style.setProperty("--lw", Math.max(0, r - l) + "px");
     } else tabs.style.setProperty("--lw", "0px");
     if (!sel || root.dataset.look !== "subtle") { acc.style.opacity = "0"; return; }
     const tr = tabs.getBoundingClientRect(), r = sel.getBoundingClientRect();
