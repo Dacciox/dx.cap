@@ -1012,8 +1012,13 @@ html[data-look="subtle"] #tabs::before { content: ""; position: absolute; inset:
   -webkit-mask-repeat: no-repeat; -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0); mask-size: 100% 100%, var(--lw) 100%; mask-position: 0 0, var(--lx) 0;
   mask-repeat: no-repeat; mask-composite: exclude; }
-html[data-look="subtle"] #tabs #tab-lib.sel { background: transparent; border-color: transparent; }
-html[data-look="subtle"] #tabs #tab-lib::before, html[data-look="subtle"] #tabs #tab-lib::after { display: none; }
+html[data-look="subtle"] #tabs .tab.sel { background: transparent; border-color: transparent; height: 40px; margin-bottom: -1px; box-shadow: none; }
+html[data-look="subtle"] #tabs .tab.sel::before, html[data-look="subtle"] #tabs .tab.sel::after { display: none; }
+/* the full-window editors (screenshot, text) sit right under the bar: without a fill of their own the same background shows there too,
+   and the views beneath them are hidden so nothing shows through */
+html[data-look="subtle"] #shot-ed, html[data-look="subtle"] #text-ed { background: transparent; }
+html[data-look="subtle"]:has(#shot-ed:not([hidden])) main > section,
+html[data-look="subtle"]:has(#text-ed:not([hidden])) main > section { visibility: hidden; }
 
 /* panels: frosted grey with a faint light travelling round the edge */
 html[data-look="subtle"] #library.panel, html[data-look="subtle"] #editor .panel:not(button) {

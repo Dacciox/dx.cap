@@ -119,13 +119,17 @@
     const tabs = document.getElementById("tabs");
     if (!tabs) return;
     if (!acc) { acc = document.createElement("i"); acc.id = "tab-acc"; tabs.appendChild(acc); }
-    // the window in the bar over the Library button (see styles.css), open only while the Library tab is the active one
-    const lib = document.getElementById("tab-lib");
-    if (lib?.classList.contains("sel") && root.dataset.look === "subtle") {
-      const tr0 = tabs.getBoundingClientRect(), lr = lib.getBoundingClientRect();
-      tabs.style.setProperty("--lx", lr.left - tr0.left + "px"); tabs.style.setProperty("--lw", lr.width + "px");
-    } else tabs.style.setProperty("--lw", "0px");
+    // the window in the bar over the selected tab (see styles.css): the real background shows through it
     const sel = tabs.querySelector(".tab.sel");
+    if (sel && root.dataset.look === "subtle") {
+      const tr0 = tabs.getBoundingClientRect(), sr = sel.getBoundingClientRect();
+      let l = sr.left, r = sr.right;
+      if (sel.id !== "tab-lib") { // a tab scrolled partly out of the row must not open the window over the arrows or the + button
+        const lr = document.getElementById("tab-list").getBoundingClientRect();
+        l = Math.max(l, lr.left); r = Math.min(r, lr.right);
+      }
+      tabs.style.setProperty("--lx", l - tr0.left + "px"); tabs.style.setProperty("--lw", Math.max(0, r - l) + "px");
+    } else tabs.style.setProperty("--lw", "0px");
     if (!sel || root.dataset.look !== "subtle") { acc.style.opacity = "0"; return; }
     const tr = tabs.getBoundingClientRect(), r = sel.getBoundingClientRect();
     const vis = r.right > tr.left && r.left < tr.right;
