@@ -192,6 +192,9 @@
             <label class="rp-sw"><input type="checkbox" id="upd-auto" /><span></span></label></div>
           <div class="row"><div class="l">Version <span id="upd-ver" class="num"></span><small id="upd-note">Updates download from the GitHub releases page</small></div>
             <button id="upd-check">Check now</button></div>
+          <div class="sect">Appearance</div>
+          <div class="row"><div class="l">Look<small>Plain is the classic flat look. Subtle adds a slow animated background, softer panels and a livelier scrollbar to the library and editor</small></div>
+            <div class="lseg" id="look-seg"><span data-v="plain">Plain</span><span data-v="subtle">Subtle</span></div></div>
           <div class="sect">Keybinds</div>
           <div class="row"><div class="l">Save instant replay<small>Saves the last stretch of play. Works while a game is focused</small></div>
             <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
@@ -299,6 +302,7 @@
     <div class="dpfoot"><span class="hint" id="dl-dest"></span><button id="dl-cancel">Cancel</button><button id="dl-go" class="primary" disabled>Download</button></div>
   </div>
   <div id="toast" role="status"><span class="ti"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b id="toast-t"></b><small id="toast-s" class="num"></small></div><a id="toast-a" hidden></a><i class="tbar"></i></div>
+  <script src="subtle.js"></script>
   <script src="shot-editor.js"></script>
   <script src="texted.js"></script>
   <script src="text-tabs.js"></script>
