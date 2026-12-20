@@ -68,6 +68,21 @@
     th.style.transform = `translateY(${(grid.scrollTop / max) * (H0 - h)}px)`;
   }
   const sbSoon = () => { if (!pending) pending = requestAnimationFrame(sbLayout); };
+  // Group headers are sticky and all share the grid, so every header you have scrolled past stays pinned at the top and they pile up.
+  // With a transparent header nothing hides them, so only the last pinned one is left visible.
+  let hpend = 0;
+  function pinHeads() {
+    hpend = 0;
+    const grid = document.getElementById("lib-grid");
+    if (!grid || root.dataset.look !== "subtle") return;
+    const top = grid.getBoundingClientRect().top + 1;
+    let cur = null;
+    for (const h of grid.querySelectorAll(".lib-sec")) {
+      h.classList.remove("past");
+      if (h.getBoundingClientRect().top <= top) { cur?.classList.add("past"); cur = h; }
+    }
+  }
+  const pinSoon = () => { if (!hpend) hpend = requestAnimationFrame(pinHeads); };
   function sbInit() {
     const grid = document.getElementById("lib-grid"), lib = document.getElementById("library");
     if (!grid || !lib || sb) return;
@@ -75,10 +90,10 @@
     lib.appendChild(sb);
     grid.addEventListener("scroll", () => {
       sb.classList.add("hot"); clearTimeout(hotT); hotT = setTimeout(() => { if (!drag) sb.classList.remove("hot"); }, 220);
-      sbSoon();
+      sbSoon(); pinSoon();
     }, { passive: true });
     new ResizeObserver(sbSoon).observe(grid);
-    new MutationObserver(sbSoon).observe(grid, { childList: true });
+    new MutationObserver(() => { sbSoon(); pinSoon(); }).observe(grid, { childList: true });
     window.addEventListener("resize", sbSoon);
     let drag = null;
     th.addEventListener("mousedown", (e) => { drag = { y: e.clientY, top: grid.scrollTop }; sb.classList.add("hot"); e.preventDefault(); });

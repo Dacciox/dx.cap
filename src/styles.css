@@ -1022,8 +1022,9 @@ html[data-look="subtle"] #editor .panel h4 { letter-spacing: .14em; font-size: 1
 html[data-look="subtle"] #player-wrap { background: #000; }
 
 /* group headers: small caps and a hairline */
-/* sticky, so it must hide what scrolls under it or the names pile up */
-html[data-look="subtle"] .lib-sec { background: #202022; border-bottom: 0; padding-left: 2px; }
+/* transparent; subtle.js hides the headers you have scrolled past (".past") so only one is pinned at a time */
+html[data-look="subtle"] .lib-sec { background: transparent; border-bottom: 0; padding-left: 2px; text-shadow: 0 0 6px rgba(16,16,17,.9), 0 0 2px rgba(16,16,17,.9); }
+html[data-look="subtle"] .lib-sec.past { visibility: hidden; }
 html[data-look="subtle"] .lib-sec::after { content: ""; flex: 1; height: 1px; background: #33333a; order: 5; }
 html[data-look="subtle"] .lib-sec b { font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: #a9abb3; }
 html[data-look="subtle"] .lib-sec .n { font-size: 10.5px; letter-spacing: .05em; }
