@@ -2999,6 +2999,12 @@ function syncDialog() {
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer";
 }
+// Appearance: applies at once and is remembered on its own (it is not part of the Save/Cancel draft).
+{
+  const paintLook = () => { for (const s of $("look-seg").children) s.classList.toggle("on", s.dataset.v === window.dxLook.get()); };
+  $("look-seg").onclick = (e) => { const v = e.target.dataset?.v; if (!v) return; window.dxLook.set(v); paintLook(); };
+  paintLook();
+}
 $("rp-settings").onclick = async () => {
   rp.draft = { ...rp.cfg, folder: rp.cfg.folder || lib.root };
   rp.customLen = false;
