@@ -27,6 +27,8 @@ let wins = []; // window rectangles in frame pixels, front to back
 invoke("snip_windows").then((w) => (wins = w || [])).catch(() => {});
 
 let start = null, sel = null, hover = null, done = false;
+let last = null, corner = null, off = { x: 0, y: 0 }; // while dragging: previous pointer, the dragged corner, pointer-to-corner offset (so leaving move mode doesn't jump)
+let ctrlDown = false, spaceDown = false; // holding either one moves the region instead of resizing it
 
 function show(r, isWin, label) {
   const box = $("box"), chip = $("chip");
@@ -58,6 +60,9 @@ const cancel = () => { done = true; invoke("snip_cancel"); };
 addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   start = { x: e.clientX, y: e.clientY };
+  last = { x: e.clientX, y: e.clientY };
+  corner = { ...last };
+  off = { x: 0, y: 0 };
   sel = null;
   document.body.setPointerCapture?.(e.pointerId);
 });
@@ -68,8 +73,23 @@ addEventListener("pointermove", (e) => {
     else show(null);
     return;
   }
-  const x = Math.min(start.x, e.clientX), y = Math.min(start.y, e.clientY);
-  const w = Math.abs(e.clientX - start.x), h = Math.abs(e.clientY - start.y);
+  if (sel && (ctrlDown || spaceDown)) {
+    // move mode: keep the size, shift the box (and its anchor corner) with the mouse, clamped to the screen
+    const dx = Math.max(-sel.x, Math.min(innerWidth - sel.x - sel.w, e.clientX - last.x));
+    const dy = Math.max(-sel.y, Math.min(innerHeight - sel.y - sel.h, e.clientY - last.y));
+    sel = { ...sel, x: sel.x + dx, y: sel.y + dy };
+    start = { x: start.x + dx, y: start.y + dy };
+    corner = { x: corner.x + dx, y: corner.y + dy };
+    off = { x: e.clientX - corner.x, y: e.clientY - corner.y };
+    last = { x: e.clientX, y: e.clientY };
+    const p = toPx(sel);
+    show(sel, false, `${p.w} × ${p.h}`);
+    return;
+  }
+  last = { x: e.clientX, y: e.clientY };
+  corner = { x: e.clientX - off.x, y: e.clientY - off.y };
+  const x = Math.min(start.x, corner.x), y = Math.min(start.y, corner.y);
+  const w = Math.abs(corner.x - start.x), h = Math.abs(corner.y - start.y);
   if (w < 4 && h < 4 && !sel) return; // still a click
   sel = { x, y, w, h };
   const p = toPx(sel);
@@ -83,5 +103,14 @@ addEventListener("pointerup", (e) => {
   if (w) finish(w.px);
 });
 addEventListener("contextmenu", (e) => { e.preventDefault(); cancel(); });
-addEventListener("keydown", (e) => { if (e.key === "Escape") cancel(); });
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") cancel();
+  if (e.key === "Control") ctrlDown = true;
+  if (e.code === "Space") { spaceDown = true; e.preventDefault(); }
+});
+addEventListener("keyup", (e) => {
+  if (e.key === "Control") ctrlDown = false;
+  if (e.code === "Space") spaceDown = false;
+});
+addEventListener("blur", () => { ctrlDown = spaceDown = false; });
 </script></body></html>
