@@ -112,17 +112,51 @@
     sbSoon();
   }
 
+  // ---------- tab accent: one bar that slides to the selected tab (the tabs are rebuilt on every change, so it lives outside them)
+  let acc = null, accT = 0;
+  function accMove(animate) {
+    accT = 0;
+    const tabs = document.getElementById("tabs");
+    if (!tabs) return;
+    if (!acc) { acc = document.createElement("i"); acc.id = "tab-acc"; tabs.appendChild(acc); }
+    const sel = tabs.querySelector(".tab.sel");
+    if (!sel || root.dataset.look !== "subtle") { acc.style.opacity = "0"; return; }
+    const tr = tabs.getBoundingClientRect(), r = sel.getBoundingClientRect();
+    const vis = r.right > tr.left && r.left < tr.right;
+    acc.style.transition = animate ? "" : "none";
+    acc.style.opacity = vis ? "1" : "0";
+    acc.style.left = r.left - tr.left + "px"; acc.style.width = r.width + "px"; acc.style.top = r.top - tr.top + "px";
+  }
+  const accSoon = (animate = true) => { if (!accT) accT = requestAnimationFrame(() => accMove(animate)); };
+  function accInit() {
+    const tabs = document.getElementById("tabs");
+    if (!tabs || tabs.dataset.acc) return;
+    tabs.dataset.acc = "1";
+    new MutationObserver(() => accSoon(true)).observe(tabs, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    document.getElementById("tab-list")?.addEventListener("scroll", () => accSoon(false), { passive: true });
+    window.addEventListener("resize", () => accSoon(false));
+    accSoon(false);
+  }
+
+  // ---------- activity: the border light follows what the app is doing ("run" while exporting, "done" for a moment after)
+  let actT = 0;
+  function activity(kind) {
+    clearTimeout(actT);
+    if (kind) root.dataset.act = kind; else delete root.dataset.act;
+    if (kind === "done") actT = setTimeout(() => delete root.dataset.act, 2200);
+  }
+
   function setLook(v) {
     const subtle = v === "subtle";
     try { localStorage.setItem("look", subtle ? "subtle" : "plain"); } catch {}
     root.dataset.look = subtle ? "subtle" : "plain";
-    if (subtle) { start(); sbInit(); sbSoon(); } else { stop(); sb?.classList.remove("hot"); }
+    if (subtle) { start(); sbInit(); sbSoon(); accInit(); accSoon(false); } else { stop(); sb?.classList.remove("hot"); accSoon(false); }
   }
-  window.dxLook = { get: () => root.dataset.look || "plain", set: setLook };
+  window.dxLook = { get: () => root.dataset.look || "plain", set: setLook, activity };
   document.addEventListener("visibilitychange", () => { if (root.dataset.look === "subtle") document.hidden ? stop() : start(); });
   let saved = "subtle"; // the default; only an explicit choice of Plain in Settings opts out
   try { saved = localStorage.getItem("look") === "plain" ? "plain" : "subtle"; } catch {}
   root.dataset.look = saved; // set right away so the first paint is already in the chosen look
-  const boot = () => { if (saved === "subtle") { start(); sbInit(); } };
+  const boot = () => { if (saved === "subtle") { start(); sbInit(); accInit(); } };
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", boot) : boot();
 })();
