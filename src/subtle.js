@@ -10,7 +10,28 @@
   const pal = (x) => { x = (((x % 1) + 1) % 1) * 5; const i = Math.floor(x), f = x - i, a = P[i], b = P[i + 1];
     return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; };
 
+  // The animation and its grain only show behind the library panel and the instant replay bar: the canvas is clipped to their outlines.
+  let clipKey = "";
+  function clipToPanels() {
+    const parts = [];
+    for (const [id, r] of [["library", 10], ["replay", 8]]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width < 2 || b.height < 2 || getComputedStyle(el).visibility === "hidden") continue;
+      const x = b.left, y = b.top, w = b.width, h = b.height;
+      parts.push(`M${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h - r}Q${x + w} ${y + h} ${x + w - r} ${y + h}H${x + r}Q${x} ${y + h} ${x} ${y + h - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`);
+    }
+    const key = parts.join("");
+    if (key === clipKey) return;
+    clipKey = key;
+    const v = key ? `path("${key}")` : "inset(100%)"; // nothing to show: clip everything
+    cv.style.clipPath = v;
+    const gn = document.getElementById("bgn");
+    if (gn) gn.style.clipPath = v;
+  }
   function draw(now) {
+    clipToPanels();
     const t = ((now - t0) / 1000) * 0.15;
     const d = img.data;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
