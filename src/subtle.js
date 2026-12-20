@@ -3,7 +3,7 @@
 // no canvas is created and nothing animates. Everything visual lives in styles.css under html[data-look="subtle"].
 (() => {
   const root = document.documentElement;
-  const W = 256, H = 144, FPS = 15;
+  const W = 256, H = 144, FPS = 20;
   // slate palette, cycled very slowly
   const P = [[70, 84, 110], [120, 136, 170], [60, 70, 95], [110, 124, 155], [75, 88, 115], [70, 84, 110]];
   let cv = null, g = null, img = null, raf = 0, last = 0, t0 = 0;
@@ -37,6 +37,14 @@
       cv.id = "bgfx"; cv.width = W; cv.height = H;
       document.body.prepend(cv);
       g = cv.getContext("2d"); img = g.createImageData(W, H);
+      // A very dark, slow gradient only has a few 8-bit levels, so it shows as bands that creep around. A fixed film-grain layer
+      // on top breaks the band edges up (dithering) so the motion reads as smooth.
+      const nc = document.createElement("canvas"); nc.width = nc.height = 128;
+      const ng = nc.getContext("2d"), nd = ng.createImageData(128, 128);
+      for (let i = 0; i < nd.data.length; i += 4) { const v = Math.random() * 255; nd.data[i] = nd.data[i + 1] = nd.data[i + 2] = v; nd.data[i + 3] = 9; }
+      ng.putImageData(nd, 0, 0);
+      const gn = document.createElement("div"); gn.id = "bgn"; gn.style.backgroundImage = `url(${nc.toDataURL()})`;
+      document.body.prepend(gn);
       t0 = performance.now();
     }
     raf = requestAnimationFrame(loop);
