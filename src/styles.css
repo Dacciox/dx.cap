@@ -998,7 +998,7 @@ html[data-look="subtle"] main { position: relative; z-index: 1; background: tran
 /* tabs keep the plain look and shape; only the accent line slides (the sliding bar below draws it) */
 html[data-look="subtle"] #tabs .tab.sel { border-top-color: transparent; }
 html[data-look="subtle"] body { background: var(--bg); }
-html[data-look="subtle"] #tabs { background: linear-gradient(90deg, #1c1c1e 0%, #17171a 60%, #121214 100%); }
+html[data-look="subtle"] #tabs { background: #111112; }
 
 /* panels: the library and the replay bar are frosted over the animated background (clipped to them by subtle.js); editor panels stay solid */
 html[data-look="subtle"] #library.panel, html[data-look="subtle"] #editor .panel:not(button) {
