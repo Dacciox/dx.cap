@@ -990,7 +990,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
    video itself stays plain black. Every rule is scoped to html[data-look="subtle"]. */
 @property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
 @keyframes lookSpin { to { --ang: 360deg; } }
-#bgfx { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; opacity: .2; filter: saturate(1.1) blur(5px); }
+#bgfx { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; opacity: .35; filter: saturate(1.1) blur(5px); }
 #bgn { position: fixed; inset: 0; z-index: 0; pointer-events: none; background-size: 128px 128px; image-rendering: pixelated; }
 html[data-look="subtle"] main { position: relative; z-index: 1; background: transparent; }
 /* the window background stays the plain solid colour; the animated canvas and grain are clipped to the library and replay panels (subtle.js) */
@@ -1003,7 +1003,7 @@ html[data-look="subtle"] #tabs { background: #111112; }
 /* panels: the library and the replay bar are frosted over the animated background (clipped to them by subtle.js); editor panels stay solid */
 html[data-look="subtle"] #library.panel, html[data-look="subtle"] #editor .panel:not(button) {
   position: relative; isolation: isolate; border-color: transparent;
-  background: linear-gradient(180deg, rgba(38,38,41,.55), rgba(32,32,34,.65)); }
+  background: linear-gradient(180deg, rgba(38,38,41,.45), rgba(32,32,34,.55)); }
 html[data-look="subtle"] #editor .panel:not(button) { background: linear-gradient(180deg, #29292c, #252527); }
 html[data-look="subtle"] #library.panel { overflow: hidden; }
 html[data-look="subtle"] #library.panel::before, html[data-look="subtle"] #editor .panel:not(button)::before {
@@ -1053,6 +1053,6 @@ html[data-look="subtle"] #tab-acc { display: block; position: absolute; height: 
   transition: left .28s var(--ease), width .28s var(--ease), top .28s var(--ease), opacity .2s; }
 
 /* instant replay bar in the same frosted grey; the dot pulses while recording */
-html[data-look="subtle"] #replay { background: linear-gradient(180deg, rgba(38,38,41,.55), rgba(32,32,34,.65)); border-color: rgba(255,255,255,.1); }
+html[data-look="subtle"] #replay { background: linear-gradient(180deg, rgba(38,38,41,.45), rgba(32,32,34,.55)); border-color: rgba(255,255,255,.1); }
 html[data-look="subtle"] #replay.recording { border-color: rgba(237,66,69,.35); background: linear-gradient(90deg, rgba(237,66,69,.08), rgba(32,32,34,.65) 40%); }
 html[data-look="subtle"] #replay.blocked { border-color: #7a5a1f; }

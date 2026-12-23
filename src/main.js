@@ -1889,7 +1889,7 @@ function renderClipFoot() {
   const parts = [];
   if (n > 1) parts.push(done === n ? `${n} clips · all exported` : done ? `${n} clips · ${n - done} to export` : `${n} clips · all ready`);
   if (shots) parts.push(`${shots} screenshot${shots === 1 ? "" : "s"}`);
-  $("tab-sum").textContent = parts.join(" · ");
+  // tab summary label removed
 }
 
 function closeEntry(e) {
