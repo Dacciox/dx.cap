@@ -27,6 +27,7 @@ const state = {
   probe: null,
   tracks: [0],
   levels: [], // dB per audio track (index = track), missing = 0
+  crop: null, // {x, y, w, h} in source pixels, null = the whole picture
   cuts: [{ a: 0, b: 0 }], // parts to keep, sorted, never overlapping
   active: 0,
   outName: null, // null = the default "<name>_clip"
@@ -200,7 +201,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
 // A replaced file keeps its place, its status and its settings.
 function replace_keep(i) {
   const o = state.clips[i];
-  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize, tracks: o.tracks, levels: o.levels };
+  return { id: o.id, status: o.status, result: o.result, targetMb: o.targetMb, exact: o.exact, mute: o.mute, normalize: o.normalize, tracks: o.tracks, levels: o.levels, crop: o.crop };
 }
 
 // Copy what the editor shows back into the selected clip.
@@ -210,14 +211,14 @@ function saveCurrent() {
   Object.assign(c, {
     probe: state.probe, cuts: state.cuts, active: state.active, undo: state.undo, outName: state.outName,
     targetMb: state.targetMb, exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked,
-    tracks: state.tracks, levels: state.levels,
+    tracks: state.tracks, levels: state.levels, crop: state.crop,
     t: video.currentTime || 0,
   });
 }
 const workClip = () => ({
   joins: state.clips[state.cur]?.joins,
   probe: state.probe, cuts: state.cuts, outName: state.outName, targetMb: state.targetMb,
-  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked, tracks: state.tracks, levels: state.levels,
+  exact: $("exact").checked, mute: $("mute").checked, normalize: $("normalize").checked, tracks: state.tracks, levels: state.levels, crop: state.crop,
 });
 
 function switchTo(i) {
@@ -243,6 +244,8 @@ function applyClip(c) {
   state.targetMb = c.targetMb;
   state.tracks = validTracks(c.tracks, p);
   state.levels = validLevels(c.levels, p);
+  state.crop = validCrop(c.crop, p);
+  cropEnd(false);
   $("exact").checked = c.exact;
   $("mute").checked = c.mute;
   $("normalize").checked = c.normalize;
@@ -542,6 +545,199 @@ function holdToStep(btn, dir) {
 }
 holdToStep($("prev-btn"), -1);
 holdToStep($("next-btn"), 1);
+
+// ------------------------------------------------------------ crop
+// The crop is a rectangle in source pixels (always even numbers, inside the frame). The preview shows only that
+// area (object-view-box); the export cuts it out with ffmpeg's crop filter, before any downscale to the size target.
+const CROP_MIN = 16;
+function validCrop(c, p) {
+  if (!c || !p) return null;
+  let [x, y, w, h] = [c.x, c.y, c.w, c.h].map((v) => Math.round(+v) || 0);
+  x = clamp(x & ~1, 0, Math.max(0, p.width - CROP_MIN)); y = clamp(y & ~1, 0, Math.max(0, p.height - CROP_MIN));
+  w = clamp(w & ~1, Math.min(CROP_MIN, p.width), p.width - x); h = clamp(h & ~1, Math.min(CROP_MIN, p.height), p.height - y);
+  if (x === 0 && y === 0 && w >= (p.width & ~1) && h >= (p.height & ~1)) return null;
+  return { x, y, w, h };
+}
+const cropUi = { editing: false, draft: null, backup: null, ratio: "free", drag: null, sc: 1 };
+const CROP_RATIOS = { "1:1": 1, "16:9": 16 / 9, "9:16": 9 / 16, "4:3": 4 / 3 };
+const cropLock = () => (cropUi.ratio === "free" ? null : cropUi.ratio === "orig" ? state.probe.width / state.probe.height : CROP_RATIOS[cropUi.ratio]);
+const cropFull = () => ({ x: 0, y: 0, w: state.probe.width & ~1, h: state.probe.height & ~1 });
+
+// Show the clip (cropped, once a crop is set) in the preview and refresh the button and badge.
+function cropRefresh() {
+  const p = state.probe, c = state.crop;
+  if (p && c && !cropUi.editing) {
+    // Zoom the picture onto the crop area: the video fills the player and is letterboxed (object-fit), so scale and
+    // shift it about the middle, and clip away everything outside the crop (clip-path is in the unscaled box).
+    const wrap = $("player-wrap"), W = wrap.clientWidth, H = wrap.clientHeight;
+    const sf = Math.min(W / p.width, H / p.height), sc = Math.min(W / c.w, H / c.h), k = sc / sf;
+    const tx = sc * (p.width / 2 - (c.x + c.w / 2)), ty = sc * (p.height / 2 - (c.y + c.h / 2));
+    const ox = (W - p.width * sf) / 2 + c.x * sf, oy = (H - p.height * sf) / 2 + c.y * sf;
+    video.style.transformOrigin = "50% 50%";
+    video.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`;
+    video.style.clipPath = `inset(${oy}px ${W - ox - c.w * sf}px ${H - oy - c.h * sf}px ${ox}px)`;
+  } else if (p && cropUi.editing) {
+    // While editing, the whole picture is shown a little smaller, so the handles on its edges stay reachable.
+    const L = cropLayout(), wrap = $("player-wrap"), W = wrap.clientWidth, H = wrap.clientHeight;
+    video.style.transformOrigin = "50% 50%";
+    video.style.transform = `translate(${L.cx - W / 2}px, ${L.cy - H / 2}px) scale(${L.sc / Math.min(W / p.width, H / p.height)})`;
+    video.style.clipPath = "";
+  } else {
+    video.style.transform = "";
+    video.style.clipPath = "";
+  }
+  $("crop-btn").classList.toggle("on", !!c);
+  $("crop-btn").classList.toggle("editing", cropUi.editing);
+  $("crop-btn").title = c ? `Cropped to ${c.w}×${c.h}. Click to change (C)` : "Crop the picture (C)";
+  $("crop-badge").hidden = !c || cropUi.editing;
+  if (c) $("crop-badge").textContent = `Cropped ${c.w}×${c.h}`;
+}
+
+function cropBegin() {
+  const p = state.probe;
+  if (!p || cropUi.editing || overlayOpen()) return;
+  cropUi.editing = true;
+  cropUi.backup = state.crop;
+  cropUi.draft = state.crop ? { ...state.crop } : cropFull();
+  cropUi.ratio = "free";
+  $("player-wrap").classList.add("cropping");
+  $("crop-bar").hidden = false;
+  $("crop-ov").hidden = false;
+  cropRefresh();
+  cropPaint();
+}
+// keep: apply the draft, otherwise go back to what it was. Also resets the editing state when switching clips.
+function cropEnd(keep) {
+  if (cropUi.editing) {
+    if (keep) state.crop = validCrop(cropUi.draft, state.probe);
+    else state.crop = cropUi.backup;
+    cropUi.editing = false;
+    cropUi.drag = null;
+    $("player-wrap").classList.remove("cropping");
+    $("crop-bar").hidden = true;
+    $("crop-ov").hidden = true;
+    if (keep) updatePlan();
+  }
+  cropRefresh();
+}
+const toggleCrop = () => (cropUi.editing ? cropEnd(true) : cropBegin());
+$("crop-btn").onclick = toggleCrop;
+$("crop-done").onclick = () => cropEnd(true);
+$("crop-reset").onclick = () => { cropUi.draft = cropFull(); cropSetRatio("free"); };
+
+function cropFit(c) {
+  const p = state.probe;
+  c.w = clamp(Math.round(c.w) & ~1, Math.min(CROP_MIN, p.width), p.width & ~1);
+  c.h = clamp(Math.round(c.h) & ~1, Math.min(CROP_MIN, p.height), p.height & ~1);
+  c.x = clamp(Math.round(c.x) & ~1, 0, p.width - c.w);
+  c.y = clamp(Math.round(c.y) & ~1, 0, p.height - c.h);
+  return c;
+}
+function cropSetRatio(r) {
+  cropUi.ratio = r;
+  const q = cropLock(), p = state.probe;
+  if (q) {
+    const c = cropUi.draft, cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+    let w = c.w, h = w / q;
+    if (h > c.h) { h = c.h; w = h * q; }
+    if (w > p.width) { w = p.width; h = w / q; }
+    if (h > p.height) { h = p.height; w = h * q; }
+    cropUi.draft = cropFit({ x: cx - w / 2, y: cy - h / 2, w, h });
+  }
+  cropPaint();
+}
+for (const b of document.querySelectorAll("#crop-ratios button")) b.onclick = () => cropSetRatio(b.dataset.r);
+for (const [id, f] of [["crop-w", "w"], ["crop-h", "h"], ["crop-x", "x"], ["crop-y", "y"]]) {
+  $(id).addEventListener("change", () => {
+    const c = cropUi.draft, v = parseInt($(id).value, 10) || 0, q = cropLock();
+    c[f] = v;
+    if (q && f === "w") c.h = v / q;
+    if (q && f === "h") c.w = v * q;
+    cropUi.draft = cropFit(c);
+    cropPaint();
+  });
+}
+
+// Where the whole picture sits in the player while editing: below the toolbar, with room around it for the handles.
+function cropLayout() {
+  const p = state.probe, wrap = $("player-wrap"), W = wrap.clientWidth, H = wrap.clientHeight;
+  const top = $("crop-bar").offsetHeight + 20, m = 16;
+  const aw = Math.max(40, W - 2 * m), ah = Math.max(40, H - top - m);
+  return { sc: Math.min(aw / p.width, ah / p.height), cx: m + aw / 2, cy: top + ah / 2 };
+}
+// Then the frame and its shades.
+function cropPaint() {
+  if (!cropUi.editing) return;
+  const p = state.probe, L = cropLayout(), sc = L.sc;
+  cropUi.sc = sc;
+  const w = p.width * sc, h = p.height * sc, ov = $("crop-ov");
+  Object.assign(ov.style, { left: L.cx - w / 2 + "px", top: L.cy - h / 2 + "px", width: w + "px", height: h + "px" });
+  cropRefresh();
+  const c = cropUi.draft, x = c.x * sc, y = c.y * sc, cw = c.w * sc, ch = c.h * sc;
+  const fr = $("crop-frame");
+  Object.assign(fr.style, { left: x + "px", top: y + "px", width: cw + "px", height: ch + "px" });
+  const sh = (id, l, t, ww, hh) => Object.assign($(id).style, { left: l + "px", top: t + "px", width: Math.max(0, ww) + "px", height: Math.max(0, hh) + "px" });
+  sh("cs-t", 0, 0, w, y); sh("cs-b", 0, y + ch, w, h - y - ch); sh("cs-l", 0, y, x, ch); sh("cs-r", x + cw, y, w - x - cw, ch);
+  $("crop-dim").textContent = `${c.w} × ${c.h}`;
+  for (const [id, v] of [["crop-w", c.w], ["crop-h", c.h], ["crop-x", c.x], ["crop-y", c.y]]) if (document.activeElement !== $(id)) $(id).value = v;
+  for (const b of document.querySelectorAll("#crop-ratios button")) b.classList.toggle("active", b.dataset.r === cropUi.ratio);
+  if (!fr.querySelector(".ch")) {
+    for (const [n, px, py] of [["nw", 0, 0], ["n", .5, 0], ["ne", 1, 0], ["e", 1, .5], ["se", 1, 1], ["s", .5, 1], ["sw", 0, 1], ["w", 0, .5]]) {
+      const d = document.createElement("i");
+      d.className = "ch" + (n === "n" || n === "s" ? " eh" : n === "e" || n === "w" ? " ev" : "");
+      d.dataset.h = n;
+      d.style.left = px * 100 + "%"; d.style.top = py * 100 + "%";
+      d.style.cursor = { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" }[n] + "-resize";
+      fr.appendChild(d);
+    }
+  }
+}
+new ResizeObserver(() => { cropPaint(); cropRefresh(); }).observe($("player-wrap"));
+document.addEventListener("fullscreenchange", () => setTimeout(() => { cropPaint(); cropRefresh(); }, 50));
+
+$("crop-ov").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !$("crop-frame").contains(e.target)) return;
+  cropUi.drag = { h: e.target.dataset.h || "move", sx: e.clientX, sy: e.clientY, c: { ...cropUi.draft } };
+  $("crop-ov").setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+$("crop-ov").addEventListener("pointermove", (e) => {
+  const d = cropUi.drag;
+  if (!d) return;
+  const p = state.probe, PW = p.width, PH = p.height, o = d.c, h = d.h, q = cropLock();
+  const dx = (e.clientX - d.sx) / cropUi.sc, dy = (e.clientY - d.sy) / cropUi.sc;
+  if (h === "move") {
+    cropUi.draft = cropFit({ ...o, x: clamp(o.x + dx, 0, PW - o.w), y: clamp(o.y + dy, 0, PH - o.h) });
+    return cropPaint();
+  }
+  let l = o.x, t = o.y, r = o.x + o.w, b = o.y + o.h;
+  if (h.includes("w")) l = clamp(o.x + dx, 0, r - CROP_MIN);
+  if (h.includes("e")) r = clamp(r + dx, l + CROP_MIN, PW);
+  if (h.includes("n")) t = clamp(o.y + dy, 0, b - CROP_MIN);
+  if (h.includes("s")) b = clamp(b + dy, t + CROP_MIN, PH);
+  if (q) {
+    const w = r - l, hh = b - t;
+    if (h.length === 2) { // corner: the opposite corner stays, the width leads
+      const ax = h.includes("w") ? o.x + o.w : o.x, ay = h.includes("n") ? o.y + o.h : o.y;
+      const maxW = h.includes("w") ? ax : PW - ax, maxH = h.includes("n") ? ay : PH - ay;
+      const nw = Math.min(w, maxW, maxH * q), nh = nw / q;
+      l = h.includes("w") ? ax - nw : ax; r = l + nw; t = h.includes("n") ? ay - nh : ay; b = t + nh;
+    } else if (h === "e" || h === "w") { // side: the height follows around the middle
+      const cy = o.y + o.h / 2, m = Math.min(cy, PH - cy) * 2;
+      let nw = w; if (w / q > m) nw = m * q;
+      if (h === "e") r = l + nw; else l = r - nw;
+      t = cy - nw / q / 2; b = cy + nw / q / 2;
+    } else {
+      const cx = o.x + o.w / 2, m = Math.min(cx, PW - cx) * 2;
+      let nh = hh; if (hh * q > m) nh = m / q;
+      if (h === "s") b = t + nh; else t = b - nh;
+      l = cx - nh * q / 2; r = cx + nh * q / 2;
+    }
+  }
+  cropUi.draft = cropFit({ x: l, y: t, w: r - l, h: b - t });
+  cropPaint();
+});
+for (const ev of ["pointerup", "pointercancel"]) $("crop-ov").addEventListener(ev, () => { cropUi.drag = null; });
 $("exact").addEventListener("change", () => setTimeout(paintSteps, 0));
 paintSteps();
 
@@ -1165,6 +1361,7 @@ function jobFrom(c) {
     master_db: masterDb() === 0 || c.mute || !c.probe.has_audio ? 0 : masterDb(),
     tracks: validTracks(c.tracks, c.probe),
     levels: validLevels(c.levels, c.probe),
+    crop: validCrop(c.crop, c.probe) ? [c.crop.x, c.crop.y, c.crop.w, c.crop.h] : null,
     parts: (c.joins || []).map(clipById).filter(Boolean).map((x) => {
       const live = x === state.clips[state.cur]; // the clip on screen has newer cuts than its saved copy
       const s = live ? state : x;
@@ -1534,7 +1731,7 @@ async function recycleOriginal(c, out) {
   try {
     const status = c.status, result = c.result;
     const p = await invoke("probe", { path: out.path });
-    const nc = { ...c, path: out.path, probe: p, tracks: [0], levels: [], cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
+    const nc = { ...c, path: out.path, probe: p, tracks: [0], levels: [], crop: null, cuts: [{ a: 0, b: p.duration }], active: 0, undo: [], outName: null, status, result, sig: null, thumb: null, t: 0 };
     state.clips[i] = nc;
     if (runClip === c) runClip = nc;
     if (isCur) applyClip(nc);
@@ -2112,8 +2309,9 @@ document.addEventListener("keydown", (e) => {
     case "Tab": e.preventDefault(); setActive(state.active + (e.shiftKey ? -1 : 1), true); break;
     case "z": case "Z": if (e.ctrlKey) { e.preventDefault(); undo(); } break;
     case "F2": e.preventDefault(); $("out-name").focus(); $("out-name").select(); break;
-    case "Enter": if (e.ctrlKey) doExport(); break;
-    case "Escape": if (state.exporting) invoke("cancel"); break;
+    case "Enter": if (e.ctrlKey) doExport(); else if (cropUi.editing) { e.preventDefault(); cropEnd(true); } break;
+    case "c": case "C": if (!e.ctrlKey && !e.altKey && !e.metaKey) toggleCrop(); break;
+    case "Escape": if (cropUi.editing) cropEnd(false); else if (state.exporting) invoke("cancel"); break;
   }
 });
 
@@ -2150,7 +2348,7 @@ function sessionSnapshot() {
     if (e.kind === "clip") {
       const c = state.clips.find((x) => x.id === e.key);
       if (!c) continue;
-      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, tracks: c.tracks, levels: c.levels, t: c.t || 0 });
+      tabs.push({ kind: "clip", path: c.path, cuts: c.cuts, active: c.active, outName: c.outName, targetMb: c.targetMb, exact: c.exact, mute: c.mute, normalize: c.normalize, tracks: c.tracks, levels: c.levels, crop: c.crop || null, t: c.t || 0 });
     } else if (e.ref?.path) tabs.push({ kind: e.kind, path: e.ref.path });
   }
   return { tabs, active };
@@ -2186,6 +2384,7 @@ async function restoreSession() {
         for (const k of ["targetMb", "exact", "mute", "normalize"]) if (t[k] !== undefined) c[k] = t[k];
         c.tracks = validTracks(t.tracks, c.probe);
         c.levels = validLevels(t.levels, c.probe);
+        c.crop = validCrop(t.crop, c.probe);
         c.t = clamp(+t.t || 0, 0, d);
       }
     }
