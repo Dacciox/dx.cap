@@ -901,13 +901,15 @@ video.addEventListener("pause", () => { $("play-btn").classList.remove("on"); if
 window.addEventListener("resize", renderTimeline);
 
 // Smooth playhead while playing.
-(function tick() {
-  if (!video.paused) {
-    playbackGuard();
-    renderTimeline();
-  }
+let ticking = false;
+function tick() {
+  ticking = !video.paused;
+  if (!ticking) return;
+  playbackGuard();
+  renderTimeline();
   requestAnimationFrame(tick);
-})();
+}
+video.addEventListener("play", () => { if (!ticking) tick(); });
 
 function togglePlay() {
   if (!state.probe) return;
@@ -3706,7 +3708,7 @@ function loadEnvelope() {
 }
 {
   const fill = $("vol-meter").firstElementChild;
-  let shown = -60;
+  let shown = -60, running = false;
   const loop = () => {
     let db = -60;
     if (env.data && !video.paused && !video.muted) {
@@ -3715,10 +3717,11 @@ function loadEnvelope() {
     }
     const was = shown;
     shown = db > shown ? db : Math.max(db, shown - 1.2); // quick attack, slow fall
-    if (shown <= -60 && was <= -60) { requestAnimationFrame(loop); return; } // silent and idle: leave the DOM alone
+    running = !video.paused || shown > -60;
+    if (running) requestAnimationFrame(loop);
+    if (shown <= -60 && was <= -60) return; // silent: leave the DOM alone
     fill.style.setProperty("--mh", `${fill.parentElement.clientHeight}px`);
     fill.style.height = `${((shown + 60) / 60) * 100}%`;
-    requestAnimationFrame(loop);
   };
-  loop();
+  video.addEventListener("play", () => { if (!running) loop(); });
 }
