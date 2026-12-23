@@ -128,6 +128,7 @@ async function pickFile() {
 let clipSeq = 0;
 // Open files as tabs (videos into the clip editor, images into the screenshot editor); the first one is shown.
 async function openMany(paths) {
+  endSkim();
   markOpened(paths);
   const songs = paths.filter((p) => AUDIO_RE.test(p));
   if (songs.length) invoke("open_viewer", { paths: songs });
@@ -2270,6 +2271,7 @@ async function chooseLibFolder() {
   saveRoots();
   localStorage.removeItem("libSub");
   $("lib-search").value = "";
+  $("lib-search").onblur(); // empty again: fold the box away
   lib.all = []; // a new set of folders: show "Loading…" instead of morphing the old grid
   refreshLibrary();
 }
@@ -2473,6 +2475,7 @@ function filterLibrary() {
   sortLibrary();
   $("lib-count").textContent = countLabel();
   const grid = $("lib-grid");
+  endSkim();
   grid.innerHTML = "";
   grid.scrollTop = 0;
   lib.rendered = 0;
@@ -2610,6 +2613,7 @@ let hoverClip = null;
 
 // Hover to preview: sliding the mouse across a video card scrubs through the clip (left edge = start, right edge = end).
 // One muted <video> is created on demand over the thumbnail and thrown away when the mouse leaves; clips the webview can't decode just keep their still.
+let endSkim = () => {}; // stops the running preview; also called when the cards are rebuilt (a removed card gets no mouseleave) or the file is about to change
 function attachSkim(c) {
   const th = c.querySelector(".th");
   const bar = document.createElement("div");
@@ -2617,43 +2621,58 @@ function attachSkim(c) {
   bar.innerHTML = "<b></b>";
   th.appendChild(bar);
   const dEl = th.querySelector(".d");
-  let v = null, frac = 0, timer = 0, dur = "";
+  let v = null, frac = 0, timer = 0, dur = "", unplayable = false;
   const stop = () => {
     clearTimeout(timer);
+    timer = 0;
+    if (!v) return;
+    const old = v;
+    v = null;
+    if (c.classList.contains("skim")) dEl.textContent = dur || fmtShort(old.duration);
     c.classList.remove("skim");
-    if (v) { v.removeAttribute("src"); v.load(); v.remove(); v = null; }
-    if (dEl && dur) dEl.textContent = dur;
+    old.removeAttribute("src");
+    old.load(); // lets go of the file and the decoder
+    old.remove();
   };
-  const fracOf = (ev) => { const r = th.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); };
   const show = () => {
-    if (!v || !v.duration || !isFinite(v.duration)) return;
-    const t = Math.min(v.duration - 0.05, frac * v.duration);
-    if (!v.seeking) v.currentTime = Math.max(0, t);
-    bar.firstChild.style.width = frac * 100 + "%";
-    if (dEl) dEl.textContent = fmtShort(frac * v.duration) + " / " + fmtShort(v.duration);
+    if (!v || !c.classList.contains("skim")) return;
+    const t = Math.max(0, Math.min(v.duration - 0.05, frac * v.duration));
+    // One seek at a time; "seeked" catches up with the mouse. No seek when already there, or it would never stop.
+    if (!v.seeking && Math.abs(v.currentTime - t) > 0.02) v.currentTime = t;
+    dEl.textContent = fmtShort(frac * v.duration) + " / " + fmtShort(v.duration);
+  };
+  const start = () => {
+    timer = 0;
+    if (!c.matches(":hover")) return;
+    endSkim();
+    endSkim = stop;
+    dur = dEl.textContent;
+    const nv = v = document.createElement("video");
+    const fail = () => { if (v === nv) { unplayable = true; stop(); } };
+    nv.className = "pv-v";
+    nv.muted = true;
+    nv.preload = "auto";
+    nv.addEventListener("loadeddata", () => {
+      if (v !== nv) return;
+      if (!nv.videoWidth || !isFinite(nv.duration)) return fail(); // only the sound can be decoded: keep the still
+      c.classList.add("skim");
+      show();
+    });
+    nv.addEventListener("seeked", () => { if (v === nv) show(); });
+    nv.addEventListener("error", fail);
+    nv.src = convertFileSrc(c.dataset.path);
+    th.insertBefore(nv, dEl);
   };
   th.addEventListener("mousemove", (ev) => {
-    frac = fracOf(ev);
+    const r = th.getBoundingClientRect();
+    frac = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
     bar.firstChild.style.width = frac * 100 + "%";
-    if (!v && !timer) {
-      timer = setTimeout(() => { // a short pause first, so sweeping past cards doesn't load them all
-        timer = 0;
-        if (!c.matches(":hover")) return;
-        dur = dEl ? dEl.textContent : "";
-        v = document.createElement("video");
-        v.className = "pv-v";
-        v.muted = true;
-        v.preload = "auto";
-        v.addEventListener("loadeddata", () => { if (!v) return; c.classList.add("skim"); v.classList.add("ok"); show(); });
-        v.addEventListener("seeked", () => { if (v && v.classList.contains("ok") && !v.seeking) show(); });
-        v.addEventListener("error", stop);
-        v.src = convertFileSrc(c.dataset.path);
-        th.insertBefore(v, th.querySelector(".d"));
-      }, 120);
-    } else show();
+    if (v) show();
+    else if (!timer && !unplayable && !ev.buttons) timer = setTimeout(start, 120); // a short pause first, so sweeping past cards doesn't load them all
   });
   c.addEventListener("mouseleave", stop);
 }
+window.addEventListener("blur", () => endSkim());
 
 // ---- selecting and deleting clips in the library
 let lastSel = null;
@@ -2814,6 +2833,7 @@ async function animateRemoval(paths) {
 async function deleteSelected() {
   const paths = [...lib.sel].filter((p) => lib.all.some((x) => x.path === p));
   if (!paths.length) return;
+  endSkim();
   const failed = [];
   const done = [];
   for (const p of paths) {
@@ -2832,7 +2852,9 @@ async function deleteSelected() {
   const count = $("lib-count");
   const base = countLabel();
   count.textContent = failed.length ? `${failed.length} couldn't be deleted · ${failed[0]}` : `${n} moved to the Recycle Bin`;
-  setTimeout(() => { count.textContent = base; }, failed.length ? 6000 : 2500);
+  count.title = failed.join("\n");
+  count.classList.toggle("fail", !!failed.length); // shown even where a narrow window hides the count
+  setTimeout(() => { count.textContent = base; count.title = ""; count.classList.remove("fail"); }, failed.length ? 6000 : 2500);
   if (!lib.shown.length) filterLibrary();
 }
 document.addEventListener("keydown", (e) => {
@@ -2896,6 +2918,7 @@ function renameClip(card) {
     const name = input.value.trim();
     nm.textContent = entry.name;
     if (!commit || !name || name === stemOf(path)) return;
+    endSkim();
     try {
       const np = await invoke("rename_file", { path, name });
       entry.path = np;
@@ -3022,16 +3045,17 @@ setInterval(() => { if (libVisible() && document.hasFocus()) refreshLibrary(); }
 window.addEventListener("focus", () => { if (libVisible()) refreshLibrary(); });
 $("lib-search").oninput = filterLibrary;
 {
-  // Search lives behind a magnifier: click it (or press Ctrl+F) to open the box; it folds away again when left empty.
+  // Search lives behind a magnifier: click it (or press Ctrl+F, or tab to it) to open the box; it folds away again when left empty.
   const tools = document.querySelector("#lib-head .lh-tools"), inp = $("lib-search");
-  const open = () => { tools.classList.add("srch"); inp.focus(); inp.select(); };
-  $("srch-ic").onclick = () => (tools.classList.contains("srch") && !inp.value ? inp.blur() : open());
+  const open = () => { inp.focus(); inp.select(); };
+  $("srch-ic").onmousedown = (e) => e.preventDefault(); // keeps the focus in the box, so a second click can close it
+  $("srch-ic").onclick = () => (document.activeElement === inp && !inp.value ? inp.blur() : open());
+  inp.onfocus = () => tools.classList.add("srch");
   inp.onblur = () => { if (!inp.value) tools.classList.remove("srch"); };
-  inp.onkeydown = (e) => { if (e.key === "Escape") { inp.value = ""; filterLibrary(); inp.blur(); tools.classList.remove("srch"); } };
+  inp.onkeydown = (e) => { if (e.key === "Escape") { inp.value = ""; filterLibrary(); inp.blur(); } };
   document.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && libVisible() && !inp.hidden) { e.preventDefault(); open(); }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && libVisible() && !overlayOpen() && $("confirm").hidden) { e.preventDefault(); open(); }
   });
-  new MutationObserver(() => { if (inp.value) tools.classList.add("srch"); }).observe(inp, { attributes: true });
 }
 $("lib-kind").onclick = (e) => {
   const k = e.target.dataset?.k;
