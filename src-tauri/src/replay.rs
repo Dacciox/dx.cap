@@ -222,6 +222,7 @@ pub fn apply(app: &AppHandle, cfg: Config) {
     if !cfg.enabled {
         set_status(app, "off", "", 0, "");
     }
+    crate::refresh_tray(app); // "Save last ..." follows the length, also when the status itself didn't change
 }
 
 /// Listen for the save hotkey with a low-level keyboard hook rather than RegisterHotKey.
@@ -379,7 +380,7 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
     c.args(["-f", "segment", "-segment_time", &SEG_SECS.to_string(), "-segment_format", "mpegts", "-reset_timestamps", "0"]);
     // Without this the segment being written stays at 0 bytes until it closes, so a save would miss the last <=2 s.
     c.args(["-segment_format_options", "flush_packets=1"]);
-    c.arg(dir.join("seg_%05d.ts"));
+    c.arg(dir.join("seg_%09d.ts")); // wide enough that names keep sorting by age, however long it records
     // FFmpeg's complaints go to a small file so a failed start can say why (see ffmpeg_error).
     let err = std::fs::File::create(ffmpeg_log()).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     c.stdout(Stdio::null()).stderr(err);
@@ -663,10 +664,13 @@ fn open_capture(src: &Source) -> Result<Cap, String> {
         }
         Source::Mic(id) => {
             let en = DeviceEnumerator::new().map_err(|e| e.to_string())?;
-            // A microphone that was unplugged falls back to the Windows default one.
-            let dev = if id.is_empty() { en.get_default_device(Direction::Capture) } else { en.get_device(id).or_else(|_| en.get_default_device(Direction::Capture)) }
-                .map_err(|e| e.to_string())?;
-            dev.get_iaudioclient().map_err(|e| e.to_string())?
+            // A microphone that was unplugged falls back to the Windows default one. (Windows still hands out
+            // the unplugged device; it only fails when it is opened.)
+            let chosen = if id.is_empty() { None } else { en.get_device(id).ok().and_then(|d| d.get_iaudioclient().ok()) };
+            match chosen {
+                Some(c) => c,
+                None => en.get_default_device(Direction::Capture).and_then(|d| d.get_iaudioclient()).map_err(|e| e.to_string())?,
+            }
         }
     };
     let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
@@ -677,6 +681,21 @@ fn open_capture(src: &Source) -> Result<Cap, String> {
     Ok(Cap { client, event, capture })
 }
 
+/// Id of the device `open_capture` would use for this source right now (None = there is none, or it is an app).
+#[cfg(windows)]
+fn device_now(src: &Source) -> Option<String> {
+    use wasapi::{DeviceEnumerator, DeviceState, Direction};
+    let en = DeviceEnumerator::new().ok()?;
+    match src {
+        Source::Game(_) => None,
+        Source::Desktop => en.get_default_device(Direction::Render).ok()?.get_id().ok(),
+        Source::Mic(id) => {
+            let plugged = !id.is_empty() && en.get_device(id).and_then(|d| d.get_state()).map(|s| matches!(s, DeviceState::Active)).unwrap_or(false);
+            if plugged { Some(id.clone()) } else { en.get_default_device(Direction::Capture).ok()?.get_id().ok() }
+        }
+    }
+}
+
 #[cfg(windows)]
 fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Instant) -> Result<(), String> {
     use std::collections::VecDeque;
@@ -685,8 +704,22 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
     let follow = matches!(src, Source::Game(None));
     // For a focus-following track: the process being tapped now (None = nothing to tap, silence).
     let mut cur_pid: Option<u32> = None;
-    let mut cap: Option<Cap> = if follow { None } else { Some(open_capture(src)?) };
-    let mut last_check = Instant::now() - Duration::from_secs(1);
+    // Speakers and microphones can be switched or unplugged while recording: the track then moves to the
+    // device Windows uses now (silence until there is one).
+    let device = matches!(src, Source::Desktop | Source::Mic(_));
+    let mut cur_dev = if device { device_now(src) } else { None };
+    let mut told = false; // a device that keeps failing is logged once
+    let mut cap: Option<Cap> = match open_capture(src) {
+        _ if follow => None,
+        Ok(c) => Some(c),
+        Err(e) if device => {
+            log(&format!("replay audio: cannot open {src:?} yet: {e}"));
+            told = true;
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let mut last_check = Instant::now();
 
     // Time zero is when the tracks were released together, so a slow device start (the game's process
     // loopback can take a moment) is filled with silence below instead of shifting the sound.
@@ -711,14 +744,54 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
                 }
             }
         }
+        if device && last_check.elapsed() >= Duration::from_secs(1) {
+            last_check = Instant::now();
+            let now = device_now(src);
+            if cap.is_none() || now != cur_dev {
+                if let Some(c) = cap.take() {
+                    let _ = c.client.stop_stream();
+                }
+                cur_dev = now;
+                match open_capture(src) {
+                    Ok(c) => {
+                        log(&format!("replay audio: {src:?} continues on another device"));
+                        cap = Some(c);
+                        told = false;
+                    }
+                    Err(e) => {
+                        if !told {
+                            log(&format!("replay audio: {src:?} has no usable device: {e}"));
+                        }
+                        told = true;
+                    }
+                }
+            }
+        }
+        let mut lost = false;
         match &cap {
             Some(c) => {
                 let _ = c.event.wait_for_event(50);
-                if c.capture.get_next_packet_size().ok().flatten().unwrap_or(0) > 0 {
-                    let _ = c.capture.read_from_device_to_deque(&mut queue);
+                // Everything that is waiting, not just one packet: after a hiccup several have piled up.
+                loop {
+                    match c.capture.get_next_packet_size() {
+                        Ok(Some(n)) if n > 0 => {
+                            if c.capture.read_from_device_to_deque(&mut queue).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(_) => break,
+                        Err(_) => {
+                            lost = true;
+                            break;
+                        }
+                    }
                 }
             }
             None => std::thread::sleep(Duration::from_millis(20)),
+        }
+        if lost && (device || follow) {
+            cap = None; // unplugged, or its format was changed: opened again at the next check
+            cur_pid = None;
         }
         if !queue.is_empty() {
             let bytes: Vec<u8> = queue.drain(..).collect();
@@ -931,7 +1004,8 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         let folder = if cfg.folder.is_empty() { default_folder() } else { PathBuf::from(&cfg.folder) };
         std::fs::create_dir_all(&folder).map_err(|e| format!("Can't write to {}: {e}", folder.display()))?;
         let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
-        let who = if prev.target.is_empty() { "Desktop".to_string() } else { sanitize(&prev.target) };
+        // Window titles can be very long; a file name can't.
+        let who = if prev.target.is_empty() { "Desktop".to_string() } else { sanitize(&prev.target).chars().take(80).collect::<String>().trim().to_string() };
         let out = folder.join(format!("Replay {who} {stamp}.mp4"));
 
         let newest = segs.last().and_then(|p| std::fs::metadata(p).ok());
@@ -1056,8 +1130,25 @@ pub fn toast_message(app: &AppHandle, title: &str, sub: &str, path: Option<&str>
 }
 
 fn show_toast(app: &AppHandle, q: String) {
+    let app = app.clone();
+    std::thread::spawn(move || toast_window(&app, q));
+}
+
+/// Builds the toast and closes it after a few seconds. Runs on its own thread because it waits.
+fn toast_window(app: &AppHandle, q: String) {
+    static CURRENT: Mutex<u64> = Mutex::new(0); // number of the toast on screen
+    let mut current = CURRENT.lock().unwrap();
+    *current += 1;
+    let mine = *current;
     if let Some(old) = app.get_webview_window("toast") {
-        let _ = old.close();
+        let _ = old.destroy();
+        // The name is only free again once the old window is really gone.
+        for _ in 0..50 {
+            if app.get_webview_window("toast").is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     let (w, h) = (264.0, 62.0);
     let mut x = 40.0;
@@ -1080,14 +1171,16 @@ fn show_toast(app: &AppHandle, q: String) {
         .focused(false)
         .shadow(true)
         .build();
+    drop(current);
     if win.is_ok() {
-        let app = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(6));
+        std::thread::sleep(Duration::from_secs(6));
+        // A newer toast has its own six seconds.
+        let current = CURRENT.lock().unwrap();
+        if *current == mine {
             if let Some(w) = app.get_webview_window("toast") {
                 let _ = w.close();
             }
-        });
+        }
     }
 }
 
@@ -1517,22 +1610,26 @@ mod hook {
         let mut hit = false;
         {
             let mut binds = BINDS.lock().ok()?;
+            let is = |b: &Bind| match b.combo.3 {
+                Key::Scan(sc, e) => kb.scanCode == sc && ext == e,
+                Key::Vk(vk) => kb.vkCode == vk,
+            };
+            // Letting go of Ctrl or Shift before the key itself makes the key-up look like another combo
+            // (plain Print Screen): this press has already done its work.
+            let pressed = binds.iter().any(|b| b.down && is(b));
+            let picked = up && binds.iter().any(|b| is(b)) && PICKED_VK.swap(0, Ordering::SeqCst) == kb.vkCode;
             for b in binds.iter_mut() {
-                let is = match b.combo.3 {
-                    Key::Scan(sc, e) => kb.scanCode == sc && ext == e,
-                    Key::Vk(vk) => kb.vkCode == vk,
-                };
-                if !is {
+                if !is(b) {
                     continue;
                 }
-                if up && PICKED_VK.swap(0, Ordering::SeqCst) == kb.vkCode {
+                if picked {
                     hit = true;
                     b.down = false;
                 } else if up {
                     let was_down = std::mem::replace(&mut b.down, false);
                     if (b.combo.0, b.combo.1, b.combo.2) == (c, a, sh) {
                         hit = true;
-                        if !was_down {
+                        if !was_down && !pressed {
                             fire = Some(b.id);
                         }
                     } else if was_down {

@@ -628,7 +628,7 @@ const audio = (() => {
     else if (k === "n" || k === "N") next(1);
     else if (k === "p" || k === "P") $("aprev").click();
   }
-  function stop() { au.pause(); }
+  function stop() { gen++; au.pause(); } // also drops a list that is still being read
   return { openMany, drop, key, stop };
 })();
 

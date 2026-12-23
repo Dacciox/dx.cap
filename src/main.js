@@ -117,7 +117,6 @@ function libStartDir() {
 }
 
 async function pickFile() {
-  if (state.busy) return;
   const sel = await open({ multiple: true, defaultPath: libStartDir(), filters: [
     { name: "Videos and images", extensions: [...VIDEO_EXT, ...IMAGE_EXT] },
     { name: "Videos", extensions: VIDEO_EXT },
@@ -165,7 +164,6 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
   // Screenshots open in the image editor.
   if (IMAGE_RE.test(path)) return void window.shotEd.open(path, { show });
   if (TEXT_VIEW_RE.test(path)) return void window.textEd.open(path, { show });
-  if (state.busy) return;
   if (replace < 0) {
     const ex = state.clips.findIndex((c) => c.path === path);
     if (ex >= 0) return show && showEntry(entryOfClip(state.clips[ex]));
@@ -241,6 +239,7 @@ function switchTo(i) {
 // Show a clip in the editor.
 function applyClip(c) {
   const p = c.probe;
+  dropPreview();
   state.probe = p;
   state.cuts = c.cuts;
   state.active = c.active;
@@ -285,7 +284,7 @@ function applyClip(c) {
   state.loud = null;
   scheduleLoudness();
   renderClipList();
-  if (c.t) video.addEventListener("loadedmetadata", () => { video.currentTime = c.t; }, { once: true });
+  if (c.t) video.addEventListener("loadedmetadata", () => { if (state.probe === p) video.currentTime = c.t; }, { once: true });
   if (NATIVE.includes(p.vcodec)) {
     video.src = convertFileSrc(path);
     video.load();
@@ -294,6 +293,7 @@ function applyClip(c) {
     usePreview(false); // e.g. HEVC: the built-in player can't decode it, convert right away
   }
   if (!isDefaultTracks()) applyTrackPreview();
+  kickQueue();
 }
 
 // ------------------------------------------------------------ audio tracks
@@ -346,14 +346,15 @@ function levelsChanged() {
   levelTimer = setTimeout(() => {
     if (state.busy) return levelsChanged(); // wait for the running preview
     loadEnvelope();
+    updatePlan();
     scheduleLoudness();
     applyTrackPreview();
   }, 250);
 }
 function toggleTrack(i) {
-  if (state.busy || !state.probe) return;
+  if (!state.probe) return;
   const cur = new Set(state.tracks);
-  if (cur.has(i)) { if (cur.size === 1) return; cur.delete(i); } else cur.add(i);
+  if (cur.has(i)) { if (cur.size === 1) return renderTracks(); cur.delete(i); } else cur.add(i); // the last one stays ticked
   state.tracks = [...cur].sort((a, b) => a - b);
   renderTracks();
   loadEnvelope();
@@ -367,6 +368,7 @@ function applyTrackPreview() {
   if (!p || (p.audio_tracks?.length || 0) < 2) return;
   if (isDefaultTracks() && NATIVE.includes(p.vcodec)) {
     if (state.previewStage === 0) return; // already playing the original
+    dropPreview();
     const t = video.currentTime || 0, wasPlaying = !video.paused;
     state.previewStage = 0;
     $("preview-note").hidden = true;
@@ -383,8 +385,18 @@ function applyTrackPreview() {
 const NATIVE = ["h264", "vp8", "vp9", "av1"];
 
 let pendingPreview = null;
+let previewRun = 0, previewing = false; // the newest preview; an older one still converting is dropped
+let previewStop = null; // settles once the backend got the cancel, so that it can't hit the job started after it
+function dropPreview() {
+  if (!previewing) return;
+  previewing = false;
+  previewRun++;
+  previewStop = invoke("cancel").catch(() => {});
+  setBusy(false);
+}
 async function usePreview(remux) {
   const probe = state.probe;
+  dropPreview();
   if (state.exporting) {
     // FFmpeg is busy exporting; prepare the preview right after.
     pendingPreview = { probe, remux };
@@ -395,11 +407,14 @@ async function usePreview(remux) {
   state.previewStage = remux ? 1 : 2;
   $("preview-note").hidden = false;
   $("preview-note").textContent = remux ? "Preparing preview…" : "Converting preview…";
+  const my = ++previewRun;
+  previewing = true;
   setBusy(true);
   try {
     const tracks = state.tracks, wasPlaying = !video.paused;
+    await previewStop;
     const prev = await invoke("make_preview", { probe, remux, tracks, levels: state.levels });
-    if (state.probe !== probe || state.tracks !== tracks) return; // another file was opened, or other tracks picked, meanwhile
+    if (my !== previewRun || state.probe !== probe || state.tracks !== tracks) return; // another file was opened, or other tracks picked, meanwhile
     const t = video.currentTime || 0;
     video.src = convertFileSrc(prev);
     video.load();
@@ -408,10 +423,14 @@ async function usePreview(remux) {
     if (remux) $("preview-note").hidden = true; // full quality, nothing to mention
     else $("preview-note").textContent = "Converted preview · export uses the original";
   } catch (e) {
-    if (state.probe === probe) $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
+    if (my === previewRun && state.probe === probe) $("preview-note").textContent = "Preview unavailable · you can still set start/end on the timeline";
   } finally {
-    setBusy(false);
-    if ($("status").classList.contains("busy")) applyClipStatus();
+    if (my === previewRun) {
+      previewing = false;
+      setBusy(false);
+      if ($("status").classList.contains("busy")) applyClipStatus();
+      kickQueue();
+    }
   }
 }
 
@@ -1375,6 +1394,12 @@ async function doExport(queued) {
   if (queued) queued = hostOf(queued);
   if (!queued && (!state.probe || !planOk)) return;
   if (!queued) saveCurrent();
+  if (state.busy) { // a preview is being converted: export right after it
+    const c = queued || hostOf(state.clips[state.cur]);
+    if (!state.queue.includes(c)) state.queue.push(c);
+    renderClipList();
+    return;
+  }
   const single = true;
   video.pause();
   state.exporting = true;
@@ -1402,13 +1427,15 @@ async function doExport(queued) {
         ? { stage: `Starting ${c.name}…`, count: `${runInfo.done + 1} of ${runInfo.total}`, segs: runSegs(0) }
         : { stage: "Starting…", pct: 0, fill: 0 });
       try {
+        await previewStop;
         const j = jobFrom(c);
         const out = await invoke("export", { job: j, probe: c.probe });
         c.status = "done";
         c.result = { path: out.path, size: out.size_bytes };
-        let note = "";
+        // Rare, but it must not pass unnoticed: even the last attempt came out too big.
+        let note = j.target_mb && out.size_bytes > j.target_mb * 1e6 ? ` · over the ${Number(j.target_mb)} MB limit` : "";
         if (single && $("copy").checked) {
-          try { await invoke("copy_files_to_clipboard", { paths: [out.path] }); note = " · copied"; } catch (e) { note = " · couldn't copy"; }
+          try { await invoke("copy_files_to_clipboard", { paths: [out.path] }); note += " · copied"; } catch (e) { note += " · couldn't copy"; }
         }
         if ($("delorig").checked && out.size_bytes > 0 && out.path !== c.path) note += await recycleOriginal(c, out);
         c.outName = null;
@@ -1450,6 +1477,7 @@ async function doExport(queued) {
 }
 // Starts the next queued tab's export (queued tabs that were closed or already exported are skipped).
 function runNextQueued() {
+  if (state.exporting || state.busy) return; // goes on when that is done
   while (state.queue.length) {
     const c = hostOf(state.queue.shift());
     if (!state.clips.includes(c) || c.status === "running" || c.status === "done") continue;
@@ -1459,6 +1487,10 @@ function runNextQueued() {
   }
   renderClipList();
   renderExportBtn();
+}
+
+function kickQueue() {
+  if (state.queue.length) runNextQueued();
 }
 
 // Move the original to the Recycle Bin; the clip then points at the exported file.
@@ -1796,7 +1828,7 @@ function renderTabs() {
       ev.preventDefault();
       if (c) {
         showCtx(ev.clientX, ev.clientY, [
-          { label: "Export", off: state.exporting, run: () => { showEntry(e); doExport(); } },
+          { label: "Export", off: state.exporting, run: () => { showEntry(e); doExport(c); } },
           { label: "Export it again", off: c.status !== "done", run: () => { c.status = "ready"; renderTabs(); renderExportBtn(); } },
           "sep",
           { label: "Show in folder", run: () => revealItemInDir(c.path) },
@@ -1983,6 +2015,7 @@ function removeClip(i) {
   state.order.splice(pos, 1);
   state.clips.splice(i, 1);
   if (i === state.cur) {
+    dropPreview();
     video.pause();
     video.removeAttribute("src"); // let go of the file
     video.load();
@@ -2746,6 +2779,29 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// A file that is open in a tab got a new name: the tab follows it.
+function pathRenamed(old, np) {
+  for (const c of state.clips) {
+    if (c.result?.path === old) c.result.path = np;
+    if (c.path !== old) continue;
+    c.path = c.probe.path = np;
+    if (state.probe !== c.probe) continue;
+    $("file-name").textContent = fileName(np);
+    $("file-name").title = np;
+    syncNameInput();
+    updatePlan();
+    if (state.previewStage === 0 && video.getAttribute("src")) { // was playing the file under its old name
+      const t = video.currentTime || 0;
+      video.src = convertFileSrc(np);
+      video.load();
+      video.currentTime = t;
+    }
+  }
+  window.shotEd.renamed(old, np);
+  window.textEd.renamed(old, np);
+  renderClipList();
+}
+
 // Rename a clip in the library: the name turns into a text box on the card.
 function renameClip(card) {
   const path = card.dataset.path;
@@ -2772,6 +2828,12 @@ function renameClip(card) {
       entry.name = fileName(np);
       card.dataset.path = np;
       card.title = np;
+      const key = `${np}|${entry.mtime}`;
+      if (lib.thumbs.has(card.dataset.key)) lib.thumbs.set(key, lib.thumbs.get(card.dataset.key));
+      card.dataset.key = key;
+      if (lib.sel.delete(path)) lib.sel.add(np);
+      if (lastSel === path) lastSel = np;
+      pathRenamed(path, np);
       nm.textContent = entry.name;
     } catch (e) {
       nm.textContent = entry.name;
@@ -3403,12 +3465,17 @@ document.addEventListener("paste", (e) => {
 });
 
 function pumpDl() {
-  if (dl.jobs.some((j) => j.state === "run")) return;
+  if (dl.stopping || dl.jobs.some((j) => j.state === "run")) return; // a cancelled one first has to wind down
   const j = dl.jobs.find((x) => x.state === "wait");
   if (!j) return;
   j.state = "run"; j.phase = "prepare"; j.pct = -1;
-  invoke("dl_start", { id: j.id, url: j.url, folder: lib.root, audio: j.audio, height: j.height }).catch((err) => failDl(j.id, String(err)));
+  invoke("dl_start", { id: j.id, url: j.url, folder: lib.root, audio: j.audio, height: j.height }).catch((err) => { dlEnded(j.id); failDl(j.id, String(err)); });
   renderDl();
+}
+function dlEnded(id) {
+  if (dl.stopping !== id) return;
+  dl.stopping = null;
+  pumpDl();
 }
 function failDl(id, msg) {
   const j = dl.jobs.find((x) => x.id === id);
@@ -3423,8 +3490,9 @@ listen("dl-progress", ({ payload: p }) => {
   if (p.phase === "download" && p.part > 1 && p.pct >= 0) j.pct = p.pct; // video and audio come as two parts; each runs 0-100%
   renderDl();
 });
-listen("dl-error", ({ payload: p }) => { if (p.error !== "cancelled") failDl(p.id, p.error || "Download failed"); });
+listen("dl-error", ({ payload: p }) => { dlEnded(p.id); if (p.error !== "cancelled") failDl(p.id, p.error || "Download failed"); });
 listen("dl-done", async ({ payload: p }) => {
+  dlEnded(p.id);
   const j = dl.jobs.find((x) => x.id === p.id);
   if (!j) return;
   dl.jobs = dl.jobs.filter((x) => x !== j);
@@ -3484,7 +3552,7 @@ function renderDl() {
   g.querySelectorAll(".dlx").forEach((x) => x.onclick = () => {
     const id = x.closest(".clip").dataset.id;
     const j = dl.jobs.find((y) => y.id === id);
-    if (j?.state === "run") invoke("dl_cancel", { id });
+    if (j?.state === "run") { dl.stopping = id; invoke("dl_cancel", { id }); }
     dl.jobs = dl.jobs.filter((y) => y.id !== id);
     renderDl(); pumpDl();
   });

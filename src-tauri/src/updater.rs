@@ -101,6 +101,11 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// A path for use inside a single-quoted PowerShell string (a user folder can be called O'Brien).
+fn ps(p: &Path) -> String {
+    p.display().to_string().replace('\'', "''")
+}
+
 fn url_ok(u: &str) -> bool {
     DOWNLOAD_PREFIXES.iter().any(|p| u.starts_with(p)) && !u.contains('\'')
 }
@@ -163,7 +168,7 @@ pub async fn update_install(app: AppHandle, url: String, size: u64, sha256: Opti
         let r = powershell(&format!(
             "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
              Invoke-WebRequest -Uri '{url}' -OutFile '{}' -Headers @{{'User-Agent'='dxcap-updater'}}",
-            zip.display()
+            ps(&zip)
         ))
         .map_err(|e| format!("Download failed ({e})"));
         done.store(true, Ordering::Relaxed);
@@ -172,7 +177,7 @@ pub async fn update_install(app: AppHandle, url: String, size: u64, sha256: Opti
         progress(&app2, "installing", 1.0);
         // Check the download against the hash GitHub published for it, when there is one.
         if sha256.len() == 64 && sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-            let got = powershell(&format!("(Get-FileHash -Algorithm SHA256 -LiteralPath '{}').Hash", zip.display()))
+            let got = powershell(&format!("(Get-FileHash -Algorithm SHA256 -LiteralPath '{}').Hash", ps(&zip)))
                 .map_err(|e| format!("Could not verify the download ({e})"))?;
             if !got.trim().eq_ignore_ascii_case(&sha256) {
                 let _ = std::fs::remove_dir_all(&work2);
@@ -181,8 +186,8 @@ pub async fn update_install(app: AppHandle, url: String, size: u64, sha256: Opti
         }
         powershell(&format!(
             "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            zip.display(),
-            out.display()
+            ps(&zip),
+            ps(&out)
         ))
         .map_err(|e| format!("Could not unpack the update ({e})"))?;
         let new_exe = out.join("dxcap.exe");
@@ -207,9 +212,9 @@ pub async fn update_install(app: AppHandle, url: String, size: u64, sha256: Opti
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let p = exe.display().to_string().replace('\'', "''");
+        let (p, pid) = (ps(&exe), std::process::id());
         let _ = Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &format!("Start-Sleep -Seconds 2; Start-Process -FilePath '{p}'")])
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &format!("Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; Start-Process -FilePath '{p}'")])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }

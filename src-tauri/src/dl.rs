@@ -59,7 +59,7 @@ fn fetch_ytdlp() -> Result<(), String> {
     let script = format!(
         "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
          Invoke-WebRequest -Uri '{YTDLP_URL}' -OutFile '{}' -Headers @{{'User-Agent'='dxcap'}}",
-        tmp.display()
+        tmp.display().to_string().replace('\'', "''") // a user folder can be called O'Brien
     );
     let out = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
@@ -158,12 +158,24 @@ fn last_error(stderr: &str) -> String {
     l.trim().to_string()
 }
 
-/// Removes the partial files (`.part`, `.ytdl`, fragments) a stopped or failed download left in `folder`.
-fn clean_partials(folder: &str, since: std::time::SystemTime) {
+/// "title.f137.mp4": the picture or the sound alone, before yt-dlp merges the two.
+fn is_half(name: &str) -> bool {
+    let mut it = name.rsplit('.');
+    let id = it.nth(1).unwrap_or("");
+    it.next().is_some() && id.len() > 1 && id.starts_with('f') && id[1..].starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Removes what a stopped or failed download left in `folder`: the unfinished pieces of the files it announced
+/// (`dests`, names only). Other programs' unfinished downloads in the same folder are none of our business.
+fn clean_partials(folder: &str, since: std::time::SystemTime, dests: &[String]) {
     let Ok(rd) = std::fs::read_dir(folder) else { return };
     for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
-        let partial = name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".part-");
+        let name = e.file_name().to_string_lossy().into_owned();
+        let partial = dests.iter().any(|d| match name.strip_prefix(d.as_str()) {
+            Some("") => is_half(&name),
+            Some(rest) => rest.starts_with(".part") || rest.starts_with(".ytdl"),
+            None => false,
+        });
         let fresh = e.metadata().and_then(|m| m.modified()).map(|t| t >= since).unwrap_or(false);
         if partial && fresh {
             let _ = std::fs::remove_file(e.path());
@@ -189,15 +201,29 @@ fn num(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok()
 }
 
+/// yt-dlp.exe unpacks itself and runs as a second process, and it starts FFmpeg: ending only the first one
+/// would leave the download going, so on Windows the whole tree is ended.
+fn kill_tree(c: &Mutex<Child>) {
+    let mut c = c.lock().unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &c.id().to_string()]).creation_flags(CREATE_NO_WINDOW).output();
+    }
+    let _ = c.kill();
+}
+
 #[tauri::command]
-pub fn dl_cancel(id: String) {
+pub async fn dl_cancel(id: String) {
     cancelled().lock().unwrap().insert(id.clone());
-    if let Some(c) = running().lock().unwrap().get(&id) {
-        let _ = c.lock().unwrap().kill();
+    let child = running().lock().unwrap().get(&id).cloned();
+    if let Some(c) = child {
+        let _ = tauri::async_runtime::spawn_blocking(move || kill_tree(&c)).await;
     }
 }
 
-fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, height: u32) -> Result<String, String> {
+fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, height: u32, dests: &mut Vec<String>) -> Result<String, String> {
     if cancelled().lock().unwrap().remove(id) {
         return Err("cancelled".into());
     }
@@ -241,7 +267,7 @@ fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, hei
     running().lock().unwrap().insert(id.to_string(), child.clone());
     // Cancelled while yt-dlp was still being fetched/updated: stop right away instead of downloading it all.
     if cancelled().lock().unwrap().contains(id) {
-        let _ = child.lock().unwrap().kill();
+        kill_tree(&child);
     }
     let started = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
     let mut path = String::new();
@@ -267,8 +293,11 @@ fn run_once(app: &AppHandle, id: &str, url: &str, folder: &str, audio: bool, hei
         } else if line.starts_with("[Merger]") || line.starts_with("[ExtractAudio]") || line.starts_with("[VideoConvertor]") {
             phase = "finishing";
             let _ = app.emit("dl-progress", serde_json::json!({ "id": id, "phase": phase, "pct": 1.0 }));
-        } else if line.starts_with("[download] Destination:") {
+        } else if let Some(p) = line.strip_prefix("[download] Destination:") {
             files += 1;
+            if let Some(n) = p.trim().rsplit(['/', '\\']).next().filter(|n| !n.is_empty()) {
+                dests.push(n.to_string());
+            }
         }
     }
     let status = child.lock().unwrap().wait();
@@ -298,11 +327,12 @@ pub async fn dl_start(app: AppHandle, id: String, url: String, folder: String, a
     tauri::async_runtime::spawn_blocking(move || {
         let _ = app.emit("dl-progress", serde_json::json!({ "id": id, "phase": "prepare", "pct": -1.0 }));
         let started = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
-        let r = ensure_ytdlp().and_then(|_| match run_once(&app, &id, &url, &folder, audio, height) {
+        let mut dests = Vec::new();
+        let r = ensure_ytdlp().and_then(|_| match run_once(&app, &id, &url, &folder, audio, height, &mut dests) {
             // Sites change often; an out-of-date yt-dlp is the usual cause of a failure, so update once and retry.
             Err(e) if e != "cancelled" => {
                 update_ytdlp();
-                run_once(&app, &id, &url, &folder, audio, height)
+                run_once(&app, &id, &url, &folder, audio, height, &mut dests)
             }
             other => other,
         });
@@ -311,10 +341,35 @@ pub async fn dl_start(app: AppHandle, id: String, url: String, folder: String, a
                 let _ = app.emit("dl-done", serde_json::json!({ "id": id, "path": path }));
             }
             Err(e) => {
-                clean_partials(&folder, started);
+                clean_partials(&folder, started, &dests);
                 let _ = app.emit("dl-error", serde_json::json!({ "id": id, "error": e }));
             }
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_only_its_own_pieces() {
+        let dir = std::env::temp_dir().join(format!("dxcap-dl-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ours = ["a.f137.mp4", "a.f140.m4a.part", "a.f140.m4a.ytdl", "a.f140.m4a.part-Frag3"];
+        let others = ["movie.mkv.part", "a.mp4", "b.final.mp4"];
+        for n in ours.iter().chain(&others) {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        let dests: Vec<String> = ["a.f137.mp4", "a.f140.m4a", "a.mp4", "b.final.mp4"].map(String::from).to_vec();
+        clean_partials(dir.to_str().unwrap(), std::time::SystemTime::UNIX_EPOCH, &dests);
+        for n in ours {
+            assert!(!dir.join(n).exists(), "{n}");
+        }
+        for n in others {
+            assert!(dir.join(n).exists(), "{n}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

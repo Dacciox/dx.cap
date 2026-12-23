@@ -415,8 +415,18 @@ async fn read_image(path: String) -> Result<String, String> {
 
 /// Write the editor's PNG (base64, no prefix). Returns the path written.
 #[tauri::command]
-async fn save_image(path: String, data: String) -> Result<String, String> {
+async fn save_image(path: String, data: String, fresh: Option<bool>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // `fresh`: a new file, so one that already has the name is left alone ("name 2.png").
+        let mut path = path;
+        if fresh == Some(true) {
+            let stem = path.strip_suffix(".png").unwrap_or(&path).to_string();
+            let mut n = 2;
+            while std::path::Path::new(&path).exists() {
+                path = format!("{stem} {n}.png");
+                n += 1;
+            }
+        }
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| e.to_string())?;
         std::fs::write(&path, bytes).map_err(|e| format!("Can't write {path}: {e}"))?;
@@ -645,7 +655,10 @@ fn main() {
             }
         }
         tauri::RunEvent::Exit => {
-            app.state::<Runner>().cancel(); // an export's FFmpeg would otherwise keep running after the window is gone
+            // An export's FFmpeg would otherwise keep running after the window is gone.
+            if app.state::<Runner>().cancel() {
+                std::thread::sleep(std::time::Duration::from_millis(300)); // time for it to delete the half-written file
+            }
             record::stop(app);
             replay::stop(app)
         }

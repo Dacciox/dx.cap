@@ -660,13 +660,17 @@ fn fmt_mb(mb: f64) -> String {
 pub struct Runner {
     child: Arc<Mutex<Option<Child>>>,
     cancelled: Arc<AtomicBool>,
+    /// Held for a whole export or preview: they share the one child and cancel flag, so they take turns.
+    turn: Arc<Mutex<()>>,
 }
 
 impl Runner {
-    pub fn cancel(&self) {
+    /// Stops the running FFmpeg; true if there was one.
+    pub fn cancel(&self) -> bool {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Some(c) = self.child.lock().unwrap().as_mut() {
-            let _ = c.kill();
+        match self.child.lock().unwrap().as_mut() {
+            Some(c) => c.kill().is_ok(),
+            None => false,
         }
     }
 
@@ -817,18 +821,28 @@ pub fn snapshot(path: &str, t: f64) -> Result<PathBuf, String> {
         out = dir.join(format!("{stem}_snap_{stamp}_{n}.png"));
         n += 1;
     }
-    let r = command()
-        .args(["-y", "-v", "error", "-ss", &format!("{t:.3}"), "-i", path, "-map", "0:v:0", "-frames:v", "1", "-update", "1"])
-        .arg(&out)
-        .stdout(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
-    if !out.exists() || std::fs::metadata(&out).map(|m| m.len() == 0).unwrap_or(true) {
+    let mut err = String::new();
+    // At the very end there is no frame after `t` any more: the last one is a little earlier.
+    for back in [0.0, 0.1, 0.5] {
+        let r = command()
+            .args(["-y", "-v", "error", "-ss", &format!("{:.3}", (t - back).max(0.0)), "-i", path, "-map", "0:v:0", "-frames:v", "1", "-update", "1"])
+            .arg(&out)
+            .stdout(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("Could not run FFmpeg: {e}"))?;
+        if std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
+            return Ok(out);
+        }
         let _ = std::fs::remove_file(&out);
-        let err = String::from_utf8_lossy(&r.stderr);
-        return Err(err.lines().last().unwrap_or("No frame at this position").to_string());
+        err = String::from_utf8_lossy(&r.stderr).into_owned();
     }
-    Ok(out)
+    Err(err.lines().last().unwrap_or("No frame at this position").to_string())
+}
+
+/// H.264 in yuv420p needs even dimensions; an odd one loses its last pixel row or column.
+const CROP_EVEN: &str = "crop=trunc(iw/2)*2:trunc(ih/2)*2";
+fn is_odd(p: &Probe) -> bool {
+    p.width % 2 == 1 || p.height % 2 == 1
 }
 
 const LOUDNORM: &str = "loudnorm=I=-14:TP=-1.5:LRA=11";
@@ -1022,6 +1036,8 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
 }
 
 pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
+    let _turn = runner.turn.lock().unwrap_or_else(|e| e.into_inner());
+    runner.cancelled.store(false, Ordering::SeqCst);
     let copy_planned = plan(job, p).map(|pl| pl.mode == Mode::Copy).unwrap_or(false);
     let out = export_inner(runner, job, p, progress)?;
     // "Already fits" is judged from the average bitrate, but a lossless cut starts on the keyframe before the
@@ -1041,7 +1057,6 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
 }
 
 fn export_inner(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
-    runner.cancelled.store(false, Ordering::SeqCst);
     let pl = plan(job, p)?;
     let cuts = job.cuts(p);
     let srcs = job.srcs(p);
@@ -1088,7 +1103,11 @@ fn export_inner(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Re
         Mode::Reencode => {
             let (out, _) = output_path(input, "mp4", name);
             let post = job.post_a();
-            let (mut a, filtered) = source_args(&srcs, dims, audio, &[], post.as_deref());
+            let vf = if is_odd(p) { vec![s(CROP_EVEN)] } else { vec![] };
+            let (mut a, filtered) = source_args(&srcs, dims, audio, &vf, post.as_deref());
+            if !filtered && !vf.is_empty() {
+                a.extend([s("-vf"), vf.join(",")]);
+            }
             match gpu {
                 Some(g) => {
                     a.extend([s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
@@ -1118,6 +1137,8 @@ fn export_inner(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Re
             let mut vf = vec![];
             if (pl.width, pl.height) != (p.width, p.height) {
                 vf.push(format!("scale={}:{}:flags=lanczos", pl.width, pl.height));
+            } else if is_odd(p) {
+                vf.push(s(CROP_EVEN));
             }
             if pl.fps_capped {
                 vf.push(s("fps=30"));
@@ -1262,6 +1283,7 @@ pub fn audio_envelope(path: &str, tracks: &[usize], levels: &[f64]) -> Result<Ve
 /// files whose container the player chokes on. Otherwise re-encode to H.264,
 /// on the GPU when available.
 pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, tracks: &[usize], levels: &[f64], progress: Progress) -> Result<PathBuf, String> {
+    let _turn = runner.turn.lock().unwrap_or_else(|e| e.into_inner());
     runner.cancelled.store(false, Ordering::SeqCst);
     let kind = if remux { "remux" } else { "h264" };
     let mut tracks: Vec<usize> = tracks.iter().copied().filter(|t| *t < p.audio_tracks.len().max(1)).collect();
@@ -1292,11 +1314,11 @@ pub fn make_preview(runner: &Runner, p: &Probe, remux: bool, tracks: &[usize], l
     } else {
         match detect_gpu() {
             Some(g) => {
-                a.extend([s("-vf"), s("scale=-2:'min(1080,ih)'"), s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
+                a.extend([s("-vf"), s("scale=-2:'trunc(min(1080,ih)/2)*2'"), s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())]);
                 a.extend(g.quality_args());
             }
             None => a.extend([
-                s("-vf"), s("scale=-2:'min(720,ih)'"),
+                s("-vf"), s("scale=-2:'trunc(min(720,ih)/2)*2'"),
                 s("-c:v"), s("libx264"), s("-preset"), s("veryfast"), s("-crf"), s("22"), s("-pix_fmt"), s("yuv420p"),
             ]),
         }
@@ -1551,6 +1573,9 @@ mod tests {
         let png2 = snapshot(src.to_str().unwrap(), 4.5).unwrap();
         assert!(png2.to_string_lossy().ends_with("_snap_0m04.50s_2.png"));
 
+        // At the very end there is no frame left: the last one is taken
+        assert!(snapshot(src.to_str().unwrap(), p.duration).is_ok());
+
         // Copy + normalize: video copied, audio re-encoded at 48 kHz
         let mut j = job(1.0, 6.0, None);
         j.normalize = true;
@@ -1612,5 +1637,31 @@ mod tests {
         let renamed = rename(out.to_str().unwrap(), "renamed: clip").unwrap();
         assert!(renamed.ends_with("renamed clip.mp4"));
         assert!(rename(renamed.to_str().unwrap(), "joined lossless").is_err());
+    }
+
+    /// Odd dimensions (a cropped screen recording): re-encode, target, joined cuts and preview all work.
+    #[test]
+    #[ignore]
+    fn odd_dimensions() {
+        let dir = std::env::temp_dir().join("cliptrim-test-odd");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = Runner::default();
+        let mut log = |st: &str, f: f64| { let _ = (st, f); };
+        let odd = dir.join("odd.mkv");
+        assert!(Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=641x361:rate=30:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-crf", "5"])
+            .arg(&odd).status().unwrap().success());
+        let op = probe(odd.to_str().unwrap()).unwrap();
+        assert_eq!((op.width, op.height), (641, 361));
+        for (segs, target) in [(vec![(0.0, 5.0)], None), (vec![(0.0, 5.0)], Some(1.0)), (vec![(0.0, 2.0), (3.0, 5.0)], None), (vec![(0.0, 2.0), (3.0, 5.0)], Some(1.0))] {
+            let mut j = cuts(&segs, target);
+            j.exact = true;
+            let q = probe(export(&r, &j, &op, &mut log).unwrap().to_str().unwrap()).unwrap();
+            assert_eq!((q.width, q.height), (640, 360));
+        }
+        let pv = make_preview(&r, &op, false, &[], &[], &mut log).unwrap();
+        assert_eq!(probe(pv.to_str().unwrap()).unwrap().height, 360);
+        let _ = std::fs::remove_file(pv);
     }
 }
