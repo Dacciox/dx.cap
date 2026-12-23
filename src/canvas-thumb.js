@@ -67,7 +67,7 @@ window.canvasThumb = async (text, picture) => {
   // Everything in view, with some air; a lone small note isn't blown up to fill the card.
   const x0 = Math.min(...items.map((i) => i.x)), y0 = Math.min(...items.map((i) => i.y));
   const x1 = Math.max(...items.map((i) => i.x + i.w)), y1 = Math.max(...items.map((i) => i.y + i.h));
-  const w = Math.max(640, (x1 - x0) * 1.12), h = Math.max(360, (y1 - y0) * 1.12);
+  const w = Math.max(640, (x1 - x0) * 1.2), h = Math.max(360, (y1 - y0) * 1.25);
   const body = items.map((i) => (i.rot ? `<g transform="rotate(${i.rot} ${i.x + i.w / 2} ${i.y + i.h / 2})">${draw(i)}</g>` : draw(i))).join("");
   return `<svg viewBox="${(x0 + x1 - w) / 2} ${(y0 + y1 - h) / 2} ${w} ${h}" preserveAspectRatio="xMidYMid meet"><g fill="none" stroke="#7d7d83" stroke-width="3">${lines}</g>${body}</svg>`;
 };
