@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const SEG_SECS: u32 = 2;
@@ -499,6 +499,9 @@ const RESUME_WITHIN: Duration = Duration::from_secs(60);
 /// No new segment for this long: the picture has stopped, whatever FFmpeg is doing.
 const STALLED: Duration = Duration::from_secs(SEG_SECS as u64 * 4);
 
+/// The recorder's rounds are this far apart only when the PC was asleep.
+const SLEPT: Duration = Duration::from_secs(20);
+
 /// A recording whose capture broke off. Its session stays in place, so it can still be saved, and the next start continues it.
 struct Broken {
     hwnd: Option<isize>,
@@ -635,9 +638,17 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let mut ticks = 0u32;
         let mut ended_by_exit = false;
         let mut stalled = false;
+        let mut slept = false;
         let mut newest: (Option<PathBuf>, Instant) = (None, started);
+        let mut round = SystemTime::now(); // the wall clock: it goes on during sleep on every system
         loop {
             if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            // Back from sleep mode: the files now hold a jump over all that time, so start with an empty buffer.
+            let before = std::mem::replace(&mut round, SystemTime::now());
+            if round.duration_since(before).is_ok_and(|d| d >= SLEPT) {
+                slept = true;
                 break;
             }
             if let Ok(Some(_)) = child.try_wait() {
@@ -682,7 +693,11 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let _ = child.wait();
         join_audio(audio);
         let last = segments(&dir).pop();
-        if (ended_by_exit || stalled) && last.is_some() && !stop.load(Ordering::SeqCst) {
+        if slept {
+            log("replay: the PC was asleep, starting a new recording");
+            broken = None;
+            drop_session(false);
+        } else if (ended_by_exit || stalled) && last.is_some() && !stop.load(Ordering::SeqCst) {
             // The capture broke off: go on in the same folder. A start that recorded nothing doesn't extend the wait.
             let recorded = last.and_then(|p| seg_number(&p)).is_some_and(|k| k >= resume.1);
             let at = broken.take().filter(|_| !recorded).map(|b| b.at).unwrap_or_else(Instant::now);
@@ -783,7 +798,7 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
     while !stop.load(Ordering::SeqCst) {
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
         if want > written + 480 {
-            let n = (want - written) as usize;
+            let n = (want - written).min(48000) as usize;
             if out.write_all(&vec![0u8; n * 8]).is_err() {
                 return;
             }
@@ -958,7 +973,7 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
         // Only a real silence (no packets for 150 ms) is filled in; a packet that is merely late is not.
         if want > written + 7200 {
-            let n = (want - written - 1920) as usize;
+            let n = (want - written - 1920).min(48000) as usize; // at most 1 s at a time: after sleep mode hours can be missing
             out.write_all(&vec![0u8; n * 8]).map_err(|e| e.to_string())?;
             written += n as u64;
         }
@@ -1368,7 +1383,7 @@ mod win {
 
     const IGNORED_EXE: &[&str] = &[
         "explorer", "clip-trimmer", "dxcap", "applicationframehost", "searchhost", "startmenuexperiencehost", "shellexperiencehost",
-        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpv", "discord", "spotify", "obs64", "obs32", "taskmgr", "lockapp",
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpv", "discord", "spotify", "obs64", "obs32", "taskmgr", "lockapp", "logonui",
     ];
 
     pub fn alive(hwnd: isize) -> bool {
@@ -1441,7 +1456,7 @@ mod win {
             let mut cls = [0u16; 64];
             let n = GetClassNameW(hwnd, cls.as_mut_ptr(), 64);
             let class = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
-            if ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow"].contains(&class.as_str()) {
+            if ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "WindowsScreenSaverClass"].contains(&class.as_str()) {
                 return None;
             }
             let mut pid = 0u32;
@@ -1451,7 +1466,7 @@ mod win {
             }
             let exe = exe_of(pid).unwrap_or_default();
             let stem = exe.trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
-            if IGNORED_EXE.contains(&stem.to_lowercase().as_str()) {
+            if IGNORED_EXE.contains(&stem.to_lowercase().as_str()) || stem.to_lowercase().ends_with(".scr") {
                 return None;
             }
             let mut t = [0u16; 256];
