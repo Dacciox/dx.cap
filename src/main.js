@@ -3505,7 +3505,7 @@ renderTabs();
   const skip = new Set(["Control", "Alt", "Shift", "Meta"]);
   const send = (e) => {
     if (skip.has(e.key) || (e.isComposing && e.key !== "Dead" && e.key !== "Process") || (typeof cap !== "undefined" && cap.key) || rp.listening) return;
-    if (e.target.closest?.("input, textarea, select")) return;
+    if (e.target.closest?.("input, textarea, select") && !e.ctrlKey && !e.altKey && !/^(F\d+|PrintScreen)$/.test(e.key)) return; // plain typing
     const c = e.code || "";
     const name = c.startsWith("Key") ? c.slice(3) : c.startsWith("Digit") ? c.slice(5) : c;
     if (!name) return;
