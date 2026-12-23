@@ -83,6 +83,8 @@ const extOf = (p) => (p.match(/\.([^.\\/]+)$/)?.[1] || "").toUpperCase();
 const AUDIO_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff)$/i;
 // Text files open in the built-in text editor (one window per file).
 const TEXT_VIEW_RE = /\.(txt|md|log|srt|csv|json|ini|cfg|conf|ya?ml|toml|xml|nfo|bat|cmd|ps1|sh|py|js|css|html?)$/i;
+// Canvas files (.dxcanvas) open in the canvas editor (canvas-tabs.js).
+const CANVAS_RE = /\.dxcanvas$/i;
 const VIEW_RE = /\.(png|jpe?g|webp|bmp|gif|avif|mp4|mov|mkv|webm|avi|m4v|ts|mts|m2ts|flv|wmv|3gp)$/i;
 // When each file was last opened (for sorting by "Recently opened").
 let libOpened = {};
@@ -103,9 +105,11 @@ const openDefault = (paths) => {
     if (first) invoke("open_viewer", { paths: [first] });
   }
   paths.filter((p) => TEXT_VIEW_RE.test(p)).forEach((p) => invoke("open_viewer", { paths: [p] }));
-  paths.filter((p) => !AUDIO_RE.test(p) && !VIEW_RE.test(p) && !TEXT_VIEW_RE.test(p)).forEach((p) => invoke("open_path", { path: p }));
+  const canvases = paths.filter((p) => CANVAS_RE.test(p));
+  if (canvases.length) openMany(canvases);
+  paths.filter((p) => !AUDIO_RE.test(p) && !VIEW_RE.test(p) && !TEXT_VIEW_RE.test(p) && !CANVAS_RE.test(p)).forEach((p) => invoke("open_path", { path: p }));
 };
-const editable = (e) => e && (e.kind === "video" || e.kind === "image" || (e.kind === "doc" && TEXT_VIEW_RE.test(e.path)));
+const editable = (e) => e && (e.kind === "video" || e.kind === "image" || (e.kind === "doc" && (TEXT_VIEW_RE.test(e.path) || CANVAS_RE.test(e.path))));
 const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts", "mts", "m2ts", "flv", "wmv", "3gp"];
 
 // The file dialogs start in the library's folder (or the sub-folder picked in its filter).
@@ -135,6 +139,12 @@ async function openMany(paths) {
   let first = null;
   for (const p of paths) {
     let e;
+    if (CANVAS_RE.test(p)) { // canvas: a tab with the canvas editor
+      const t = await window.canvasEd.open(p, { show: false });
+      e = t && entryOfCanvas(t);
+      first ??= e;
+      continue;
+    }
     if (TEXT_VIEW_RE.test(p)) { // text: an editor tab (double-click in the library opens the standalone window instead)
       const t = await window.textEd.open(p, { show: false });
       e = t && entryOfText(t);
@@ -165,6 +175,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
   // Screenshots open in the image editor.
   if (IMAGE_RE.test(path)) return void window.shotEd.open(path, { show });
   if (TEXT_VIEW_RE.test(path)) return void window.textEd.open(path, { show });
+  if (CANVAS_RE.test(path)) return void window.canvasEd.open(path, { show });
   if (replace < 0) {
     const ex = state.clips.findIndex((c) => c.path === path);
     if (ex >= 0) return show && showEntry(entryOfClip(state.clips[ex]));
@@ -197,6 +208,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
   if (show) {
     window.shotEd.hide();
     window.textEd.hide();
+    window.canvasEd.hide();
     if (state.cur >= 0 && state.cur !== i) saveCurrent();
     state.cur = i;
     applyClip(clip);
@@ -1720,15 +1732,18 @@ document.addEventListener("fullscreenchange", () => {
 // ------------------------------------------------------------ tabs (clips and screenshots)
 const entryOfClip = (c) => state.order.find((e) => e.kind === "clip" && e.key === c.id);
 const entryOfShot = (t) => state.order.find((e) => e.kind === "shot" && e.ref === t);
+const entryOfCanvas = (t) => state.order.find((e) => e.kind === "canvas" && e.ref === t);
 const entryOfText = (t) => state.order.find((e) => e.kind === "text" && e.ref === t);
 const shotOpen = () => !!window.shotEd.active && !window.shotEd.hidden();
 const textOpen = () => !!window.textEd.active && !window.textEd.hidden();
-const overlayOpen = () => shotOpen() || textOpen(); // a full-window editor tab covers the clip editor and the library
+const canvasOpen = () => !!window.canvasEd.active && !window.canvasEd.hidden();
+const overlayOpen = () => shotOpen() || textOpen() || canvasOpen(); // a full-window editor tab covers the clip editor and the library
 
 // The tab on screen: a uid, or null while the library is shown.
 function activeUid() {
   if (shotOpen()) return window.shotEd.active.uid;
   if (textOpen()) return window.textEd.active.uid;
+  if (canvasOpen()) return window.canvasEd.active.uid;
   const c = state.clips[state.cur];
   return !app.classList.contains("empty") && c ? "c" + c.id : null;
 }
@@ -1738,6 +1753,7 @@ function showLibrary() {
   saveCurrent();
   window.shotEd.hide();
   window.textEd.hide();
+  window.canvasEd.hide();
   app.classList.add("empty");
   renderTabs();
   refreshLibrary();
@@ -1748,14 +1764,22 @@ function showEntry(e) {
   if (e.kind === "shot") {
     saveCurrent();
     window.textEd.hide();
+    window.canvasEd.hide();
     window.shotEd.activate(e.ref);
   } else if (e.kind === "text") {
     saveCurrent();
     window.shotEd.hide();
+    window.canvasEd.hide();
     window.textEd.activate(e.ref);
+  } else if (e.kind === "canvas") {
+    saveCurrent();
+    window.shotEd.hide();
+    window.textEd.hide();
+    window.canvasEd.activate(e.ref);
   } else {
     window.shotEd.hide();
     window.textEd.hide();
+    window.canvasEd.hide();
     const i = state.clips.findIndex((c) => c.id === e.key);
     if (i >= 0) switchTo(i);
   }
@@ -1788,10 +1812,12 @@ function clipTip(c) {
 }
 const IMG_ICON = '<svg class="ic" viewBox="0 0 16 16" width="12" height="12"><rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="6.5" r="1.2" fill="currentColor"/><path d="M2 12l4-3.5 3 2.5 2-1.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 
+const CANVAS_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="6" y="7" width="5.5" height="4" rx="1"/><circle cx="16" cy="15" r="2.5"/><path d="M11.5 9h2a2.5 2.5 0 012.5 2.5v1"/></svg>';
 const TXT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 15.5h6M9 8.5h2"/></svg>';
 const seenTabs = new Set();
 function renderTabs() {
   const act = activeUid();
+  if (canvasOpen() && act !== window.canvasEd.active.uid) window.canvasEd.hide(); // another editor came to the front
   $("tab-lib").classList.toggle("sel", act === null);
   const list = $("tab-list");
   list.innerHTML = "";
@@ -1800,8 +1826,13 @@ function renderTabs() {
     el.className = `tab${e.uid === act ? " sel" : ""}${seenTabs.has(e.uid) ? "" : " new"}`;
     seenTabs.add(e.uid);
     el.dataset.uid = e.uid;
-    let c = null, shot = null, tx = null;
-    if (e.kind === "text") {
+    let c = null, shot = null, tx = null, cv = null;
+    if (e.kind === "canvas") {
+      cv = e.ref;
+      el.title = cv.path + (cv.dirty ? "\nSaving…" : "");
+      el.innerHTML = `<div class="t txt">${CANVAS_ICON}</div><span class="nm">${escapeHtml(stemOf(cv.path))}</span>
+        <span class="dot ${cv.dirty ? "dirty" : "none"}"></span><button class="x" title="Close (a canvas saves itself as you work)">✕</button>`;
+    } else if (e.kind === "text") {
       tx = e.ref;
       el.title = tx.path + (tx.dirty ? "\nUnsaved changes (kept as a draft)" : "");
       el.innerHTML = `<div class="t txt">${TXT_ICON}</div><span class="nm">${escapeHtml(fileName(tx.path))}</span>
@@ -1848,7 +1879,7 @@ function renderTabs() {
         ]);
       } else {
         showCtx(ev.clientX, ev.clientY, [
-          { label: "Show in folder", run: () => revealItemInDir((shot || tx).path) },
+          { label: "Show in folder", run: () => revealItemInDir((shot || tx || cv).path) },
           { label: "Close tab", run: () => closeEntry(e) },
         ]);
       }
@@ -1900,6 +1931,7 @@ function closeEntry(e) {
     const i = state.clips.findIndex((c) => c.id === e.key);
     if (i >= 0) removeClip(i);
   } else if (e.kind === "text") window.textEd.close(e.ref);
+  else if (e.kind === "canvas") window.canvasEd.close(e.ref);
   else window.shotEd.close(e.ref);
 }
 
@@ -2018,6 +2050,15 @@ window.addEventListener("shot-library", showLibrary);
 // Text tabs (text-tabs.js) the same way.
 window.addEventListener("text-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "text", ref: e.detail }));
 window.addEventListener("text-change", renderTabs);
+// Canvas tabs (canvas-tabs.js) the same way. A canvas that comes to the front takes the screen from the other editors.
+window.addEventListener("canvas-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "canvas", ref: e.detail }));
+window.addEventListener("canvas-change", () => { if (canvasOpen()) { window.shotEd.hide(); window.textEd.hide(); } renderTabs(); });
+window.addEventListener("canvas-closed", (e) => {
+  const at = state.order.findIndex((x) => x.ref === e.detail.tab);
+  if (at < 0) return;
+  state.order.splice(at, 1);
+  afterRemove(at, e.detail.wasActive);
+});
 window.addEventListener("text-closed", (e) => {
   const at = state.order.findIndex((x) => x.ref === e.detail.tab);
   if (at < 0) return;
@@ -2105,6 +2146,12 @@ document.addEventListener("keydown", (e) => {
 getCurrentWebview().onDragDropEvent((ev) => {
   const t = ev.payload.type;
   if (ownDrag) { app.classList.remove("dragover"); return; } // a drag that started in our own library: only Explorer etc. may receive it
+  if (canvasOpen()) { // files dropped on a canvas go onto it instead of opening as clips
+    app.classList.remove("dragover");
+    window.canvasEd.hover(t === "enter" || t === "over");
+    if (t === "drop" && ev.payload.paths?.length) window.canvasEd.drop(ev.payload.paths, ev.payload.position);
+    return;
+  }
   if (t === "enter" || t === "over") app.classList.add("dragover");
   else app.classList.remove("dragover");
   if (t === "drop" && ev.payload.paths?.length) addClips(ev.payload.paths);
@@ -2154,6 +2201,7 @@ async function restoreSession() {
     for (const t of snap?.tabs || []) {
       if (t.kind === "shot") await window.shotEd.open(t.path, { show: false }).catch(() => {});
       else if (t.kind === "text") await window.textEd.open(t.path, { show: false }).catch(() => {});
+      else if (t.kind === "canvas") await window.canvasEd.open(t.path, { show: false }).catch(() => {});
       else if (t.kind === "clip") {
         await addClip(t.path, { show: false, quiet: true });
         const c = state.clips.find((x) => x.path === t.path);
@@ -2534,14 +2582,14 @@ function renderMoreClips() {
     c.dataset.path = e.path;
     c.dataset.key = `${e.path}|${e.mtime}`;
     c.dataset.kind = e.kind;
-    const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : (e.kind === "doc" && TEXTY_RE.test(e.path)) ? '<pre class="tx"></pre>' : e.kind === "doc" ? `<div class="ph doc"><b>${escapeHtml(extOf(e.path))}</b>${ICON_DOC}</div>` : "";
+    const ph = e.kind === "audio" ? `<div class="ph">${ICON_AUDIO}</div>` : (e.kind === "doc" && TEXTY_RE.test(e.path)) ? '<pre class="tx"></pre>' : e.kind === "doc" && CANVAS_RE.test(e.path) ? `<div class="ph doc"><b>CANVAS</b>${ICON_CANVAS}</div>` : e.kind === "doc" ? `<div class="ph doc"><b>${escapeHtml(extOf(e.path))}</b>${ICON_DOC}</div>` : "";
     const special = specialTag(e);
     // Recordings and exports carry their teal marker alone (obviously videos); everything else gets a tag coloured by type.
     const tag = special ? `<span class="rp-tag">${special}</span>`
       : e.kind === "video" ? '<span class="rp-tag t t-video">VIDEO</span>'
       : isShot ? '<span class="rp-tag t t-image">SHOT</span>'
       : e.kind === "audio" ? '<span class="rp-tag t t-audio">AUDIO</span>'
-      : e.kind === "doc" ? `<span class="rp-tag t t-doc">${escapeHtml(extOf(e.path))}</span>` : "";
+      : e.kind === "doc" ? `<span class="rp-tag t t-doc">${CANVAS_RE.test(e.path) ? "CANVAS" : escapeHtml(extOf(e.path))}</span>` : "";
     const dateTxt = fmtDate(e.mtime), sizeTxt = fmtMb(e.size_bytes / 1e6);
     c.innerHTML = list
       ? `<div class="th">${ph}<img alt="" /></div><div class="nm">${escapeHtml(e.name)}</div><div class="tg">${tag}</div><span class="d num"></span><span class="sz num">${sizeTxt}</span><span class="dt num">${dateTxt}</span>`
@@ -2840,7 +2888,9 @@ async function deleteSelected() {
   const done = [];
   for (const p of paths) {
     try {
+      await window.canvasEd.flush(p);
       await invoke("recycle_file", { path: p });
+      window.canvasEd.deleted(p);
       done.push(p);
     } catch (err) {
       failed.push(`${fileName(p)}: ${err}`);
@@ -2897,6 +2947,7 @@ function pathRenamed(old, np) {
   }
   window.shotEd.renamed(old, np);
   window.textEd.renamed(old, np);
+  window.canvasEd.renamed(old, np);
   renderClipList();
 }
 
@@ -2922,6 +2973,7 @@ function renameClip(card) {
     if (!commit || !name || name === stemOf(path)) return;
     endSkim();
     try {
+      await window.canvasEd.flush(path);
       const np = await invoke("rename_file", { path, name });
       entry.path = np;
       entry.name = fileName(np);
@@ -2966,6 +3018,7 @@ function queueThumb(card) {
 }
 
 const ICON_DOC = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 15.5h6M9 8.5h2"/></svg>';
+const ICON_CANVAS = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="6" y="7" width="5.5" height="4" rx="1"/><circle cx="16" cy="15" r="2.5"/><path d="M11.5 9h2a2.5 2.5 0 012.5 2.5v1"/></svg>';
 const ICON_EDIT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5l.7-3L11 2.7a1.4 1.4 0 012 2L5.5 12.8z"/><path d="M9.8 4l2.2 2.2"/></svg>';
 const ICON_AUDIO = '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>';
 function pumpThumbs() {
@@ -3479,6 +3532,20 @@ async function newTextFile() {
   } catch (e) { console.error(e); alert(String(e)); }
 }
 $("pm-text").onclick = newTextFile;
+// New canvas: an empty .dxcanvas in the library folder, opened in the canvas editor.
+async function newCanvasFile() {
+  closeMenus();
+  if (!lib.root) {
+    await chooseLibFolder();
+    if (!lib.root) return;
+  }
+  try {
+    const path = await invoke("create_canvas_file", { folder: lib.root });
+    refreshLibrary();
+    window.canvasEd.open(path);
+  } catch (e) { console.error(e); alert(String(e)); }
+}
+$("pm-canvas").onclick = newCanvasFile;
 // Right-click on empty library space shows the same options as the + button.
 $("drop").addEventListener("contextmenu", (e) => {
   if (e.target.closest(".clip, input, select, button, .lib-sec, .lib-head-row, #lib-head, .dl-card")) return;

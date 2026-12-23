@@ -294,6 +294,60 @@ async fn write_text(path: String, text: String, encoding: String, eol: String) -
     tauri::async_runtime::spawn_blocking(move || textfile::write(&path, &text, &encoding, &eol)).await.map_err(|e| e.to_string())?
 }
 
+/// A canvas file ("name.dxcanvas") is plain JSON that the canvas editor writes. Unlike text files it has no size limit
+/// (and no encoding games): it is always UTF-8.
+#[tauri::command]
+async fn read_canvas(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|e| format!("Can't read {path}: {e}"))?;
+        let text = String::from_utf8_lossy(&bytes);
+        Ok(text.trim_start_matches('\u{feff}').to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn write_canvas(path: String, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Write beside the file and swap it in, so a crash can't leave a half-written canvas.
+        let tmp = format!("{path}.dxsave");
+        let swapped = std::fs::write(&tmp, text.as_bytes()).is_ok() && std::fs::rename(&tmp, &path).is_ok();
+        if !swapped {
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::write(&path, text.as_bytes()).map_err(|e| format!("Can't write {path}: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Creates an empty canvas in `folder` under a name that is not taken yet ("New canvas.dxcanvas", "New canvas (2).dxcanvas", ...).
+#[tauri::command]
+fn create_canvas_file(folder: String) -> Result<String, String> {
+    let dir = std::path::Path::new(&folder);
+    for n in 1..1000 {
+        let name = if n == 1 { "New canvas.dxcanvas".to_string() } else { format!("New canvas ({n}).dxcanvas") };
+        let p = dir.join(&name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(_) => return Ok(p.to_string_lossy().into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Can't create {}: {e}", p.display())),
+        }
+    }
+    Err("Too many files called New canvas".into())
+}
+
+/// Opens a web link (canvas link cards) in the default browser. Only http(s) links.
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) {
+    use tauri_plugin_opener::OpenerExt;
+    if url.starts_with("https://") || url.starts_with("http://") {
+        let _ = app.opener().open_url(url, None::<&str>);
+    }
+}
+
 /// Creates an empty text file in `folder` under a name that is not taken yet ("New text file.txt", "New text file (2).txt", ...).
 #[tauri::command]
 fn create_text_file(folder: String) -> Result<String, String> {
@@ -679,7 +733,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file, set_unsaved, close_anyway])
+        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file, read_canvas, write_canvas, create_canvas_file, open_url, set_unsaved, close_anyway])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {

@@ -71,6 +71,15 @@ Three small built-in viewers in one window, for the files you just want to look 
 - The flat app icon at the right end of the bar opens the file in the editor.
 - **Text** (txt, md, log, srt, csv, json, ini, yaml, xml, and similar; up to 2 MB): opens ready to type in. Double-click (or Enter) in the library or "Open with" opens its own window, one per file; the **Edit** button (or **E**) on a library card, or dropping the file on the app, opens it as a tab next to your clips and screenshots instead. It is modelled on Windows Notepad and kept small: find (**Ctrl+F**, Enter / Shift+Enter or F3 for next / previous, match-case toggle), word wrap (**Alt+Z**), line numbers, zoom (**Ctrl+wheel**, **Ctrl+0** resets), **Ctrl+S** saves. Saving keeps the file's own encoding (UTF-8, UTF-16, old ANSI) and line endings. Unsaved edits are kept as a draft when you close the window and come back the next time you open the file ("Restored your unsaved changes", Keep or Discard), so there is never a "Save changes?" prompt. Enter keeps the current indent; Tab / Shift+Tab indent or outdent the selected lines. The window title shows a teal dot while there are unsaved changes.
 
+## Canvas
+
+A free-form board for images, sounds, notes, links and small flowcharts. **+** > **New canvas** (or right-click empty library space) creates a `.dxcanvas` file in the library folder and opens it as a tab; it saves itself as you work.
+
+- Drop images and audio from Explorer, or paste images, text and links. YouTube links become players, links to an image show the image, other links become a card. Dropped files are linked by their path (move the file and the canvas can't find it); pasted images are stored inside the canvas file.
+- **T** text, **N** text card, **R** / **O** / **D** flowchart shapes, **A** connector. Double-click edits text and arrow labels, double-click on empty space adds text.
+- Drag any edge to resize, the round handle above an image to rotate it. **G** toggles grid snapping (15° steps for rotation), **Ctrl** flips it while dragging. Hold **Shift** for the connector dots.
+- **Space** + drag or the middle mouse button pans, **Ctrl+wheel** zooms, **F** fits everything, **Ctrl+Z** / **Ctrl+Y** undo and redo.
+
 ### Right-click "Open with dx.cap"
 
 Tick the checkbox on the start screen. It adds entries under your user account (no admin), pointing at wherever the exe is right now: **Open with dx.cap** (the built-in viewer) for images, audio and video, and **Edit with dx.cap** (the editor) for videos, just below it. dx.cap also appears in the **Open with** list and in Windows **Settings > Apps > Default apps**, so you can make it the default app for those file types (text files appear in the **Open with** list only, not in the right-click menu) (Windows only lets you pick the default yourself, e.g. right-click a file > Open with > Choose another app > dx.cap > Always). If you move the folder, or after updating from an older version, tick it again (untick and tick if it already looks ticked). On Windows 11 the right-click entries are under "Show more options". You can also drag a video onto the exe.

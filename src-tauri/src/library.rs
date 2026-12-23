@@ -12,7 +12,7 @@ pub const VIDEO_EXT: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "m4v", "ts"
 pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp"];
 pub const AUDIO_EXT: &[&str] = &["mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff"];
 pub const DOC_EXT: &[&str] = &[
-    "txt", "md", "log", "srt", "csv", "json", "canvas", "pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "epub",
+    "txt", "md", "log", "srt", "csv", "json", "canvas", "dxcanvas", "pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "epub",
 ];
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 3000;
