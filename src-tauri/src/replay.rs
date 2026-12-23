@@ -54,6 +54,23 @@ pub struct Config {
     pub mic_device: String,
     /// Draw the mouse cursor in the recording.
     pub capture_cursor: bool,
+    /// Version of the saved settings (0 = from before this field existed), see `upgrade`.
+    #[serde(default)]
+    pub rev: u32,
+}
+
+/// Version 1: recording the desktop while no game is detected became the default.
+const CONFIG_REV: u32 = 1;
+
+/// Brings settings saved by an older version up to date; true if something changed. Each step runs once,
+/// so a choice made afterwards is kept.
+fn upgrade(cfg: &mut Config) -> bool {
+    if cfg.rev >= CONFIG_REV {
+        return false;
+    }
+    cfg.fallback_desktop = true;
+    cfg.rev = CONFIG_REV;
+    true
 }
 
 impl Default for Config {
@@ -64,7 +81,7 @@ impl Default for Config {
             hotkey: "Alt+F10".into(),
             quality: "1080p60".into(),
             game_only: true,
-            fallback_desktop: false,
+            fallback_desktop: true,
             keep_in_tray: true,
             block_key: false,
             monitor: String::new(),
@@ -75,6 +92,7 @@ impl Default for Config {
             audio_mic: false,
             mic_device: String::new(),
             capture_cursor: true,
+            rev: CONFIG_REV,
         }
     }
 }
@@ -153,10 +171,14 @@ fn config_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn load_config(app: &AppHandle) -> Config {
-    config_path(app)
+    let mut cfg: Config = config_path(app)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if upgrade(&mut cfg) {
+        save_config(app, &cfg);
+    }
+    cfg
 }
 
 fn save_config(app: &AppHandle, cfg: &Config) {
@@ -1913,5 +1935,25 @@ mod pace_tests {
         assert!(out > 480 && out <= 490, "{out}");
         // half a second ahead: cut at once
         assert!(keep_pace(chunk(480), 48000 + 24000, 1.01).len() / 8 < 100);
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::{upgrade, Config};
+
+    #[test]
+    fn desktop_fallback_is_switched_on_once() {
+        // saved by an older version: switched on, the rest is kept
+        let mut c: Config = serde_json::from_str(r#"{"enabled":true,"length_secs":60,"fallback_desktop":false}"#).unwrap();
+        assert!(upgrade(&mut c));
+        assert!(c.fallback_desktop && c.enabled && c.length_secs == 60);
+        // turned off again afterwards: stays off
+        c.fallback_desktop = false;
+        let mut c: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(!upgrade(&mut c) && !c.fallback_desktop);
+        // a new install
+        let mut c = Config::default();
+        assert!(!upgrade(&mut c) && c.fallback_desktop);
     }
 }
