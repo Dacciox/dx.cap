@@ -434,8 +434,8 @@ fn show_overlay(app: &AppHandle) {
 
 /// Freeze the screen and open the overlay.
 fn start_region(app: &AppHandle, record: bool) {
-    if let Some(w) = app.get_webview_window("snip") {
-        let _ = w.close(); // pressing the key again cancels
+    if app.get_webview_window("snip").is_some() {
+        close_overlay(app); // pressing the key again cancels
         *FRAME.lock().unwrap() = None;
         return;
     }

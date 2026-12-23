@@ -243,7 +243,7 @@
   stage.addEventListener("pointerup", endPan);
   stage.addEventListener("pointercancel", endPan);
   window.addEventListener("keydown", (e) => {
-    if (e.code !== "Space" || !S || root.hidden || e.target.closest?.("input, textarea")) return;
+    if (e.code !== "Space" || !S || root.hidden || !$("confirm").hidden || e.target.closest?.("input, textarea")) return;
     e.preventDefault();
     space = true; stage.classList.add("spacepan");
   }, true);
@@ -276,8 +276,8 @@
 
   // ------------------------------------------------------------ history (objects + base image)
   function snapshot() { return { base: S.base, objs: S.objs.slice() }; }
-  function pushUndo() { S.undo.push(snapshot()); S.redo.length = 0; if (S.undo.length > 60) S.undo.shift(); S.dirty = true; S.thumb = null; syncBtns(); notify(); }
-  function restore(s) { S.thumb = null; S.base = s.base; S.objs = s.objs.slice(); S.crop = null; $("se-cropbar").hidden = true; draw(); syncBtns(); notify(); }
+  function pushUndo() { S.undo.push(snapshot()); S.redo.length = 0; if (S.undo.length > 60) S.undo.shift(); S.dirty = true; S.rev++; S.thumb = null; syncBtns(); notify(); }
+  function restore(s) { S.dirty = true; S.rev++; S.thumb = null; S.base = s.base; S.objs = s.objs.slice(); S.crop = null; $("se-cropbar").hidden = true; draw(); syncBtns(); notify(); }
   function undo() { if (!S?.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); }
   function redo() { if (!S?.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); }
   function syncBtns() { $("se-undo").disabled = !S.undo.length; $("se-redo").disabled = !S.redo.length; }
@@ -415,16 +415,17 @@
   }
   const isPng = (p) => /\.png$/i.test(p);
   async function save(asCopy) {
+    closeText(true);
+    const t = S, rev = t.rev; // another tab may be on screen, or more drawn, by the time it is written
     try {
       const data = await b64(await toBlob());
-      let path = S.path;
-      if (asCopy || !isPng(path)) path = path.replace(/\.[^.\\/]+$/, "") + (asCopy ? " edited" : "") + ".png";
-      if (asCopy) { // don't overwrite an earlier copy
-        const base = path.replace(/\.png$/i, "").replace(/ edited( \d+)?$/, " edited");
-        path = `${base}.png`;
-      }
-      await invoke("save_image", { path, data });
-      S.dirty = false;
+      let path = t.savedAs || t.path;
+      // A copy, or a JPG that is saved as PNG for the first time, is a new file: it never replaces one that is there.
+      const fresh = asCopy || !isPng(path);
+      if (fresh) path = path.replace(/\.[^.\\/]+$/, "").replace(asCopy ? / edited( \d+)?$/ : /$^/, "") + (asCopy ? " edited" : "") + ".png";
+      path = await invoke("save_image", { path, data, fresh });
+      if (!asCopy) t.savedAs = path;
+      if (t.rev === rev) t.dirty = false;
       notify();
       msg(`Saved ${path.split(/[\\/]/).pop()}`);
       window.dispatchEvent(new Event("focus")); // refreshes the library
@@ -467,7 +468,7 @@
       await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej("Couldn't read this image"); img.src = url; });
       const base = newCanvas(img.naturalWidth, img.naturalHeight);
       base.getContext("2d").drawImage(img, 0, 0);
-      const t = { uid: "s" + ++seq, path, base, objs: [], undo: [], redo: [], tool: "crop", color: S?.color || COLORS[0], width: S?.width || 4, drag: null, crop: null, dirty: false, fit: true, scale: 1, px: 0, py: 0 };
+      const t = { uid: "s" + ++seq, path, base, objs: [], undo: [], redo: [], tool: "crop", color: S?.color || COLORS[0], width: S?.width || 4, drag: null, crop: null, dirty: false, rev: 0, savedAs: null, fit: true, scale: 1, px: 0, py: 0 };
       tabs.push(t);
       emit("shot-opened", t);
       if (show) activate(t);
@@ -475,6 +476,14 @@
     } catch (e) { alert(String(e)); return null; }
   }
   const hide = () => { root.hidden = true; };
+  function renamed(old, np) {
+    for (const t of tabs) {
+      if (t.savedAs === old) t.savedAs = np;
+      if (t.path !== old) continue;
+      t.path = np;
+      if (t === S) $("se-name").textContent = fileOf(np);
+    }
+  }
   // Returns false when the user keeps a tab with unsaved changes.
   function closeTab(t) {
     if (t.dirty && !confirm("Close without saving your changes?")) return false;
@@ -496,7 +505,7 @@
   $("se-crop-ok").onclick = applyCrop;
   $("se-crop-no").onclick = () => { S.crop = null; $("se-cropbar").hidden = true; draw(); };
   document.addEventListener("keydown", (e) => {
-    if (!S || root.hidden) return;
+    if (!S || root.hidden || !$("confirm").hidden) return;
     if (e.target.closest?.("textarea.se-text")) return; // typing in the text box
     e.stopPropagation();
     if (e.code === "Space") return;
@@ -521,6 +530,6 @@
   window.addEventListener("resize", () => { applyZoom(); draw(); });
   $("se-zoom").onclick = () => { if (S) { S.fit = true; applyZoom(); } };
   $("se-zoom").ondblclick = () => { if (S) zoomTo(1); };
-  window.shotEd = { open, activate, hide, close: closeTab, thumb: tabThumb, hidden: () => root.hidden, get active() { return S; } };
+  window.shotEd = { open, activate, hide, renamed, close: closeTab, thumb: tabThumb, hidden: () => root.hidden, get active() { return S; } };
   window.openShot = (p) => open(p);
 })();

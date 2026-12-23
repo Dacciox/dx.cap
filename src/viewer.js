@@ -628,7 +628,7 @@ const audio = (() => {
     else if (k === "n" || k === "N") next(1);
     else if (k === "p" || k === "P") $("aprev").click();
   }
-  function stop() { au.pause(); }
+  function stop() { gen++; au.pause(); } // also drops a list that is still being read
   return { openMany, drop, key, stop };
 })();
 
@@ -796,7 +796,7 @@ const text = (() => {
   $("wmin").onclick = () => win.minimize();
   $("wmax").onclick = () => win.toggleMaximize();
   $("wclose").onclick = () => { text.flushDraft(); win.close(); };
-  $("titlebar").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) win.toggleMaximize(); });
+  // Double-click to maximize comes from data-tauri-drag-region; a second handler here would undo it.
   if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
   document.addEventListener("keydown", (e) => {
     if (!e.ctrlKey || e.altKey || e.shiftKey) return;

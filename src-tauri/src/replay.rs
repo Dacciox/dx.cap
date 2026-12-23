@@ -54,6 +54,23 @@ pub struct Config {
     pub mic_device: String,
     /// Draw the mouse cursor in the recording.
     pub capture_cursor: bool,
+    /// Version of the saved settings (0 = from before this field existed), see `upgrade`.
+    #[serde(default)]
+    pub rev: u32,
+}
+
+/// Version 1: recording the desktop while no game is detected became the default.
+const CONFIG_REV: u32 = 1;
+
+/// Brings settings saved by an older version up to date; true if something changed. Each step runs once,
+/// so a choice made afterwards is kept.
+fn upgrade(cfg: &mut Config) -> bool {
+    if cfg.rev >= CONFIG_REV {
+        return false;
+    }
+    cfg.fallback_desktop = true;
+    cfg.rev = CONFIG_REV;
+    true
 }
 
 impl Default for Config {
@@ -64,7 +81,7 @@ impl Default for Config {
             hotkey: "Alt+F10".into(),
             quality: "1080p60".into(),
             game_only: true,
-            fallback_desktop: false,
+            fallback_desktop: true,
             keep_in_tray: true,
             block_key: false,
             monitor: String::new(),
@@ -75,6 +92,7 @@ impl Default for Config {
             audio_mic: false,
             mic_device: String::new(),
             capture_cursor: true,
+            rev: CONFIG_REV,
         }
     }
 }
@@ -88,12 +106,33 @@ pub struct Status {
     /// Seconds currently in the buffer.
     pub buffered: u32,
     pub message: String,
+    /// A game that closed a moment ago and can still be saved ("" = none).
+    pub last_game: String,
 }
 
 struct Session {
     dir: PathBuf,
     /// Names of the audio tracks, in stream order ("Game", "Desktop", "Mic").
     tracks: Vec<&'static str>,
+    /// What it records: the game's name, or "Desktop".
+    name: String,
+    /// A game, not the desktop.
+    game: bool,
+}
+
+/// How long a game's recording can still be saved after the game closed.
+const KEEP_ENDED: Duration = Duration::from_secs(60);
+
+/// The recording of a game that has closed. Its files stay until it is saved, replaced or too old.
+struct Ended {
+    session: Session,
+    at: Instant,
+}
+
+/// Should a save take the game that just closed (`ended`: how long ago) rather than what is recorded now
+/// (`now_game`: None = nothing, else whether it is a game)? A new game always goes first.
+fn save_ended(now_game: Option<bool>, ended: Option<Duration>) -> bool {
+    now_game != Some(true) && ended.is_some_and(|d| d < KEEP_ENDED)
 }
 
 /// What one audio track listens to.
@@ -141,7 +180,28 @@ pub struct Replay {
     status: Mutex<Status>,
     run: Mutex<Option<Running>>,
     session: Arc<Mutex<Option<Session>>>,
+    ended: Mutex<Option<Ended>>,
     saving: Mutex<()>,
+}
+
+/// Puts a closed game's recording aside, or (None) drops the one that is there when it is too old.
+/// Files that are being saved right now are left alone; the next round gets them.
+fn set_ended(app: &AppHandle, new: Option<Session>) {
+    let r = app.state::<Replay>();
+    let mut ended = r.ended.lock().unwrap();
+    if new.is_none() && !ended.as_ref().is_some_and(|e| e.at.elapsed() >= KEEP_ENDED) {
+        return;
+    }
+    let saving = r.saving.try_lock();
+    if new.is_none() && saving.is_err() {
+        return;
+    }
+    if let Some(old) = ended.take() {
+        if saving.is_ok() {
+            let _ = std::fs::remove_dir_all(&old.session.dir);
+        } // else: removed with the whole work folder when the recorder stops
+    }
+    *ended = new.map(|session| Ended { session, at: Instant::now() });
 }
 
 fn work_dir() -> PathBuf {
@@ -153,10 +213,14 @@ fn config_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn load_config(app: &AppHandle) -> Config {
-    config_path(app)
+    let mut cfg: Config = config_path(app)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if upgrade(&mut cfg) {
+        save_config(app, &cfg);
+    }
+    cfg
 }
 
 fn save_config(app: &AppHandle, cfg: &Config) {
@@ -182,8 +246,16 @@ impl Replay {
 
 fn set_status(app: &AppHandle, state: &str, target: &str, buffered: u32, message: &str) {
     let r = app.state::<Replay>();
-    let s = Status { state: state.into(), target: target.into(), buffered, message: message.into() };
-    *r.status.lock().unwrap() = s.clone();
+    let now_game = r.session.lock().unwrap().as_ref().map(|s| s.game);
+    let last_game = r.ended.lock().unwrap().as_ref().filter(|e| save_ended(now_game, Some(e.at.elapsed()))).map(|e| e.session.name.clone()).unwrap_or_default();
+    let s = Status { state: state.into(), target: target.into(), buffered, message: message.into(), last_game };
+    {
+        let mut cur = r.status.lock().unwrap();
+        if cur.state == s.state && cur.target == s.target && cur.buffered == s.buffered && cur.message == s.message && cur.last_game == s.last_game {
+            return; // "waiting" is reported every 400 ms: nothing to tell the UI or the tray
+        }
+        *cur = s.clone();
+    }
     let _ = app.emit("replay-status", s);
     crate::refresh_tray(app);
 }
@@ -216,6 +288,7 @@ pub fn apply(app: &AppHandle, cfg: Config) {
     if !cfg.enabled {
         set_status(app, "off", "", 0, "");
     }
+    crate::refresh_tray(app); // "Save last ..." follows the length, also when the status itself didn't change
 }
 
 /// Listen for the save hotkey with a low-level keyboard hook rather than RegisterHotKey.
@@ -262,6 +335,7 @@ pub fn stop(app: &AppHandle) {
         }
     }
     *r.session.lock().unwrap() = None;
+    *r.ended.lock().unwrap() = None;
     set_status(app, "off", "", 0, "");
 }
 
@@ -373,7 +447,7 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
     c.args(["-f", "segment", "-segment_time", &SEG_SECS.to_string(), "-segment_format", "mpegts", "-reset_timestamps", "0"]);
     // Without this the segment being written stays at 0 bytes until it closes, so a save would miss the last <=2 s.
     c.args(["-segment_format_options", "flush_packets=1"]);
-    c.arg(dir.join("seg_%05d.ts"));
+    c.arg(dir.join("seg_%09d.ts")); // wide enough that names keep sorting by age, however long it records
     // FFmpeg's complaints go to a small file so a failed start can say why (see ffmpeg_error).
     let err = std::fs::File::create(ffmpeg_log()).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     c.stdout(Stdio::null()).stderr(err);
@@ -409,6 +483,12 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(400));
+        // `stop` waits for this thread; pushing a status to the tray from here at that moment would wait for
+        // the main thread, which may be the one waiting (tray menu, quit): check again before going on.
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        set_ended(&app, None);
         if Instant::now() < sleep_until_ok {
             continue;
         }
@@ -488,7 +568,7 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
                 continue;
             }
         };
-        *session.lock().unwrap() = Some(Session { dir: dir.clone(), tracks });
+        *session.lock().unwrap() = Some(Session { dir: dir.clone(), tracks, name: name.clone(), game: target.is_some() });
         let started = Instant::now();
         let mut ticks = 0u32;
         let mut ended_by_exit = false;
@@ -519,6 +599,7 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             for old in segs.iter().take(segs.len().saturating_sub(keep)) {
                 let _ = std::fs::remove_file(old);
             }
+            set_ended(&app, None);
             if ticks % 5 == 0 {
                 let buffered = (segs.len().saturating_sub(1) as u32 * SEG_SECS).min(cfg.length_secs);
                 set_status(&app, "recording", &name, buffered, "");
@@ -530,8 +611,14 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let _ = child.wait();
         audio_stop.store(true, Ordering::SeqCst);
         join_audio(audio);
-        *session.lock().unwrap() = None;
-        let _ = std::fs::remove_dir_all(&dir);
+        // A game that closed can still be saved for a moment: people press the key after the last round, too.
+        let done = session.lock().unwrap().take();
+        match done {
+            Some(s) if s.game && !stop.load(Ordering::SeqCst) && !segments(&dir).is_empty() => set_ended(&app, Some(s)),
+            _ => {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
         last_target = None;
 
         if ended_by_exit && started.elapsed() < Duration::from_secs(8) {
@@ -652,10 +739,13 @@ fn open_capture(src: &Source) -> Result<Cap, String> {
         }
         Source::Mic(id) => {
             let en = DeviceEnumerator::new().map_err(|e| e.to_string())?;
-            // A microphone that was unplugged falls back to the Windows default one.
-            let dev = if id.is_empty() { en.get_default_device(Direction::Capture) } else { en.get_device(id).or_else(|_| en.get_default_device(Direction::Capture)) }
-                .map_err(|e| e.to_string())?;
-            dev.get_iaudioclient().map_err(|e| e.to_string())?
+            // A microphone that was unplugged falls back to the Windows default one. (Windows still hands out
+            // the unplugged device; it only fails when it is opened.)
+            let chosen = if id.is_empty() { None } else { en.get_device(id).ok().and_then(|d| d.get_iaudioclient().ok()) };
+            match chosen {
+                Some(c) => c,
+                None => en.get_default_device(Direction::Capture).and_then(|d| d.get_iaudioclient()).map_err(|e| e.to_string())?,
+            }
         }
     };
     let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
@@ -666,6 +756,21 @@ fn open_capture(src: &Source) -> Result<Cap, String> {
     Ok(Cap { client, event, capture })
 }
 
+/// Id of the device `open_capture` would use for this source right now (None = there is none, or it is an app).
+#[cfg(windows)]
+fn device_now(src: &Source) -> Option<String> {
+    use wasapi::{DeviceEnumerator, DeviceState, Direction};
+    let en = DeviceEnumerator::new().ok()?;
+    match src {
+        Source::Game(_) => None,
+        Source::Desktop => en.get_default_device(Direction::Render).ok()?.get_id().ok(),
+        Source::Mic(id) => {
+            let plugged = !id.is_empty() && en.get_device(id).and_then(|d| d.get_state()).map(|s| matches!(s, DeviceState::Active)).unwrap_or(false);
+            if plugged { Some(id.clone()) } else { en.get_default_device(Direction::Capture).ok()?.get_id().ok() }
+        }
+    }
+}
+
 #[cfg(windows)]
 fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Instant) -> Result<(), String> {
     use std::collections::VecDeque;
@@ -674,8 +779,22 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
     let follow = matches!(src, Source::Game(None));
     // For a focus-following track: the process being tapped now (None = nothing to tap, silence).
     let mut cur_pid: Option<u32> = None;
-    let mut cap: Option<Cap> = if follow { None } else { Some(open_capture(src)?) };
-    let mut last_check = Instant::now() - Duration::from_secs(1);
+    // Speakers and microphones can be switched or unplugged while recording: the track then moves to the
+    // device Windows uses now (silence until there is one).
+    let device = matches!(src, Source::Desktop | Source::Mic(_));
+    let mut cur_dev = if device { device_now(src) } else { None };
+    let mut told = false; // a device that keeps failing is logged once
+    let mut cap: Option<Cap> = match open_capture(src) {
+        _ if follow => None,
+        Ok(c) => Some(c),
+        Err(e) if device => {
+            log(&format!("replay audio: cannot open {src:?} yet: {e}"));
+            told = true;
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let mut last_check = Instant::now();
 
     // Time zero is when the tracks were released together, so a slow device start (the game's process
     // loopback can take a moment) is filled with silence below instead of shifting the sound.
@@ -700,14 +819,54 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
                 }
             }
         }
+        if device && last_check.elapsed() >= Duration::from_secs(1) {
+            last_check = Instant::now();
+            let now = device_now(src);
+            if cap.is_none() || now != cur_dev {
+                if let Some(c) = cap.take() {
+                    let _ = c.client.stop_stream();
+                }
+                cur_dev = now;
+                match open_capture(src) {
+                    Ok(c) => {
+                        log(&format!("replay audio: {src:?} continues on another device"));
+                        cap = Some(c);
+                        told = false;
+                    }
+                    Err(e) => {
+                        if !told {
+                            log(&format!("replay audio: {src:?} has no usable device: {e}"));
+                        }
+                        told = true;
+                    }
+                }
+            }
+        }
+        let mut lost = false;
         match &cap {
             Some(c) => {
                 let _ = c.event.wait_for_event(50);
-                if c.capture.get_next_packet_size().ok().flatten().unwrap_or(0) > 0 {
-                    let _ = c.capture.read_from_device_to_deque(&mut queue);
+                // Everything that is waiting, not just one packet: after a hiccup several have piled up.
+                loop {
+                    match c.capture.get_next_packet_size() {
+                        Ok(Some(n)) if n > 0 => {
+                            if c.capture.read_from_device_to_deque(&mut queue).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(_) => break,
+                        Err(_) => {
+                            lost = true;
+                            break;
+                        }
+                    }
                 }
             }
             None => std::thread::sleep(Duration::from_millis(20)),
+        }
+        if lost && (device || follow) {
+            cap = None; // unplugged, or its format was changed: opened again at the next check
+            cur_pid = None;
         }
         if !queue.is_empty() {
             let bytes: Vec<u8> = queue.drain(..).collect();
@@ -893,9 +1052,13 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
     let r = app.state::<Replay>();
     let cfg = r.config();
     let _guard = r.saving.lock().map_err(|_| "busy".to_string())?;
-    let (dir, tracks) = r.session.lock().unwrap().as_ref().map(|s| (s.dir.clone(), s.tracks.clone())).ok_or("Replay isn't recording right now.")?;
+    let of = |s: &Session| (s.dir.clone(), s.tracks.clone(), s.name.clone());
+    let now = r.session.lock().unwrap().as_ref().map(|s| (of(s), s.game));
+    let closed = r.ended.lock().unwrap().as_ref().filter(|e| save_ended(now.as_ref().map(|n| n.1), Some(e.at.elapsed()))).map(|e| of(&e.session));
+    let from_closed = closed.is_some();
+    let (dir, tracks, target) = closed.or(now.map(|n| n.0)).ok_or("Replay isn't recording right now.")?;
     let prev = r.status();
-    set_status(app, "saving", &prev.target, prev.buffered, "");
+    set_status(app, "saving", &target, prev.buffered, "");
 
     let result = (|| {
         let want = secs.unwrap_or(cfg.length_secs).clamp(SEG_SECS, MAX_LENGTH);
@@ -920,26 +1083,37 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         let folder = if cfg.folder.is_empty() { default_folder() } else { PathBuf::from(&cfg.folder) };
         std::fs::create_dir_all(&folder).map_err(|e| format!("Can't write to {}: {e}", folder.display()))?;
         let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
-        let who = if prev.target.is_empty() { "Desktop".to_string() } else { sanitize(&prev.target) };
-        let out = folder.join(format!("Replay {who} {stamp}.mp4"));
+        // Window titles can be very long; a file name can't.
+        let who = if target.is_empty() { "Desktop".to_string() } else { sanitize(&target).chars().take(80).collect::<String>().trim().to_string() };
+        // Two saves within a second must not overwrite each other.
+        let mut out = folder.join(format!("Replay {who} {stamp}.mp4"));
+        let mut n = 2;
+        while out.exists() {
+            out = folder.join(format!("Replay {who} {stamp} ({n}).mp4"));
+            n += 1;
+        }
 
         let newest = segs.last().and_then(|p| std::fs::metadata(p).ok());
         let newest_age = newest.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map(|d| d.as_millis()).unwrap_or(0);
         log(&format!(
             "save pressed {} · {} segments joined · newest segment {} KB, last written {} ms ago · target {}",
-            pressed.format("%H:%M:%S%.3f"), segs.len(), newest.map(|m| m.len() / 1024).unwrap_or(0), newest_age, prev.target
+            pressed.format("%H:%M:%S%.3f"), segs.len(), newest.map(|m| m.len() / 1024).unwrap_or(0), newest_age, target
         ));
         // Join the segments byte for byte into one transport stream. Their timestamps already continue from one
         // segment to the next, and FFmpeg's concat demuxer used to open a small gap (~40 ms) at every join, which
         // players handle differently: sound running ahead of the picture, or tiny dropouts.
         let joined = dir.with_file_name(format!("join-{}.ts", dir.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
-        {
+        let written = (|| -> Result<(), String> {
             let mut w = std::io::BufWriter::new(std::fs::File::create(&joined).map_err(|e| e.to_string())?);
             for p in segs {
                 let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
                 std::io::copy(&mut f, &mut w).map_err(|e| e.to_string())?;
             }
-            w.flush().map_err(|e| e.to_string())?;
+            w.flush().map_err(|e| e.to_string())
+        })();
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&joined); // can be hundreds of MB
+            return Err(format!("Saving failed: {e}"));
         }
         let res = ffmpeg::command()
             .args(["-y", "-loglevel", "error", "-i"])
@@ -959,12 +1133,25 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
             return Err(format!("Saving failed: {}", msg.lines().last().unwrap_or("unknown error")));
         }
         let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-        Ok(Saved { target: if prev.target.is_empty() { "Desktop".into() } else { prev.target.clone() }, name: out.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: out.to_string_lossy().into_owned(), size_bytes: size })
+        Ok(Saved { target: if target.is_empty() { "Desktop".into() } else { target.clone() }, name: out.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: out.to_string_lossy().into_owned(), size_bytes: size })
     })();
 
+    // A closed game is saved once; the next press saves what is recorded now.
+    if from_closed && result.is_ok() {
+        let mut ended = r.ended.lock().unwrap();
+        if ended.as_ref().is_some_and(|e| e.session.dir == dir) {
+            *ended = None;
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     // Back to recording.
+    // Only if nothing changed meanwhile: the recorder may have been switched off or lost its game during the save.
     let now = r.status();
-    set_status(app, "recording", &prev.target, now.buffered.max(prev.buffered), "");
+    if now.state == "saving" {
+        let state = if prev.state == "saving" { "recording" } else { &prev.state };
+        set_status(app, state, &prev.target, now.buffered.max(prev.buffered), &prev.message);
+    }
     match &result {
         Ok(saved) => {
             let _ = app.emit("replay-saved", saved.clone());
@@ -1038,8 +1225,25 @@ pub fn toast_message(app: &AppHandle, title: &str, sub: &str, path: Option<&str>
 }
 
 fn show_toast(app: &AppHandle, q: String) {
+    let app = app.clone();
+    std::thread::spawn(move || toast_window(&app, q));
+}
+
+/// Builds the toast and closes it after a few seconds. Runs on its own thread because it waits.
+fn toast_window(app: &AppHandle, q: String) {
+    static CURRENT: Mutex<u64> = Mutex::new(0); // number of the toast on screen
+    let mut current = CURRENT.lock().unwrap();
+    *current += 1;
+    let mine = *current;
     if let Some(old) = app.get_webview_window("toast") {
-        let _ = old.close();
+        let _ = old.destroy();
+        // The name is only free again once the old window is really gone.
+        for _ in 0..50 {
+            if app.get_webview_window("toast").is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     let (w, h) = (264.0, 62.0);
     let mut x = 40.0;
@@ -1062,14 +1266,16 @@ fn show_toast(app: &AppHandle, q: String) {
         .focused(false)
         .shadow(true)
         .build();
+    drop(current);
     if win.is_ok() {
-        let app = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(6));
+        std::thread::sleep(Duration::from_secs(6));
+        // A newer toast has its own six seconds.
+        let current = CURRENT.lock().unwrap();
+        if *current == mine {
             if let Some(w) = app.get_webview_window("toast") {
                 let _ = w.close();
             }
-        });
+        }
     }
 }
 
@@ -1499,22 +1705,26 @@ mod hook {
         let mut hit = false;
         {
             let mut binds = BINDS.lock().ok()?;
+            let is = |b: &Bind| match b.combo.3 {
+                Key::Scan(sc, e) => kb.scanCode == sc && ext == e,
+                Key::Vk(vk) => kb.vkCode == vk,
+            };
+            // Letting go of Ctrl or Shift before the key itself makes the key-up look like another combo
+            // (plain Print Screen): this press has already done its work.
+            let pressed = binds.iter().any(|b| b.down && is(b));
+            let picked = up && binds.iter().any(|b| is(b)) && PICKED_VK.swap(0, Ordering::SeqCst) == kb.vkCode;
             for b in binds.iter_mut() {
-                let is = match b.combo.3 {
-                    Key::Scan(sc, e) => kb.scanCode == sc && ext == e,
-                    Key::Vk(vk) => kb.vkCode == vk,
-                };
-                if !is {
+                if !is(b) {
                     continue;
                 }
-                if up && PICKED_VK.swap(0, Ordering::SeqCst) == kb.vkCode {
+                if picked {
                     hit = true;
                     b.down = false;
                 } else if up {
                     let was_down = std::mem::replace(&mut b.down, false);
                     if (b.combo.0, b.combo.1, b.combo.2) == (c, a, sh) {
                         hit = true;
-                        if !was_down {
+                        if !was_down && !pressed {
                             fire = Some(b.id);
                         }
                     } else if was_down {
@@ -1633,7 +1843,7 @@ mod hook {
                     }
                     if msg == WM_KEYUP || msg == WM_SYSKEYUP {
                         DOWN.store(false, Ordering::SeqCst);
-                        if mods && BLOCK.load(Ordering::SeqCst) {
+                        if mods && BLOCK.load(Ordering::SeqCst) && recorder_on() {
                             return 1;
                         }
                     } else if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
@@ -1649,7 +1859,7 @@ mod hook {
                                     });
                                 }
                             }
-                            if BLOCK.load(Ordering::SeqCst) {
+                            if BLOCK.load(Ordering::SeqCst) && recorder_on() {
                                 return 1;
                             }
                         }
@@ -1658,6 +1868,11 @@ mod hook {
             }
         }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    /// With instant replay off the save key belongs to everybody else: it must not be swallowed.
+    fn recorder_on() -> bool {
+        APP.get().map(|a| a.state::<Replay>().is_enabled()).unwrap_or(false)
     }
 
     fn start() {
@@ -1793,5 +2008,34 @@ mod pace_tests {
         assert!(out > 480 && out <= 490, "{out}");
         // half a second ahead: cut at once
         assert!(keep_pace(chunk(480), 48000 + 24000, 1.01).len() / 8 < 100);
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::{save_ended, upgrade, Config};
+    use std::time::Duration;
+
+    #[test]
+    fn a_closed_game_is_saved_before_the_desktop() {
+        let s = |n| Some(Duration::from_secs(n));
+        assert!(save_ended(None, s(5)) && save_ended(Some(false), s(5)));
+        assert!(!save_ended(Some(true), s(5))); // another game is on
+        assert!(!save_ended(Some(false), s(61)) && !save_ended(None, None));
+    }
+
+    #[test]
+    fn desktop_fallback_is_switched_on_once() {
+        // saved by an older version: switched on, the rest is kept
+        let mut c: Config = serde_json::from_str(r#"{"enabled":true,"length_secs":60,"fallback_desktop":false}"#).unwrap();
+        assert!(upgrade(&mut c));
+        assert!(c.fallback_desktop && c.enabled && c.length_secs == 60);
+        // turned off again afterwards: stays off
+        c.fallback_desktop = false;
+        let mut c: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(!upgrade(&mut c) && !c.fallback_desktop);
+        // a new install
+        let mut c = Config::default();
+        assert!(!upgrade(&mut c) && c.fallback_desktop);
     }
 }

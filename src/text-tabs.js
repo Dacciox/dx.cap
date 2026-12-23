@@ -36,6 +36,9 @@
     return t;
   }
   const hide = () => { root.hidden = true; };
+  function renamed(old, np) {
+    for (const t of tabs) if (t.path === old) { t.path = np; t.ed.renamed(np); }
+  }
   function close(t) {
     const wasActive = S === t && !root.hidden;
     t.ed.destroy();
@@ -47,5 +50,5 @@
   // Editor shortcuts (find, save, zoom, wrap) while a text tab is on screen. Nothing is stopped here: the editor's own
   // fields still get their keys, and main.js leaves everything else alone while a text tab is open.
   document.addEventListener("keydown", (e) => { if (S && !root.hidden) S.ed.key(e); }, true);
-  window.textEd = { open, activate, hide, close, hidden: () => root.hidden, get active() { return S; } };
+  window.textEd = { open, activate, hide, renamed, close, hidden: () => root.hidden, get active() { return S; } };
 })();

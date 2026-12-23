@@ -70,6 +70,18 @@ fn kind_of(p: &Path) -> Option<&'static str> {
     }
 }
 
+/// `.ts` and `.mts` are also TypeScript code. A small one counts as a video only when it looks like a transport
+/// stream inside: every 188 (or 192) byte packet starts with the same mark.
+fn is_code(p: &Path, size: u64) -> bool {
+    if size > 1_000_000 || !has_ext(p, &["ts", "mts"]) {
+        return false;
+    }
+    let mut b = Vec::new();
+    let read = std::fs::File::open(p).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 200), &mut b));
+    let mark = |i: usize| b.get(i) == Some(&0x47);
+    read.is_ok() && !(mark(0) && mark(188)) && !(mark(4) && mark(196))
+}
+
 /// All videos under `root` (subfolders included), newest first.
 pub fn list(root: &str) -> Result<Vec<Entry>, String> {
     let root = PathBuf::from(root);
@@ -90,6 +102,9 @@ pub fn list(root: &str) -> Result<Vec<Entry>, String> {
                 }
             } else if ft.is_file() && kind_of(&p).is_some() && !name.contains("cliptrim-") {
                 let Ok(md) = e.metadata() else { continue };
+                if is_code(&p, md.len()) {
+                    continue;
+                }
                 let folder = p
                     .parent()
                     .and_then(|d| d.strip_prefix(&root).ok())
@@ -249,5 +264,26 @@ mod tests {
     #[test]
     fn duration_parse() {
         assert_eq!(parse_duration("  Duration: 00:01:02.50, start"), Some(62.5));
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+
+    #[test]
+    fn typescript_is_not_a_video() {
+        let dir = std::env::temp_dir().join(format!("dxcap-lib-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stream = |first: usize, step: usize| (0..step * 3).map(|i| if i % step == first { 0x47 } else { 0 }).collect::<Vec<u8>>();
+        std::fs::write(dir.join("code.ts"), "Get".repeat(200)).unwrap();
+        std::fs::write(dir.join("empty.mts"), "").unwrap();
+        std::fs::write(dir.join("clip.ts"), stream(0, 188)).unwrap();
+        std::fs::write(dir.join("camera.mts"), stream(4, 192)).unwrap();
+        std::fs::write(dir.join("clip.mp4"), "x").unwrap();
+        let mut names: Vec<String> = list(dir.to_str().unwrap()).unwrap().into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["camera.mts", "clip.mp4", "clip.ts"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

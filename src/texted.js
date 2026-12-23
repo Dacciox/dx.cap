@@ -141,7 +141,9 @@ window.createTextEditor = function createTextEditor({ root, invoke, onChange = (
   }
   const queueDraft = () => { clearTimeout(draftT); draftT = setTimeout(flushDraft, 300); };
 
+  let opening = 0; // two files opened right after each other: only the last one counts
   async function open(p) {
+    const my = ++opening;
     if (loaded && p !== path) flushDraft();
     loaded = false;
     path = p;
@@ -152,11 +154,13 @@ window.createTextEditor = function createTextEditor({ root, invoke, onChange = (
     let f;
     try { f = await invoke("read_text", { path: p }); }
     catch (e) {
+      if (my !== opening) return;
       ed.value = ""; ed.disabled = true; mirror.textContent = ""; gut.textContent = "";
       $("tmsg-t").textContent = String(e);
       $("tmsg").hidden = false;
       return;
     }
+    if (my !== opening) return;
     ed.disabled = false;
     saved = f.text; encoding = f.encoding; eol = f.eol; size = f.size;
     let draft = null;
@@ -175,11 +179,16 @@ window.createTextEditor = function createTextEditor({ root, invoke, onChange = (
 
   async function save() {
     if (!loaded) return;
+    const p = path, text = ed.value; // typing can go on while it is written
     try {
-      const r = await invoke("write_text", { path, text: ed.value, encoding, eol });
-      saved = ed.value; encoding = r.encoding; size = r.size;
+      const r = await invoke("write_text", { path: p, text, encoding, eol });
+      if (p !== path || !loaded) { // another file was opened meanwhile: its state isn't ours to touch
+        try { if (JSON.parse(localStorage.getItem(draftKey(p)) || "null")?.text === text) localStorage.removeItem(draftKey(p)); } catch {}
+        return;
+      }
+      saved = text; encoding = r.encoding; size = r.size;
       $("tenc").textContent = { "utf-8": "UTF-8", "utf-8-bom": "UTF-8 with BOM", "utf-16le": "UTF-16 LE", "utf-16be": "UTF-16 BE", "windows-1252": "ANSI" }[encoding] || encoding;
-      try { localStorage.removeItem(draftKey(path)); } catch {}
+      flushDraft(); // clears the draft, or keeps what was typed meanwhile
       $("trestore").hidden = true;
       render();
       flash("Saved");
@@ -287,8 +296,14 @@ window.createTextEditor = function createTextEditor({ root, invoke, onChange = (
     else if (k === "F3") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
   }
   function stop() { flushDraft(); }
+  function renamed(np) { // the file has a new name: go on under it, the draft too
+    if (loaded) try { localStorage.removeItem(draftKey(path)); } catch {}
+    path = np;
+    $("tname").textContent = fileName(np);
+    flushDraft();
+  }
   const destroy = () => { flushDraft(); window.removeEventListener("beforeunload", flushDraft); window.removeEventListener("resize", schedule); document.removeEventListener("visibilitychange", onVis); };
-  return { open, key, stop, flushDraft, save, destroy, refresh: () => { render(); }, focus: () => ed.focus(), dirty, path: () => path };
+  return { open, key, stop, renamed, flushDraft, save, destroy, refresh: () => { render(); }, focus: () => ed.focus(), dirty, path: () => path };
 
 };
 })();

@@ -346,7 +346,11 @@ pub fn recycle(path: &str) -> Result<(), String> {
     };
     let full = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
     // SHFileOperation wants a plain path (no \\?\ prefix), double-NUL terminated.
-    let plain = full.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let full = full.to_string_lossy();
+    let plain = match full.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"), // a network drive
+        None => full.trim_start_matches(r"\\?\").to_string(),
+    };
     let mut from: Vec<u16> = std::ffi::OsStr::new(&plain).encode_wide().collect();
     from.extend([0, 0]);
     let mut op = SHFILEOPSTRUCTW {
