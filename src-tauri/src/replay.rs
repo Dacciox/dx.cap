@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const SEG_SECS: u32 = 2;
@@ -412,7 +412,8 @@ fn ffmpeg_error() -> String {
     t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(160).collect()
 }
 
-fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: &[u16]) -> Result<Child, String> {
+/// `resume`: where an interrupted recording in `dir` goes on (seconds already recorded, next segment number).
+fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: &[u16], resume: (f64, u32)) -> Result<Child, String> {
     let (max_h, fps, kbps) = scale_for(&cfg.quality);
     let mut c = ffmpeg::command();
     // Desktop Duplication (ddagrab): no cursor flicker, and it sees fullscreen games. When it is busy
@@ -425,7 +426,9 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
     } else {
         format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={}", cfg.capture_cursor as u8)
     };
-    c.args(["-loglevel", "error", "-f", "lavfi", "-i", &src]);
+    // -xerror: when Windows takes the screen away (lock screen, UAC prompt, display change), ddagrab fails for good.
+    // Without it FFmpeg drops the picture and goes on with the sound alone; it has to exit, so it is started again.
+    c.args(["-xerror", "-loglevel", "error", "-f", "lavfi", "-i", &src]);
     for port in audio_ports {
         c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{port}")]);
     }
@@ -440,13 +443,16 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
         c.args(["-af", "aresample=async=1"]);
     }
     c.args(encoder_args(kbps));
-    c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &format!("expr:gte(t,n_forced*{SEG_SECS})")]);
+    // Counted from the last keyframe: after a pause in the picture, "n_forced * 2 s" would make every frame a keyframe (and a segment) to catch up.
+    let every = format!("expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+{}))", SEG_SECS as f64 - 0.001);
+    c.args(["-g", &(fps * SEG_SECS).to_string(), "-force_key_frames", &every]);
     if !audio_ports.is_empty() {
         c.args(["-c:a", "aac", "-b:a", "160k"]);
     }
     c.args(["-f", "segment", "-segment_time", &SEG_SECS.to_string(), "-segment_format", "mpegts", "-reset_timestamps", "0"]);
     // Without this the segment being written stays at 0 bytes until it closes, so a save would miss the last <=2 s.
     c.args(["-segment_format_options", "flush_packets=1"]);
+    c.args(["-initial_offset", &format!("{:.3}", resume.0), "-segment_start_number", &resume.1.to_string()]);
     c.arg(dir.join("seg_%09d.ts")); // wide enough that names keep sorting by age, however long it records
     // FFmpeg's complaints go to a small file so a failed start can say why (see ffmpeg_error).
     let err = std::fs::File::create(ffmpeg_log()).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
@@ -454,14 +460,30 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
     c.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))
 }
 
-/// Duration of a (possibly still growing) segment, from FFmpeg's banner.
-fn seg_secs(p: &Path) -> Option<f64> {
+/// Start and duration of a (possibly still growing) segment, from FFmpeg's banner.
+fn seg_times(p: &Path) -> Option<(f64, f64)> {
     let out = ffmpeg::command().arg("-i").arg(p).stdout(Stdio::null()).stderr(Stdio::piped()).output().ok()?;
-    let t = String::from_utf8_lossy(&out.stderr).into_owned();
-    let d = t.split("Duration:").nth(1)?.trim_start().split(',').next()?.trim().to_string();
-    let mut it = d.split(':');
+    parse_times(&String::from_utf8_lossy(&out.stderr))
+}
+
+fn parse_times(banner: &str) -> Option<(f64, f64)> {
+    let line = banner.split("Duration:").nth(1)?.lines().next()?;
+    let mut it = line.split(',').next()?.trim().split(':');
     let (h, m, sec): (f64, f64, f64) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-    Some(h * 3600.0 + m * 60.0 + sec)
+    let start = line.split("start:").nth(1).and_then(|t| t.split(',').next()?.trim().parse().ok()).unwrap_or(0.0);
+    Some((start, h * 3600.0 + m * 60.0 + sec))
+}
+
+fn seg_number(p: &Path) -> Option<u32> {
+    p.file_stem()?.to_str()?.strip_prefix("seg_")?.parse().ok()
+}
+
+/// Where a recording that was interrupted goes on in the same folder: seconds recorded so far, next segment number.
+fn resume_point(dir: &Path) -> Option<(f64, u32)> {
+    const TS_START: f64 = 1.4; // FFmpeg's MPEG-TS files begin at 1.4 s
+    let last = segments(dir).pop()?;
+    let (start, secs) = seg_times(&last)?;
+    Some(((start + secs - TS_START).max(0.0), seg_number(&last)? + 1))
 }
 
 fn segments(dir: &Path) -> Vec<PathBuf> {
@@ -472,6 +494,21 @@ fn segments(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// How long an interrupted recording waits to be continued (a UAC prompt, a short look at the lock screen).
+const RESUME_WITHIN: Duration = Duration::from_secs(60);
+/// No new segment for this long: the picture has stopped, whatever FFmpeg is doing.
+const STALLED: Duration = Duration::from_secs(SEG_SECS as u64 * 4);
+
+/// The recorder's rounds are this far apart only when the PC was asleep.
+const SLEPT: Duration = Duration::from_secs(20);
+
+/// A recording whose capture broke off. Its session stays in place, so it can still be saved, and the next start continues it.
+struct Broken {
+    hwnd: Option<isize>,
+    screen: (i32, i32, i32, i32),
+    at: Instant,
+}
+
 fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mutex<Option<Session>>>) {
     let root = work_dir();
     let _ = std::fs::remove_dir_all(&root);
@@ -480,6 +517,17 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
     let mut fails: Vec<Instant> = Vec::new();
     let mut n = 0u32;
     let mut last_target: Option<Target> = None;
+    let mut broken: Option<Broken> = None;
+    let drop_session = |keep_game: bool| {
+        let old = session.lock().unwrap().take();
+        match old {
+            Some(s) if s.game && keep_game && !segments(&s.dir).is_empty() => set_ended(&app, Some(s)),
+            Some(s) => {
+                let _ = std::fs::remove_dir_all(&s.dir);
+            }
+            None => {}
+        }
+    };
 
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(400));
@@ -489,6 +537,10 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             break;
         }
         set_ended(&app, None);
+        if broken.as_ref().is_some_and(|b| b.at.elapsed() >= RESUME_WITHIN) {
+            broken = None;
+            drop_session(false);
+        }
         if Instant::now() < sleep_until_ok {
             continue;
         }
@@ -513,8 +565,21 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             target = None;
         }
 
-        n += 1;
-        let dir = root.join(format!("s{n}"));
+        // Continue a recording that broke off if it is still about the same window and screen; otherwise start a new one.
+        let hwnd = target.as_ref().map(|t| t.hwnd);
+        let screen = output_rect(&cfg, target.as_ref());
+        let again = broken.as_ref().filter(|b| b.hwnd == hwnd && b.screen == screen).and_then(|_| {
+            let dir = session.lock().unwrap().as_ref()?.dir.clone();
+            let at = resume_point(&dir)?;
+            Some((dir, at))
+        });
+        if again.is_none() && broken.take().is_some() {
+            drop_session(true);
+        }
+        let (dir, resume) = again.unwrap_or_else(|| {
+            n += 1;
+            (root.join(format!("s{n}")), (0.0, 0))
+        });
         let _ = std::fs::create_dir_all(&dir);
         let name = target.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| "Desktop".into());
         let sources = sources_for(&cfg, target.as_ref());
@@ -558,7 +623,7 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             }
         };
         let used_wgc = USE_WGC.load(Ordering::SeqCst);
-        let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, &ports) {
+        let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, &ports, resume) {
             Ok(c) => c,
             Err(e) => {
                 audio_stop.store(true, Ordering::SeqCst);
@@ -572,8 +637,18 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let started = Instant::now();
         let mut ticks = 0u32;
         let mut ended_by_exit = false;
+        let mut stalled = false;
+        let mut slept = false;
+        let mut newest: (Option<PathBuf>, Instant) = (None, started);
+        let mut round = SystemTime::now(); // the wall clock: it goes on during sleep on every system
         loop {
             if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            // Back from sleep mode: the files now hold a jump over all that time, so start with an empty buffer.
+            let before = std::mem::replace(&mut round, SystemTime::now());
+            if round.duration_since(before).is_ok_and(|d| d >= SLEPT) {
+                slept = true;
                 break;
             }
             if let Ok(Some(_)) = child.try_wait() {
@@ -599,6 +674,12 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             for old in segs.iter().take(segs.len().saturating_sub(keep)) {
                 let _ = std::fs::remove_file(old);
             }
+            if segs.last() != newest.0.as_ref() {
+                newest = (segs.last().cloned(), Instant::now());
+            } else if newest.1.elapsed() >= STALLED {
+                stalled = true;
+                break;
+            }
             set_ended(&app, None);
             if ticks % 5 == 0 {
                 let buffered = (segs.len().saturating_sub(1) as u32 * SEG_SECS).min(cfg.length_secs);
@@ -607,17 +688,28 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             ticks += 1;
             std::thread::sleep(Duration::from_millis(400));
         }
+        audio_stop.store(true, Ordering::SeqCst);
         let _ = child.kill();
         let _ = child.wait();
-        audio_stop.store(true, Ordering::SeqCst);
         join_audio(audio);
-        // A game that closed can still be saved for a moment: people press the key after the last round, too.
-        let done = session.lock().unwrap().take();
-        match done {
-            Some(s) if s.game && !stop.load(Ordering::SeqCst) && !segments(&dir).is_empty() => set_ended(&app, Some(s)),
-            _ => {
-                let _ = std::fs::remove_dir_all(&dir);
+        let last = segments(&dir).pop();
+        if slept {
+            log("replay: the PC was asleep, starting a new recording");
+            broken = None;
+            drop_session(false);
+        } else if (ended_by_exit || stalled) && last.is_some() && !stop.load(Ordering::SeqCst) {
+            // The capture broke off: go on in the same folder. A start that recorded nothing doesn't extend the wait.
+            let recorded = last.and_then(|p| seg_number(&p)).is_some_and(|k| k >= resume.1);
+            let at = broken.take().filter(|_| !recorded).map(|b| b.at).unwrap_or_else(Instant::now);
+            broken = Some(Broken { hwnd, screen, at });
+            if recorded {
+                let why = if stalled { "no new picture".into() } else { ffmpeg_error() };
+                log(&format!("replay: the capture of {name} stopped after {} s ({why}), starting it again", started.elapsed().as_secs()));
             }
+        } else {
+            // A game that closed can still be saved for a moment: people press the key after the last round, too.
+            broken = None;
+            drop_session(!stop.load(Ordering::SeqCst));
         }
         last_target = None;
 
@@ -640,7 +732,7 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
                 log(&format!("replay capture failed: {why}"));
                 let msg = if why.is_empty() { String::new() } else { format!(" FFmpeg said: {why}") };
                 set_status(&app, "blocked", &name, 0, &format!("Capture failed. The game may block screen capture (anti-cheat), or use exclusive fullscreen. Try borderless windowed.{msg}"));
-                sleep_until_ok = Instant::now() + Duration::from_secs(15);
+                sleep_until_ok = Instant::now() + Duration::from_secs(if target.is_some() { 15 } else { 5 }); // the desktop is back as soon as the PC is unlocked
                 fails.clear();
             } else {
                 sleep_until_ok = Instant::now() + Duration::from_secs(2);
@@ -706,7 +798,7 @@ fn audio_source_thread(listener: TcpListener, src: Source, stop: Arc<AtomicBool>
     while !stop.load(Ordering::SeqCst) {
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
         if want > written + 480 {
-            let n = (want - written) as usize;
+            let n = (want - written).min(48000) as usize;
             if out.write_all(&vec![0u8; n * 8]).is_err() {
                 return;
             }
@@ -881,7 +973,7 @@ fn capture_wasapi(out: &mut TcpStream, src: &Source, stop: &AtomicBool, t0: Inst
         let want = (start.elapsed().as_secs_f64() * 48000.0) as u64;
         // Only a real silence (no packets for 150 ms) is filled in; a packet that is merely late is not.
         if want > written + 7200 {
-            let n = (want - written - 1920) as usize;
+            let n = (want - written - 1920).min(48000) as usize; // at most 1 s at a time: after sleep mode hours can be missing
             out.write_all(&vec![0u8; n * 8]).map_err(|e| e.to_string())?;
             written += n as u64;
         }
@@ -1075,7 +1167,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         // Cuts can only be made at segment boundaries without re-encoding, and the newest segment is only partly
         // written. Everything before it is SEG_SECS long, so the total is known: when dropping the oldest segment
         // lands closer to the wanted length, do that. The end (the moment of the key press) is never trimmed.
-        let newest_len = seg_secs(segs.last().unwrap()).unwrap_or(SEG_SECS as f64).min(SEG_SECS as f64 + 0.5);
+        let newest_len = seg_times(segs.last().unwrap()).map(|t| t.1).unwrap_or(SEG_SECS as f64).min(SEG_SECS as f64 + 0.5);
         let total = SEG_SECS as f64 * (segs.len() - 1) as f64 + newest_len;
         if segs.len() > 1 && total - want as f64 > SEG_SECS as f64 / 2.0 {
             segs = &segs[1..];
@@ -1291,7 +1383,7 @@ mod win {
 
     const IGNORED_EXE: &[&str] = &[
         "explorer", "clip-trimmer", "dxcap", "applicationframehost", "searchhost", "startmenuexperiencehost", "shellexperiencehost",
-        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpv", "discord", "spotify", "obs64", "obs32", "taskmgr", "lockapp",
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpv", "discord", "spotify", "obs64", "obs32", "taskmgr", "lockapp", "logonui",
     ];
 
     pub fn alive(hwnd: isize) -> bool {
@@ -1364,7 +1456,7 @@ mod win {
             let mut cls = [0u16; 64];
             let n = GetClassNameW(hwnd, cls.as_mut_ptr(), 64);
             let class = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
-            if ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow"].contains(&class.as_str()) {
+            if ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "WindowsScreenSaverClass"].contains(&class.as_str()) {
                 return None;
             }
             let mut pid = 0u32;
@@ -1374,7 +1466,7 @@ mod win {
             }
             let exe = exe_of(pid).unwrap_or_default();
             let stem = exe.trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
-            if IGNORED_EXE.contains(&stem.to_lowercase().as_str()) {
+            if IGNORED_EXE.contains(&stem.to_lowercase().as_str()) || stem.to_lowercase().ends_with(".scr") {
                 return None;
             }
             let mut t = [0u16; 256];
@@ -2013,7 +2105,7 @@ mod pace_tests {
 
 #[cfg(test)]
 mod config_tests {
-    use super::{save_ended, upgrade, Config};
+    use super::{parse_times, save_ended, seg_number, upgrade, Config};
     use std::time::Duration;
 
     #[test]
@@ -2022,6 +2114,15 @@ mod config_tests {
         assert!(save_ended(None, s(5)) && save_ended(Some(false), s(5)));
         assert!(!save_ended(Some(true), s(5))); // another game is on
         assert!(!save_ended(Some(false), s(61)) && !save_ended(None, None));
+    }
+
+    #[test]
+    fn segment_times_and_numbers() {
+        let banner = "Input #0, mpegts, from 'seg_000000044.ts':\n  Duration: 01:02:03.50, start: 91.423222, bitrate: 512 kb/s\n  Program 1";
+        assert_eq!(parse_times(banner), Some((91.423222, 3723.5)));
+        assert_eq!(parse_times("Duration: N/A, start: 1.4, bitrate: N/A"), None);
+        assert_eq!(seg_number(std::path::Path::new("/x/s1/seg_000000044.ts")), Some(44));
+        assert_eq!(seg_number(std::path::Path::new("/x/s1/join-s1.ts")), None);
     }
 
     #[test]
