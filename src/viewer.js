@@ -1,7 +1,7 @@
-// Built-in viewers: image, audio and video in one small window. Opened by Explorer ("Open with"),
+// Built-in viewers: image, audio, video, text and canvas in one small window. Opened by Explorer ("Open with"),
 // by the clip library, or by dropping files on it. Which one is shown depends on the file's extension.
 const { invoke, convertFileSrc } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const { listen, emit } = window.__TAURI__.event;
 const { getCurrentWebview } = window.__TAURI__.webview;
 const { getCurrentWindow } = window.__TAURI__.window;
 
@@ -11,8 +11,9 @@ const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|avif)$/i;
 const AUDIO_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff)$/i;
 const VIDEO_RE = /\.(mp4|mov|mkv|webm|avi|m4v|ts|mts|m2ts|flv|wmv|3gp)$/i;
 const TEXT_RE = /\.(txt|md|log|srt|csv|json|ini|cfg|conf|ya?ml|toml|xml|nfo|bat|cmd|ps1|sh|py|js|css|html?)$/i;
+const CANVAS_RE = /\.dxcanvas$/i;
 const EDITABLE_IMAGE_RE = /\.(png|jpe?g|webp|bmp)$/i; // what the screenshot editor takes
-const kindOf = (p) => (IMAGE_RE.test(p) ? "image" : AUDIO_RE.test(p) ? "audio" : VIDEO_RE.test(p) ? "video" : TEXT_RE.test(p) ? "text" : null);
+const kindOf = (p) => (IMAGE_RE.test(p) ? "image" : AUDIO_RE.test(p) ? "audio" : VIDEO_RE.test(p) ? "video" : TEXT_RE.test(p) ? "text" : CANVAS_RE.test(p) ? "canvas" : null);
 const fmt = (t) => {
   t = Math.max(0, Math.floor(t || 0));
   const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
@@ -67,15 +68,15 @@ const setTitle = (text) => {
 };
 const editInApp = (path) => invoke("open_clip", { path });
 
-let current = null; // "image" | "audio" | "video"
-const views = { image: $("v-image"), audio: $("v-audio"), video: $("v-video"), text: $("v-text") };
+let current = null; // "image" | "audio" | "video" | "text" | "canvas"
+const views = { image: $("v-image"), audio: $("v-audio"), video: $("v-video"), text: $("v-text"), canvas: $("v-canvas") };
 function show(kind) {
-  if (current && current !== kind) { audio.stop(); video.stop(); text.stop(); }
+  if (current && current !== kind) { audio.stop(); video.stop(); text.stop(); board.stop(); }
   current = kind;
   for (const [k, el] of Object.entries(views)) el.hidden = k !== kind;
 }
 
-async function openPaths(paths) {
+async function openPaths(paths, fresh = false) {
   paths = (paths || []).filter(Boolean);
   if (!paths.length) return;
   const kind = kindOf(paths[0]);
@@ -84,7 +85,8 @@ async function openPaths(paths) {
   if (kind === "image") await image.open(paths[0]);
   else if (kind === "audio") await audio.openMany(paths);
   else if (kind === "text") await text.open(paths[0]);
-  else await video.open(paths[0]);
+  else if (kind === "canvas") board.open(paths[0]);
+  else video.open(paths[0], fresh);
 }
 
 // ============================================================ IMAGE
@@ -639,7 +641,31 @@ const video = (() => {
   const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const fmtRate = (r) => r + "×";
 
-  function open(p) {
+  // Fullscreen for a canvas (canvas.html openPlayer): go on where the canvas was. A page may not go fullscreen by itself
+  // without a click, so the window does. Leaving it goes back to the canvas: a window opened just for this closes again.
+  let forCanvas = null; // { closes }
+  function fromCanvas(fresh) {
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem("playerStart") || "null"); localStorage.removeItem("playerStart"); } catch {}
+    if (!s || s.path !== path || Date.now() - s.at > 15000) return;
+    if (s.t) v.addEventListener("loadedmetadata", () => { v.currentTime = s.t; }, { once: true });
+    forCanvas = { closes: fresh };
+    wrap.classList.add("fs");
+    getCurrentWindow().setFullscreen(true).catch(() => {});
+    wake();
+  }
+  async function backToCanvas() {
+    const { closes } = forCanvas;
+    forCanvas = null;
+    v.pause();
+    await emit("canvas-video", { path, t: v.currentTime }).catch(() => {});
+    if (closes) return getCurrentWindow().close();
+    wrap.classList.remove("fs");
+    getCurrentWindow().setFullscreen(false).catch(() => {});
+  }
+
+  function open(p, fresh) {
+    if (forCanvas) { wrap.classList.remove("fs"); forCanvas = null; getCurrentWindow().setFullscreen(false).catch(() => {}); }
     path = p;
     $("vmsg").hidden = true;
     v.src = convertFileSrc(p);
@@ -648,6 +674,7 @@ const video = (() => {
     $("vedit").hidden = false;
     setTitle(fileName(p));
     sync();
+    fromCanvas(fresh);
     v.play().catch(() => {});
   }
   function stop() { v.pause(); }
@@ -690,7 +717,7 @@ const video = (() => {
       toast(`Saved ${fileName(out)}`);
     } catch (e) { toast(String(e)); }
   }
-  const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen().catch(() => {}));
+  const fullscreen = () => (forCanvas ? backToCanvas() : document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen().catch(() => {}));
 
   put("vplay", "play", 18); put("vback", "prev", 17); put("vfwd", "next", 17); put("vsnap", "snap", 17); put("vmute", "vol", 17); put("vfull", "full", 17);
   $("bigplay").innerHTML = ico("play", 30);
@@ -770,6 +797,7 @@ const video = (() => {
     else if (k === "m" || k === "M") $("vmute").click();
     else if (k === "s" || k === "S") snap();
     else if (k === "f" || k === "F") fullscreen();
+    else if (k === "Escape" && forCanvas) backToCanvas();
   }
   return { open, stop, key };
 })();
@@ -786,6 +814,45 @@ const text = (() => {
   return { open: (p) => make().open(p), key: (e) => ed?.key(e), stop: () => ed?.stop(), flushDraft: () => ed?.flushDraft() };
 })();
 
+// ============================================================ CANVAS
+// The canvas editor, the same one as in the app's canvas tabs (canvas-host.js). The two stay in step when both show one file.
+const board = (() => {
+  let host = null;
+  function stop() {
+    if (!host) return;
+    host.flush();
+    host.destroy();
+    host = null;
+  }
+  function open(p) {
+    if (host?.path === p) return;
+    stop();
+    setTitle(stem(p));
+    const h = host = createCanvasHost({
+      root: $("v-canvas"),
+      path: p,
+      onChange: () => {},
+      onRename: async (name) => {
+        await h.flush();
+        const old = h.path, np = await invoke("rename_file", { path: old, name });
+        renamed(old, np);
+        emit("file-renamed", { old, path: np });
+      },
+    });
+    host.show();
+  }
+  const stem = (p) => fileName(p).replace(CANVAS_RE, "");
+  function renamed(old, np) {
+    if (host?.path !== old) return;
+    host.renamed(np);
+    setTitle(stem(np));
+  }
+  listen("file-renamed", ({ payload: p }) => renamed(p.old, p.path));
+  // Its file went to the Recycle Bin: nothing left to show (and nothing may be written back).
+  listen("file-deleted", ({ payload: p }) => { if (host?.path === p.path) { host.destroy(); host = null; getCurrentWindow().close(); } });
+  return { open, stop, flush: async () => host?.flush(), drop: (paths, pos) => host?.drop(paths, pos), hover: (on) => host?.hover(on) };
+})();
+
 // ============================================================ window-level wiring
 // Own title bar: window buttons + always-on-top pin (remembered across viewers).
 {
@@ -795,7 +862,11 @@ const text = (() => {
   $("wpin").onclick = togglePin;
   $("wmin").onclick = () => win.minimize();
   $("wmax").onclick = () => win.toggleMaximize();
-  $("wclose").onclick = () => { text.flushDraft(); win.close(); };
+  $("wclose").onclick = async () => {
+    text.flushDraft();
+    await Promise.race([board.flush(), new Promise((r) => setTimeout(r, 3000))]); // a canvas saves itself
+    win.close();
+  };
   // Double-click to maximize comes from data-tauri-drag-region; a second handler here would undo it.
   if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
   document.addEventListener("keydown", (e) => {
@@ -836,6 +907,11 @@ document.addEventListener("contextmenu", (e) => { if (!e.target.closest("#queue,
 // Dropped files (the webview reports real paths): audio dropped on the player may build a playlist, anything else opens.
 getCurrentWebview().onDragDropEvent((ev) => {
   const t = ev.payload.type;
+  if (current === "canvas") { // files go onto the canvas
+    board.hover(t === "enter" || t === "over");
+    if (t === "drop" && ev.payload.paths?.length) board.drop(ev.payload.paths, ev.payload.position);
+    return;
+  }
   if (t === "over" || t === "enter") $("app").classList.toggle("dragover", current === "audio");
   else if (t === "leave" || t === "cancel") $("app").classList.remove("dragover");
   else if (t === "drop") {
@@ -849,4 +925,4 @@ getCurrentWebview().onDragDropEvent((ev) => {
 });
 
 listen("viewer-open", ({ payload }) => openPaths(payload));
-invoke("viewer_initial").then((p) => p && openPaths(p));
+invoke("viewer_initial").then((p) => p && openPaths(p, true));

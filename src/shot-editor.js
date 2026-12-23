@@ -504,11 +504,12 @@
   }
   // Returns false when the user keeps a tab with unsaved changes.
   function closeTab(t) {
+    if (t === S) closeText(true); // text still being typed counts as a change
     if (t.dirty && !confirm("Close without saving your changes?")) return false;
     const wasActive = S === t && !root.hidden;
     tabs.splice(tabs.indexOf(t), 1);
     if (S === t) { S = null; root.hidden = true; }
-    emit("shot-closed", { shot: t, wasActive });
+    emit("shot-closed", { tab: t, wasActive });
     return true;
   }
 
@@ -526,12 +527,11 @@
   $("se-crop-no").onclick = () => { S.crop = null; $("se-cropbar").hidden = true; draw(); };
   document.addEventListener("keydown", (e) => {
     if (!S || root.hidden || !$("confirm").hidden) return;
-    if (e.target.closest?.("textarea.se-text")) return; // typing in the text box
+    if (e.target.closest?.("textarea, input")) return; // typing (a text on the picture, or the file name)
     e.stopPropagation();
     if (e.code === "Space") return;
     const k = e.key.toLowerCase();
-    if (e.ctrlKey && e.key === "Tab") { e.preventDefault(); emit("tab-cycle", e.shiftKey ? -1 : 1); }
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "w") { e.preventDefault(); closeTab(S); }
+    if (e.key === "F2") { e.preventDefault(); $("se-name").click(); }
     else if (e.key === "Escape") { if (S.crop) { S.crop = null; $("se-cropbar").hidden = true; draw(); } else emit("shot-library"); }
     else if (e.key === "Enter" && S.crop) applyCrop();
     else if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); }
@@ -548,6 +548,11 @@
       if (t) setTool(t);
     }
   }, true);
+  window.nameField($("se-name"), {
+    stem: () => fileOf(S.path).replace(/\.[^.]+$/, ""),
+    commit: (name) => window.renamePath(S.path, name),
+    fail: (e) => msg(e, 6000),
+  });
   window.addEventListener("resize", () => { applyZoom(); draw(); });
   $("se-zoom").onclick = () => { if (S) { S.fit = true; applyZoom(); } };
   $("se-zoom").ondblclick = () => { if (S) zoomTo(1); };

@@ -254,6 +254,25 @@ fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
     }
 }
 
+/// The files on the clipboard (copied in the library, in Explorer, ...), with their full paths. Empty when it holds something else.
+/// The page's own paste event only gets the contents of the files, not where they are.
+#[tauri::command]
+fn clipboard_files() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        use clipboard_win::{formats::FileList, Clipboard, Getter};
+        let mut out: Vec<String> = Vec::new();
+        if let Ok(_clip) = Clipboard::new_attempts(10) {
+            let _ = FileList.read_clipboard(&mut out);
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 #[tauri::command]
 fn cancel(runner: State<'_, Runner>) {
     runner.cancel();
@@ -261,7 +280,7 @@ fn cancel(runner: State<'_, Runner>) {
 
 // ---------------------------------------------------------------- viewers
 
-/// Open the built-in viewer (image, audio or video, by extension). Several audio files become a playlist.
+/// Open the built-in viewer (image, audio, video, text or canvas, by extension). Several audio files become a playlist.
 /// Must be async: building a window from a synchronous command runs on the main thread and deadlocks on Windows.
 #[tauri::command]
 async fn open_viewer(app: AppHandle, paths: Vec<String>) {
@@ -733,7 +752,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file, read_canvas, write_canvas, create_canvas_file, open_url, set_unsaved, close_anyway])
+        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, clipboard_files, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file, read_canvas, write_canvas, create_canvas_file, open_url, set_unsaved, close_anyway])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {
