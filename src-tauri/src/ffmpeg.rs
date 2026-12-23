@@ -273,6 +273,9 @@ pub struct Job {
     /// Level of each audio track in dB (indexed by track number, missing = 0), applied before mixing.
     #[serde(default)]
     pub levels: Vec<f64>,
+    /// Crop of the picture as [x, y, width, height] in source pixels (None = whole frame).
+    #[serde(default)]
+    pub crop: Option<[u32; 4]>,
     /// Set by `export` itself: the lossless cut came out bigger than the target, so compress instead.
     #[serde(skip)]
     pub no_copy: bool,
@@ -473,6 +476,19 @@ impl Job {
         (!v.is_empty()).then(|| v.join(","))
     }
 
+    /// The crop rectangle (x, y, w, h), kept inside the frame and snapped to even numbers
+    /// (the encoder needs them); None when there is no crop or it covers the whole frame.
+    pub fn crop_rect(&self, p: &Probe) -> Option<(u32, u32, u32, u32)> {
+        let [x, y, w, h] = self.crop?;
+        let (x, y) = (x.min(p.width.saturating_sub(2)) & !1, y.min(p.height.saturating_sub(2)) & !1);
+        let w = (w.min(p.width - x) & !1).max(2);
+        let h = (h.min(p.height - y) & !1).max(2);
+        if (x, y, w, h) == (0, 0, p.width & !1, p.height & !1) && p.width % 2 == 0 && p.height % 2 == 0 {
+            return None;
+        }
+        Some((x, y, w, h))
+    }
+
     fn any_audio(&self, p: &Probe) -> bool {
         p.has_audio || self.parts.iter().any(|x| x.probe.has_audio)
     }
@@ -497,6 +513,16 @@ impl Job {
 }
 
 pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
+    let cropped = job.crop_rect(p);
+    // From here on `p` is the picture that gets encoded: the cropped area, when there is a crop.
+    let shadow;
+    let p = match cropped {
+        Some((_, _, w, h)) => {
+            shadow = Probe { width: w, height: h, ..p.clone() };
+            &shadow
+        }
+        None => p,
+    };
     let srcs = job.srcs(p);
     let dur: f64 = srcs.iter().map(|x| x.end - x.start).sum();
     if dur < 0.1 {
@@ -543,6 +569,13 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
                     summary: "Joined clips are re-encoded at high quality into one file.".into(),
                     ..base
                 }
+            } else if cropped.is_some() {
+                Plan {
+                    mode: Mode::Reencode,
+                    est_mb: None,
+                    summary: "Cropping needs a re-encode: the cropped picture is encoded at high quality.".into(),
+                    ..base
+                }
             } else if job.exact {
                 Plan {
                     mode: Mode::Reencode,
@@ -572,7 +605,7 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
     };
 
     // Already small enough: no need to touch quality.
-    if !job.exact && !joined && !job.no_copy && copy_est_mb <= target * 0.95 {
+    if !job.exact && !joined && cropped.is_none() && !job.no_copy && copy_est_mb <= target * 0.95 {
         return Ok(named(Plan {
             summary: format!(
                 "Already fits: lossless cut (~{}), no compression needed.",
@@ -1069,6 +1102,9 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
 
 fn export_inner(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
     let pl = plan(job, p)?;
+    let crop = job.crop_rect(p);
+    let crop_vf = crop.map(|(x, y, w, h)| format!("crop={w}:{h}:{x}:{y}"));
+    let (eff_w, eff_h) = crop.map(|(_, _, w, h)| (w, h)).unwrap_or((p.width, p.height));
     let cuts = job.cuts(p);
     let srcs = job.srcs(p);
     let dims = job.joined().then_some((p.width, p.height, p.fps));
@@ -1114,7 +1150,11 @@ fn export_inner(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Re
         Mode::Reencode => {
             let (out, _) = output_path(input, "mp4", name);
             let post = job.post_a();
-            let vf = if is_odd(p) { vec![s(CROP_EVEN)] } else { vec![] };
+            let vf = match &crop_vf {
+                Some(c) => vec![c.clone()],
+                None if is_odd(p) => vec![s(CROP_EVEN)],
+                None => vec![],
+            };
             let (mut a, filtered) = source_args(&srcs, dims, audio, &vf, post.as_deref());
             if !filtered && !vf.is_empty() {
                 a.extend([s("-vf"), vf.join(",")]);
@@ -1146,9 +1186,12 @@ fn export_inner(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Re
             let passlog_s: String = passlog.to_string_lossy().into();
 
             let mut vf = vec![];
-            if (pl.width, pl.height) != (p.width, p.height) {
+            if let Some(c) = &crop_vf {
+                vf.push(c.clone());
+            }
+            if (pl.width, pl.height) != (eff_w, eff_h) {
                 vf.push(format!("scale={}:{}:flags=lanczos", pl.width, pl.height));
-            } else if is_odd(p) {
+            } else if crop.is_none() && is_odd(p) {
                 vf.push(s(CROP_EVEN));
             }
             if pl.fps_capped {
@@ -1404,8 +1447,26 @@ mod tests {
             tracks: vec![],
             levels: vec![],
             master_db: 0.0,
+            crop: None,
             no_copy: false,
         }
+    }
+
+    #[test]
+    fn crop_forces_reencode_and_plans_on_the_cropped_size() {
+        let p = probe_fixture(1920, 1080, 60.0, 120.0, 600.0);
+        let mut j = cuts(&[(0.0, 20.0)], None);
+        j.crop = Some([501, 0, 1081, 1080]); // odd numbers snap to even
+        assert_eq!(j.crop_rect(&p), Some((500, 0, 1080, 1080)));
+        let pl = plan(&j, &p).unwrap();
+        assert_eq!(pl.mode, Mode::Reencode);
+        assert_eq!((pl.width, pl.height), (1080, 1080));
+        j.crop = Some([0, 0, 1920, 1080]); // the whole frame is no crop
+        assert_eq!(j.crop_rect(&p), None);
+        assert_eq!(plan(&j, &p).unwrap().mode, Mode::Copy);
+        let mut small = cuts(&[(0.0, 20.0)], Some(500.0));
+        small.crop = Some([0, 0, 960, 540]);
+        assert_ne!(plan(&small, &p).unwrap().mode, Mode::Copy); // fits, but still has to be cropped
     }
 
     #[test]
