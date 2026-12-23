@@ -283,6 +283,11 @@ pub struct Job {
 pub struct Part {
     pub probe: Probe,
     pub segments: Vec<[f64; 2]>,
+    /// Its own audio tracks and levels, as in `Job`.
+    #[serde(default)]
+    pub tracks: Vec<usize>,
+    #[serde(default)]
+    pub levels: Vec<f64>,
 }
 
 /// One piece of the output: a stretch of one source file.
@@ -407,6 +412,16 @@ pub struct Plan {
     pub out_renamed: bool,
 }
 
+fn tracks_in(tracks: &[usize], p: &Probe) -> Vec<usize> {
+    let mut v: Vec<usize> = tracks.iter().copied().filter(|t| *t < p.audio_tracks.len().max(1)).collect();
+    v.sort_unstable();
+    v.dedup();
+    if v.is_empty() {
+        v.push(0);
+    }
+    v
+}
+
 impl Job {
     pub fn joined(&self) -> bool {
         !self.parts.is_empty()
@@ -420,10 +435,12 @@ impl Job {
             .map(|(a, b)| Src { path: p.path.clone(), start: a, end: b, audio: p.has_audio, tracks: self.tracks_of(p), db: self.db_of(p) })
             .collect();
         for part in &self.parts {
+            let tracks = tracks_in(&part.tracks, &part.probe);
+            let db: Vec<f64> = tracks.iter().map(|t| clamp_db(part.levels.get(*t).copied().unwrap_or(0.0))).collect();
             for [a, b] in &part.segments {
                 let (a, b) = (a.max(0.0), b.min(part.probe.duration));
                 if b - a >= 0.05 {
-                    v.push(Src { path: part.probe.path.clone(), start: a, end: b, audio: part.probe.has_audio, tracks: vec![0], db: vec![0.0] });
+                    v.push(Src { path: part.probe.path.clone(), start: a, end: b, audio: part.probe.has_audio, tracks: tracks.clone(), db: db.clone() });
                 }
             }
         }
@@ -432,13 +449,7 @@ impl Job {
 
     /// The chosen audio tracks that exist in the clip, or just the first.
     fn tracks_of(&self, p: &Probe) -> Vec<usize> {
-        let mut v: Vec<usize> = self.tracks.iter().copied().filter(|t| *t < p.audio_tracks.len().max(1)).collect();
-        v.sort_unstable();
-        v.dedup();
-        if v.is_empty() {
-            v.push(0);
-        }
-        v
+        tracks_in(&self.tracks, p)
     }
 
     /// Level in dB of each chosen track, in the order of `tracks_of`.
@@ -1413,7 +1424,7 @@ mod tests {
         other.path = "other.mp4".into();
         other.has_audio = false;
         let mut j = job(10.0, 30.0, None);
-        j.parts = vec![Part { probe: other, segments: vec![[0.0, 10.0]] }];
+        j.parts = vec![Part { probe: other, segments: vec![[0.0, 10.0]], tracks: vec![], levels: vec![] }];
         let pl = plan(&j, &p).unwrap();
         assert_eq!(pl.mode, Mode::Reencode);
         assert!((pl.duration - 30.0).abs() < 1e-6);
@@ -1637,6 +1648,38 @@ mod tests {
         let renamed = rename(out.to_str().unwrap(), "renamed: clip").unwrap();
         assert!(renamed.ends_with("renamed clip.mp4"));
         assert!(rename(renamed.to_str().unwrap(), "joined lossless").is_err());
+    }
+
+    /// Joined replays keep the tracks chosen for each clip: the added clip's second track must be heard.
+    #[test]
+    #[ignore]
+    fn joined_clips_keep_their_tracks() {
+        let dir = std::env::temp_dir().join("cliptrim-test-join");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = Runner::default();
+        let mut log = |st: &str, f: f64| { let _ = (st, f); };
+        // first track silent, second one a tone
+        let make = |n: &str| {
+            let f = dir.join(n);
+            assert!(Command::new("ffmpeg")
+                .args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=3", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                       "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-map", "0", "-map", "1", "-map", "2", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"])
+                .arg(&f).status().unwrap().success());
+            probe(f.to_str().unwrap()).unwrap()
+        };
+        let (a, b) = (make("a.mp4"), make("b.mp4"));
+        assert_eq!(b.audio_tracks.len(), 2);
+        let mut loud = |tracks: Vec<usize>, name: &str| {
+            let mut j = job(0.0, 3.0, None);
+            j.name = Some(name.into());
+            j.parts = vec![Part { probe: b.clone(), segments: vec![[0.0, 3.0]], tracks, levels: vec![] }];
+            let out = export(&r, &j, &a, &mut log).unwrap();
+            assert!((probe(out.to_str().unwrap()).unwrap().duration - 6.0).abs() < 0.15);
+            measure_loudness(out.to_str().unwrap(), &[[3.2, 6.0]], &[], &[]).unwrap_or(-99.0)
+        };
+        assert!(loud(vec![0], "first only") < -60.0);
+        assert!(loud(vec![0, 1], "both") > -40.0);
     }
 
     /// Odd dimensions (a cropped screen recording): re-encode, target, joined cuts and preview all work.

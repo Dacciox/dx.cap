@@ -243,7 +243,7 @@
   stage.addEventListener("pointerup", endPan);
   stage.addEventListener("pointercancel", endPan);
   window.addEventListener("keydown", (e) => {
-    if (e.code !== "Space" || !S || root.hidden || e.target.closest?.("input, textarea")) return;
+    if (e.code !== "Space" || !S || root.hidden || !$("confirm").hidden || e.target.closest?.("input, textarea")) return;
     e.preventDefault();
     space = true; stage.classList.add("spacepan");
   }, true);
@@ -505,7 +505,7 @@
   $("se-crop-ok").onclick = applyCrop;
   $("se-crop-no").onclick = () => { S.crop = null; $("se-cropbar").hidden = true; draw(); };
   document.addEventListener("keydown", (e) => {
-    if (!S || root.hidden) return;
+    if (!S || root.hidden || !$("confirm").hidden) return;
     if (e.target.closest?.("textarea.se-text")) return; // typing in the text box
     e.stopPropagation();
     if (e.code === "Space") return;

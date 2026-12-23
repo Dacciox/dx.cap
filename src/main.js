@@ -546,6 +546,14 @@ function paintJoin() {
   $("join-badge").hidden = !many;
   $("join-badge").textContent = many ? n : "";
 }
+// A clip that is added with its audio tracks untouched takes over the first clip's choice when it has the same
+// tracks (two replays), so "Desktop" or "Mic" doesn't drop out halfway. Its own tab shows it and can change it.
+function shareTracks(host, c) {
+  const live = host === state.clips[state.cur] ? state : host, names = (p) => JSON.stringify(p.audio_tracks || []);
+  if (names(live.probe) !== names(c.probe) || String(c.tracks) !== "0" || c.levels.some((l) => l)) return;
+  c.tracks = [...live.tracks];
+  c.levels = [...live.levels];
+}
 function closeJoin() { jpop().hidden = true; $("join-btn").classList.remove("open"); }
 function joinChanged() {
   renderJoinPop();
@@ -588,7 +596,7 @@ jpop().onclick = (e) => {
   if (row.dataset.open) { closeJoin(); return void pickFile(); }
   if (row.dataset.add) {
     const c = clipById(Number(row.dataset.add));
-    if (c) { (host.joins ||= []).push(c.id); c.joinedInto = host.id; joinChanged(); }
+    if (c) { shareTracks(host, c); (host.joins ||= []).push(c.id); c.joinedInto = host.id; joinChanged(); }
     return;
   }
   const c = clipById(Number(row.dataset.id));
@@ -1148,7 +1156,8 @@ function jobFrom(c) {
     levels: validLevels(c.levels, c.probe),
     parts: (c.joins || []).map(clipById).filter(Boolean).map((x) => {
       const live = x === state.clips[state.cur]; // the clip on screen has newer cuts than its saved copy
-      return { probe: live ? state.probe : x.probe, segments: (live ? state.cuts : x.cuts).map((k) => [k.a, k.b]) };
+      const s = live ? state : x;
+      return { probe: s.probe, segments: s.cuts.map((k) => [k.a, k.b]), tracks: validTracks(s.tracks, s.probe), levels: validLevels(s.levels, s.probe) };
     }),
   };
 }
@@ -1986,6 +1995,22 @@ $("tab-lib").onclick = showLibrary;
 // Screenshot editor events keep the tab row in step.
 window.addEventListener("shot-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "shot", ref: e.detail }));
 window.addEventListener("shot-change", renderTabs);
+// Unsaved screenshot edits: the app asks before it closes (text tabs keep theirs as a draft).
+let unsavedSent = 0;
+const unsavedShots = () => state.order.filter((e) => e.kind === "shot" && e.ref.dirty).length;
+function reportUnsaved() {
+  const n = unsavedShots();
+  if (n !== unsavedSent) { unsavedSent = n; invoke("set_unsaved", { count: n }); }
+}
+function askUnsaved(yes) {
+  const n = unsavedShots();
+  closeConfirm(false); // a question that was still open
+  return askConfirm(n === 1 ? "A screenshot has unsaved changes" : `${n} screenshots have unsaved changes`, "They are lost if you go on.", yes);
+}
+window.addEventListener("shot-change", reportUnsaved);
+listen("confirm-close", async ({ payload: quit }) => {
+  if (await askUnsaved(quit ? "Quit without saving" : "Close without saving")) invoke("close_anyway", { quit });
+});
 window.addEventListener("shot-library", showLibrary);
 // Text tabs (text-tabs.js) the same way.
 window.addEventListener("text-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "text", ref: e.detail }));
@@ -2000,6 +2025,7 @@ window.addEventListener("shot-closed", (e) => {
   const at = state.order.findIndex((x) => x.ref === e.detail.shot);
   if (at < 0) return;
   state.order.splice(at, 1);
+  reportUnsaved();
   afterRemove(at, e.detail.wasActive);
 });
 
@@ -2985,6 +3011,7 @@ function renderReplay() {
   $("rp-state").textContent = "· " + (names[state] ?? state);
   let sub = "";
   if (state === "recording") sub = `${fmtBuf(cfg.length_secs)} buffer`; // the configured length; no live counter
+  else if (state === "waiting" && st.last_game) sub = `${st.last_game} closed. You can still save it for a minute.`;
   else if (state === "waiting") sub = "Start a fullscreen or borderless game and it begins recording on its own.";
   else if (state === "blocked") sub = st.message;
   else if (state === "off") sub = "Turn on to keep the last " + fmtLen(cfg.length_secs) + " of your game ready to save.";
@@ -2996,7 +3023,7 @@ function renderReplay() {
   document.querySelector(".rp-hk-wrap").hidden = !cfg.enabled;
   $("rp-len").textContent = fmtLen(cfg.length_secs);
   $("rp-hk").textContent = hkLabel(cfg.hotkey);
-  $("rp-save").disabled = state !== "recording";
+  $("rp-save").disabled = state !== "recording" && !st.last_game;
 }
 
 async function initReplay() {
@@ -3213,6 +3240,7 @@ async function promptUpdate(info, manual) {
     const yes = await askConfirm(`dx.cap v${info.latest} is available`, `You have v${info.current}. dx.cap will download it, restart and open again.${changes.length ? "\n\n" + changes.join("\n") : ""}`, "Update and restart");
     $("confirm-yes").classList.remove("ok");
     if (!yes) { upd.declined.add(info.latest); return; }
+    if (unsavedShots() && !(await askUnsaved("Update without saving"))) return;
     note.textContent = "Downloading the update…";
     $("upd-check").disabled = true;
     upd.installing = true;

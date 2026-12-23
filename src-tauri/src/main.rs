@@ -375,6 +375,34 @@ async fn replay_save(app: AppHandle) -> Result<replay::Saved, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Screenshot tabs with edits that aren't saved, as the editor last reported.
+static UNSAVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[tauri::command]
+fn set_unsaved(count: usize) {
+    UNSAVED.store(count, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Unsaved screenshot edits are about to be lost: true, and the editor asks. Its answer comes back as `close_anyway`.
+fn ask_first(app: &AppHandle, quit: bool) -> bool {
+    if UNSAVED.load(std::sync::atomic::Ordering::SeqCst) == 0 || app.get_webview_window("main").is_none() {
+        return false;
+    }
+    show_main(app);
+    app.emit("confirm-close", quit).is_ok()
+}
+
+/// "Close without saving": `quit` ends the whole app (tray menu), otherwise just the editor window closes.
+#[tauri::command]
+async fn close_anyway(app: AppHandle, quit: bool) {
+    set_unsaved(0);
+    if quit {
+        app.exit(0);
+    } else if let Some(w) = app.get_webview_window("main") {
+        let _ = w.close();
+    }
+}
+
 /// Clicked in the "replay saved" toast: bring the editor forward with that clip open.
 /// async on purpose: building the editor window from a sync command deadlocks on Windows (white, frozen window).
 #[tauri::command]
@@ -487,6 +515,7 @@ fn refresh_tray_now(app: &AppHandle) {
     let (st, cfg) = (r.status(), r.config());
     let label = match st.state.as_str() {
         "recording" => format!("Recording {} · buffer {}:{:02}", st.target, st.buffered / 60, st.buffered % 60),
+        "waiting" if !st.last_game.is_empty() => format!("{} closed · can still be saved", st.last_game),
         "waiting" => "Waiting for a fullscreen game".to_string(),
         "blocked" => "Capture blocked".to_string(),
         "saving" => "Saving…".to_string(),
@@ -494,7 +523,7 @@ fn refresh_tray_now(app: &AppHandle) {
     };
     let _ = items.status.set_text(label);
     let _ = items.save.set_text(format!("Save last {}", if cfg.length_secs >= 60 { format!("{} min", cfg.length_secs / 60) } else { format!("{} s", cfg.length_secs) }));
-    let _ = items.save.set_enabled(st.state == "recording");
+    let _ = items.save.set_enabled(st.state == "recording" || !st.last_game.is_empty());
     let _ = items.toggle.set_text(if cfg.enabled { "Turn instant replay off" } else { "Turn instant replay on" });
 }
 
@@ -548,7 +577,11 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                     capture::trigger(&app, act);
                 });
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                if !ask_first(app, true) {
+                    app.exit(0);
+                }
+            }
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
@@ -619,6 +652,8 @@ fn main() {
                         api.prevent_close();
                         let _ = window.hide();
                         let _ = app.emit("main-hidden", ());
+                    } else if ask_first(app, false) {
+                        api.prevent_close();
                     }
                 }
             }
@@ -628,6 +663,7 @@ fn main() {
                 let stays = cfg.enabled && cfg.keep_in_tray;
                 match window.label() {
                     "main" => {
+                        set_unsaved(0);
                         if !stays && !viewer::any_open(app, None) {
                             app.exit(0);
                         }
@@ -643,7 +679,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file])
+        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file, set_unsaved, close_anyway])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {

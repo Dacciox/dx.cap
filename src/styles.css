@@ -358,7 +358,7 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 
 /* clip library: selection + delete confirm */
 .clip.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: #1f2b2a; }
-#confirm { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; }
+#confirm { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 1100; } /* above the screenshot and text editors */
 #confirm .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; width: 380px; max-width: 90vw; }
 #confirm-msg { font-weight: 700; font-size: 15px; margin-bottom: 4px; word-break: break-word; }
 #confirm-sub { font-size: 12.5px; margin-bottom: 16px; white-space: pre-line; }
