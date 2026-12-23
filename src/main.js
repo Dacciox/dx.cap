@@ -1989,7 +1989,7 @@ $("tab-lib").onclick = showLibrary;
   $("wmin").onclick = () => win.minimize();
   $("wmax").onclick = () => win.toggleMaximize();
   $("wclose").onclick = () => win.close();
-  $("tabs").addEventListener("dblclick", (e) => { if (e.target.id === "tabs" || e.target.classList.contains("grow") || e.target.id === "tab-sum") win.toggleMaximize(); });
+  // Double-click to maximize comes from data-tauri-drag-region; a second handler here would undo it.
 }
 
 // Screenshot editor events keep the tab row in step.
