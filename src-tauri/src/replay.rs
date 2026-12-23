@@ -183,7 +183,13 @@ impl Replay {
 fn set_status(app: &AppHandle, state: &str, target: &str, buffered: u32, message: &str) {
     let r = app.state::<Replay>();
     let s = Status { state: state.into(), target: target.into(), buffered, message: message.into() };
-    *r.status.lock().unwrap() = s.clone();
+    {
+        let mut cur = r.status.lock().unwrap();
+        if cur.state == s.state && cur.target == s.target && cur.buffered == s.buffered && cur.message == s.message {
+            return; // "waiting" is reported every 400 ms: nothing to tell the UI or the tray
+        }
+        *cur = s.clone();
+    }
     let _ = app.emit("replay-status", s);
     crate::refresh_tray(app);
 }
@@ -409,6 +415,11 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
 
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(400));
+        // `stop` waits for this thread; pushing a status to the tray from here at that moment would wait for
+        // the main thread, which may be the one waiting (tray menu, quit): check again before going on.
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
         if Instant::now() < sleep_until_ok {
             continue;
         }
@@ -933,13 +944,17 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         // segment to the next, and FFmpeg's concat demuxer used to open a small gap (~40 ms) at every join, which
         // players handle differently: sound running ahead of the picture, or tiny dropouts.
         let joined = dir.with_file_name(format!("join-{}.ts", dir.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
-        {
+        let written = (|| -> Result<(), String> {
             let mut w = std::io::BufWriter::new(std::fs::File::create(&joined).map_err(|e| e.to_string())?);
             for p in segs {
                 let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
                 std::io::copy(&mut f, &mut w).map_err(|e| e.to_string())?;
             }
-            w.flush().map_err(|e| e.to_string())?;
+            w.flush().map_err(|e| e.to_string())
+        })();
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&joined); // can be hundreds of MB
+            return Err(format!("Saving failed: {e}"));
         }
         let res = ffmpeg::command()
             .args(["-y", "-loglevel", "error", "-i"])
@@ -963,8 +978,11 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
     })();
 
     // Back to recording.
+    // Only if nothing changed meanwhile: the recorder may have been switched off or lost its game during the save.
     let now = r.status();
-    set_status(app, "recording", &prev.target, now.buffered.max(prev.buffered), "");
+    if now.state == "saving" {
+        set_status(app, "recording", &prev.target, now.buffered.max(prev.buffered), "");
+    }
     match &result {
         Ok(saved) => {
             let _ = app.emit("replay-saved", saved.clone());
@@ -1633,7 +1651,7 @@ mod hook {
                     }
                     if msg == WM_KEYUP || msg == WM_SYSKEYUP {
                         DOWN.store(false, Ordering::SeqCst);
-                        if mods && BLOCK.load(Ordering::SeqCst) {
+                        if mods && BLOCK.load(Ordering::SeqCst) && recorder_on() {
                             return 1;
                         }
                     } else if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
@@ -1649,7 +1667,7 @@ mod hook {
                                     });
                                 }
                             }
-                            if BLOCK.load(Ordering::SeqCst) {
+                            if BLOCK.load(Ordering::SeqCst) && recorder_on() {
                                 return 1;
                             }
                         }
@@ -1658,6 +1676,11 @@ mod hook {
             }
         }
         CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    /// With instant replay off the save key belongs to everybody else: it must not be swallowed.
+    fn recorder_on() -> bool {
+        APP.get().map(|a| a.state::<Replay>().is_enabled()).unwrap_or(false)
     }
 
     fn start() {

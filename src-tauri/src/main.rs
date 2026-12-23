@@ -464,7 +464,14 @@ struct TrayItems {
 }
 
 /// Keep the tray menu's labels in step with the recorder.
+/// Menu items can only be changed on the main thread and the call waits for it, so this runs on its own thread:
+/// the main thread may itself be waiting for the recorder thread that is reporting its status here.
 pub fn refresh_tray(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || refresh_tray_now(&app));
+}
+
+fn refresh_tray_now(app: &AppHandle) {
     let Some(items) = app.try_state::<TrayItems>() else { return };
     let r = app.state::<replay::Replay>();
     let (st, cfg) = (r.status(), r.config());
@@ -638,6 +645,7 @@ fn main() {
             }
         }
         tauri::RunEvent::Exit => {
+            app.state::<Runner>().cancel(); // an export's FFmpeg would otherwise keep running after the window is gone
             record::stop(app);
             replay::stop(app)
         }

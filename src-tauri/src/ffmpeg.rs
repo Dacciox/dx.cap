@@ -273,6 +273,9 @@ pub struct Job {
     /// Level of each audio track in dB (indexed by track number, missing = 0), applied before mixing.
     #[serde(default)]
     pub levels: Vec<f64>,
+    /// Set by `export` itself: the lossless cut came out bigger than the target, so compress instead.
+    #[serde(skip)]
+    pub no_copy: bool,
 }
 
 /// A clip joined onto the end of the job's own clip.
@@ -558,7 +561,7 @@ pub fn plan(job: &Job, p: &Probe) -> Result<Plan, String> {
     };
 
     // Already small enough: no need to touch quality.
-    if !job.exact && !joined && copy_est_mb <= target * 0.95 {
+    if !job.exact && !joined && !job.no_copy && copy_est_mb <= target * 0.95 {
         return Ok(named(Plan {
             summary: format!(
                 "Already fits: lossless cut (~{}), no compression needed.",
@@ -685,7 +688,16 @@ impl Runner {
             .map_err(|e| format!("Couldn't start FFmpeg: {e}"))?;
         let stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
-        *self.child.lock().unwrap() = Some(child);
+        {
+            let mut slot = self.child.lock().unwrap();
+            *slot = Some(child);
+            // Cancel pressed while FFmpeg was starting: `cancel` found no child to kill yet.
+            if self.is_cancelled() {
+                if let Some(c) = slot.as_mut() {
+                    let _ = c.kill();
+                }
+            }
+        }
 
         let err_thread = std::thread::spawn(move || {
             let mut s = String::new();
@@ -1010,6 +1022,25 @@ fn export_copy_multi(runner: &Runner, job: &Job, p: &Probe, cuts: &[(f64, f64)],
 }
 
 pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
+    let copy_planned = plan(job, p).map(|pl| pl.mode == Mode::Copy).unwrap_or(false);
+    let out = export_inner(runner, job, p, progress)?;
+    // "Already fits" is judged from the average bitrate, but a lossless cut starts on the keyframe before the
+    // chosen start (and bitrate varies), so the file can come out over the limit. Compress it then.
+    if let Some(t) = job.target_mb.filter(|t| *t > 0.0 && copy_planned && !job.no_copy) {
+        let size = std::fs::metadata(&out).map(|m| m.len() as f64).unwrap_or(0.0);
+        if size > t * MB {
+            let mut j = job.clone();
+            j.no_copy = true;
+            if plan(&j, p).is_ok() {
+                let _ = std::fs::remove_file(&out);
+                return export_inner(runner, &j, p, progress);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn export_inner(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Result<PathBuf, String> {
     runner.cancelled.store(false, Ordering::SeqCst);
     let pl = plan(job, p)?;
     let cuts = job.cuts(p);
@@ -1092,10 +1123,10 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                 vf.push(s("fps=30"));
             }
             let with_audio = pl.audio_kbps > 0;
-            let (src1, _) = source_args(&srcs, dims, false, &vf, None);
+            let (src1, filtered1) = source_args(&srcs, dims, false, &vf, None);
             let post = job.post_a();
             let (src2, filtered) = source_args(&srcs, dims, with_audio, &vf, post.as_deref());
-            let video_args = |kbps: u32, pass: u8| {
+            let video_args = |kbps: u32, pass: u8, filtered: bool| {
                 let mut v = match gpu {
                     Some(g) => {
                         let mut v = vec![s("-c:v"), s(g.encoder()), s("-pix_fmt"), s(g.pix_fmt())];
@@ -1122,7 +1153,7 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
             let result = (|| {
                 if gpu.is_none() {
                     let mut a1 = src1.clone();
-                    a1.extend(video_args(pl.video_kbps, 1));
+                    a1.extend(video_args(pl.video_kbps, 1, filtered1));
                     a1.extend([s("-an"), s("-f"), s("null"), s("-")]);
                     let label = format!("Analyzing{cuts_note} · pass 1 of 2");
                     runner.run(&a1, dur, &mut |f| progress(&label, f * 0.4))?;
@@ -1130,9 +1161,9 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
 
                 // Pass 2, retrying once with a lower bitrate if it overshot.
                 let mut kbps = pl.video_kbps;
-                for attempt in 0..2 {
+                for attempt in 0..3 {
                     let mut a2 = src2.clone();
-                    a2.extend(video_args(kbps, 2));
+                    a2.extend(video_args(kbps, 2, filtered));
                     if with_audio {
                         a2.extend(audio_args("aac", pl.audio_kbps, job.normalize, filtered));
                     } else {
@@ -1147,7 +1178,7 @@ pub fn export(runner: &Runner, job: &Job, p: &Probe, progress: Progress) -> Resu
                     runner.run(&a2, dur, &mut |f| progress(&label, p2_start + f * p2_span))?;
 
                     let size = std::fs::metadata(&out).map(|m| m.len() as f64).unwrap_or(0.0);
-                    if size <= target_bytes || attempt == 1 {
+                    if size <= target_bytes || attempt == 2 {
                         return Ok(());
                     }
                     let audio_bytes = pl.audio_kbps as f64 * 1000.0 / 8.0 * dur;
@@ -1340,6 +1371,7 @@ mod tests {
             tracks: vec![],
             levels: vec![],
             master_db: 0.0,
+            no_copy: false,
         }
     }
 
@@ -1498,6 +1530,17 @@ mod tests {
         assert!((q.duration - 4.4).abs() < 0.1);
         assert!(!q.has_audio);
 
+        // Copy that overshoots the target falls back to compressing
+        {
+            let est = p.size_bytes as f64 * 1.0 / 30.0 / MB; // 1 s
+            let t = est / 0.9;
+            let j = job(1.9, 2.9, Some(t));
+            assert_eq!(plan(&j, &p).unwrap().mode, Mode::Copy);
+            let out = export(&r, &j, &p, &mut log).unwrap();
+            let sz = std::fs::metadata(&out).unwrap().len() as f64;
+            println!("fallback: target {t:.3} MB got {:.3} MB", sz / MB);
+            assert!(sz <= t * MB);
+        }
         // Snapshot
         let png = snapshot(src.to_str().unwrap(), 4.5).unwrap();
         assert!(png.to_string_lossy().ends_with("_snap_0m04.50s.png"), "{}", png.display());

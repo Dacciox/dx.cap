@@ -1443,7 +1443,8 @@ async function doExport(queued) {
   if (pendingPreview) {
     const { probe, remux } = pendingPreview;
     pendingPreview = null;
-    if (state.probe === probe) usePreview(remux);
+    // Wait for it: the preview and the next queued export would otherwise share the one FFmpeg runner.
+    if (state.probe === probe) await usePreview(remux);
   }
   runNextQueued();
 }
