@@ -526,8 +526,22 @@ async function stepBy(dir, byKey = keyframeMode()) {
   const k = dir > 0 ? ks.find((x) => x > t + eps) : [...ks].reverse().find((x) => x < t - eps);
   if (k != null) seek(k);
 }
-$("prev-btn").onclick = () => stepBy(-1);
-$("next-btn").onclick = () => stepBy(1);
+// Holding a step button keeps stepping, like holding the arrow key: one step at once, then repeats after a short delay.
+function holdToStep(btn, dir) {
+  let delay = 0, tick = 0;
+  const stop = () => { clearTimeout(delay); clearInterval(tick); delay = tick = 0; };
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    stop();
+    stepBy(dir);
+    delay = setTimeout(() => { tick = setInterval(() => stepBy(dir), 40); }, 400);
+    btn.setPointerCapture(e.pointerId);
+  });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) btn.addEventListener(ev, stop);
+  btn.addEventListener("click", (e) => { if (e.detail === 0) stepBy(dir); }); // keyboard activation (Enter/Space)
+}
+holdToStep($("prev-btn"), -1);
+holdToStep($("next-btn"), 1);
 $("exact").addEventListener("change", () => setTimeout(paintSteps, 0));
 paintSteps();
 
