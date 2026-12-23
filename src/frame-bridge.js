@@ -4,11 +4,11 @@
 window.bridgeFrame = (frame) => {
   const w = frame.contentWindow;
   const key = (e) => {
-    if (e.isComposing) return;
-    // Plain typing in a text box is nobody else's business; Ctrl/Alt combos and F-keys still are.
-    if (e.target.closest?.("input, textarea, select") && !e.ctrlKey && !e.altKey && !/^F\d+$/.test(e.key)) return;
+    if (e.isComposing && e.key !== "Dead" && e.key !== "Process") return; // dead keys (´) can be part of a hotkey
+    // Plain typing in a text box is nobody else's business; Ctrl/Alt combos, F-keys and Print Screen still are.
+    if (e.target.closest?.("input, textarea, select") && !e.ctrlKey && !e.altKey && !/^(F\d+|PrintScreen)$/.test(e.key)) return;
     const copy = new KeyboardEvent(e.type, {
-      key: e.key, code: e.code, location: e.location, repeat: e.repeat, bubbles: true, cancelable: true,
+      key: e.key, code: e.code, location: e.location, repeat: e.repeat, keyCode: e.keyCode, isComposing: e.isComposing, bubbles: true, cancelable: true,
       ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey,
     });
     document.body.dispatchEvent(copy);
