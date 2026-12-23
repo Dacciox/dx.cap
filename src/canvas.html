@@ -30,7 +30,7 @@ header{position:absolute;inset:0 0 auto 0;height:44px;display:flex;align-items:c
 #stage.pan{cursor:grab}#stage.panning{cursor:grabbing}
 #stage.t-text,#stage.t-card,#stage.t-shape{cursor:crosshair}
 #stage.t-arrow .it{cursor:crosshair}
-#stage.dropping::after{content:"Drop images or audio to add";position:absolute;inset:14px;border:2px dashed var(--accent);border-radius:18px;background:rgba(61,191,178,.07);display:grid;place-items:center;color:var(--accent);font-size:18px;pointer-events:none;z-index:40}
+#stage.dropping::after{content:"Drop images, audio or videos to add";position:absolute;inset:14px;border:2px dashed var(--accent);border-radius:18px;background:rgba(61,191,178,.07);display:grid;place-items:center;color:var(--accent);font-size:18px;pointer-events:none;z-index:40}
 #world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
 #edges{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
 .edge{fill:none;stroke:#7d7d83;stroke-width:2;transition:stroke .12s}
@@ -70,6 +70,24 @@ header{position:absolute;inset:0 0 auto 0;height:44px;display:flex;align-items:c
 .cap{position:absolute;left:0;right:0;bottom:0;border-radius:0 0 12px 12px;padding:22px 10px 7px;background:linear-gradient(transparent,rgba(0,0,0,.72));font:500 10.5px var(--mono);display:flex;gap:6px;align-items:center;opacity:0;transition:.15s;pointer-events:none}
 .it:hover .cap,.it.sel .cap{opacity:1}
 .cap b{font-weight:500;color:var(--accent)}
+.it.video{background:#000}
+.it.video video{width:100%;height:100%;object-fit:contain;display:block;border-radius:12px;pointer-events:none;background:#000}
+.it.video video:fullscreen{border-radius:0;pointer-events:auto}
+.vbig{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;transition:transform .2s var(--spring),opacity .15s}
+.vbig:hover{transform:scale(1.08)}.vbig svg{fill:currentColor;width:20px;height:20px}
+.it.video.playing .vbig{opacity:0;pointer-events:none}
+.vc{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:8px;padding:20px 10px 8px;border-radius:0 0 12px 12px;background:linear-gradient(transparent,rgba(0,0,0,.75));opacity:0;transition:opacity .15s}
+.it.video:hover .vc,.it.video.sel .vc{opacity:1}
+.vc button{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:#e8e8ea;flex:none}.vc button:hover{background:rgba(255,255,255,.14)}
+.vc svg{width:16px;height:16px;fill:currentColor}.vc svg.i{fill:none}
+.vc .tm{font:500 10.5px var(--mono);color:#d9d9dc;white-space:nowrap}
+.vs{flex:1;min-width:20px;height:16px;position:relative;cursor:pointer;touch-action:none}
+.vs::before,.vs i{content:"";position:absolute;left:0;top:6px;height:4px;border-radius:2px;width:100%;background:rgba(255,255,255,.28)}.vs i{width:0;background:var(--accent)}
+.vmsg{display:none;position:absolute;left:0;right:0;top:12px;text-align:center;font-size:12px;color:#d9d9dc;text-shadow:0 1px 3px #000;pointer-events:none;padding:0 12px;overflow:hidden;text-overflow:ellipsis}
+.it.video.noplay .vmsg,.it.video.missing .vmsg{display:block}.it.video.noplay .vc,.it.video.missing .vc,.it.video.missing .vbig{display:none}
+.it.video.missing{background:var(--panel);border:1.5px dashed var(--line)}.it.video.missing video{visibility:hidden}
+.name-field{cursor:text;border-radius:7px}.name-field:hover{background:var(--panel)}
+.name-field input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--accent);border-radius:7px;padding:3px 7px;outline:0;box-shadow:var(--ring);max-width:100%}
 .it.audio,.it.embed,.it.link{background:var(--panel);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .it.embed .body,.it.embed .hd,.it.link .ban{border-radius:0}
 .it.embed .hd{border-radius:11px 11px 0 0}.it.embed .body{border-radius:0 0 11px 11px;overflow:hidden}.it.link .ban{border-radius:11px 11px 0 0}
@@ -182,7 +200,7 @@ header{position:absolute;inset:0 0 auto 0;height:44px;display:flex;align-items:c
   <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#7d7d83"/></marker>
   <marker id="ahs" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#3dbfb2"/></marker></defs><g id="eg"></g></svg><div id="elabels"></div><div id="items"></div></div>
  <div id="marq" hidden></div><div id="angle" hidden></div>
- <div id="empty" hidden><h3>An empty canvas</h3>Drop images or audio, paste a link,<br>or press <span class="kbd">T</span> and start typing.</div>
+ <div id="empty" hidden><h3>An empty canvas</h3>Drop images, audio or videos, paste a link,<br>or press <span class="kbd">T</span> and start typing.</div>
  <nav id="tools">
   <button class="tb on" data-tool="select" data-tip="Select · V"><svg class="i" viewBox="0 0 24 24"><path d="M6 3l12 8-5.5 1.5L10 18z"/></svg></button>
   <hr>
@@ -195,10 +213,11 @@ header{position:absolute;inset:0 0 auto 0;height:44px;display:flex;align-items:c
  </nav>
  <div id="fly" hidden></div>
  <div id="pop" hidden></div>
- <div id="hint"><span><b>Drop</b> or <b>paste</b> images, audio, links</span><span><b>Double-click</b> to edit</span><span><b>Ctrl + scroll</b> zoom</span><span><b>Space</b> or <b>middle mouse</b> + drag pans</span><span>Drag any <b>edge</b> to resize</span><span><b>Ctrl</b> flips snapping while dragging</span><span>Hold <b>Shift</b> for connector dots</span><button id="hintx" title="Hide these tips">✕</button></div>
+ <div id="hint"><span><b>Drop</b> or <b>paste</b> images, audio, videos, links</span><span><b>Double-click</b> to edit</span><span><b>Ctrl + scroll</b> zoom</span><span><b>Space</b> or <b>middle mouse</b> + drag pans</span><span>Drag any <b>edge</b> to resize</span><span><b>Ctrl</b> flips snapping while dragging</span><span>Hold <b>Shift</b> for connector dots</span><button id="hintx" title="Hide these tips">✕</button></div>
  
 </div>
 <div id="toast"></div>
+<script src="name-field.js"></script>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const stage=$('#stage'),world=$('#world'),itemsEl=$('#items'),eg=$('#eg'),labelsEl=$('#elabels'),pop=$('#pop'),fly=$('#fly'),marq=$('#marq');
@@ -210,7 +229,7 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const snapV=(v,on=S.snap)=>on?Math.round(v/G)*G:Math.round(v);
 const eff=e=>S.snap!==!!(e.ctrlKey||e.metaKey);
-const ICON={play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',pause:'<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>'};
+const ICON={play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',pause:'<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',vol:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 010 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',mute:'<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',full:'<svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>'};
 /* ---------- helpers ---------- */
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2600)}
 function toWorld(cx,cy){const r=stage.getBoundingClientRect();return{x:(cx-r.left-S.px)/S.z,y:(cy-r.top-S.py)/S.z}}
@@ -225,6 +244,7 @@ function body(it){switch(it.type){
  case 'card':return `<div class="txt" data-ph="Write a note…" data-edit></div>`;
  case 'shape':return `<div class="bg"></div>${shapeSvg()}<div class="txt" data-ph="${it.shape==='diamond'?'Question?':it.shape==='pill'?'Start / End':'Step'}" data-edit></div>`;
  case 'image':return `<img src="${esc(srcOf(it))}" draggable="false" onerror="this.parentNode.classList.add('missing')"><div class="cap"><span>${esc(it.name||'image')}</span>${it.from?`<b>↗ ${esc(it.from)}</b>`:''}</div>`;
+ case 'video':return `<video preload="metadata" playsinline src="${esc(srcOf(it))}"></video><div class="vmsg"></div><button class="vbig" data-ui data-a="vplay" title="Play">${ICON.play}</button><div class="vc"><button data-ui data-a="vplay" class="vp" title="Play / Pause">${ICON.play}</button><div class="vs" data-ui data-a="vseek"><i></i></div><span class="tm">0:00 / ${fmt(it.dur||0)}</span><button data-ui data-a="vmute" title="Mute">${ICON.vol}</button><button data-ui data-a="vfull" title="Fullscreen (double-click)">${ICON.full}</button></div>`;
  case 'audio':return `<button class="play" data-ui data-a="play">${ICON.play}</button><div class="ameta"><div class="t"><span>${esc(it.name)}</span><span class="tm">0:00 / ${fmt(it.dur)}</span></div><div class="wave" data-ui data-a="seek"><div class="l">${barsFor(it.name).map(h=>`<i style="height:${h}%"></i>`).join('')}</div><div class="l fill">${barsFor(it.name).map(h=>`<i style="height:${h}%"></i>`).join('')}</div></div></div>`;
  case 'embed':return `<div class="hd"><span class="yt"></span><b>${esc(it.title||'YouTube video')}</b><span class="dom" data-ui data-a="ext" title="Open in browser" style="cursor:pointer">youtube.com ↗</span></div><div class="body"><div class="poster" data-ui data-a="load"><img src="https://img.youtube.com/vi/${esc(it.vid)}/hqdefault.jpg" onerror="this.remove()" draggable="false"><div class="pb"></div></div></div>`;
  case 'link':return `<div class="ban">${esc((it.dom||'?')[0].toUpperCase())}<i>${esc(it.dom)}</i></div><div class="lb" data-ui data-a="ext" style="cursor:pointer" title="Open in browser"><b>${esc(it.title||it.dom)}</b><p>${esc(it.desc||'')}</p><u>${esc(it.url)}</u></div>`;
@@ -234,7 +254,7 @@ function mount(it){
  el.innerHTML=body(it)+['t','r','b','l'].map(s=>`<i class="dot" data-s="${s}"></i>`).join('')+(it.type==='image'?'<i class="rot" title="Rotate"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-3-6.2M20 4v5h-5"/></svg></i>':'');
  itemsEl.appendChild(el);els.set(it.id,el);byId.set(it.id,it);
  const tx=el.querySelector('[data-edit]');if(tx)tx.textContent=it.text||'';
- layout(it);
+ layout(it);if(it.type==='video')setupVideo(it,el);
 }
 const fsOf=it=>it.fs||(it.type==='text'?{s:15,m:22,l:38}[it.size||'m']:14);
 function layout(it){const el=els.get(it.id);if(['text','card','shape'].includes(it.type))el.style.fontSize=fsOf(it)+'px';el.style.transform=it.rot?`rotate(${it.rot}deg)`:'';el.style.left=it.x+'px';el.style.top=it.y+'px';el.style.setProperty('--c',COL[it.color||'n']);
@@ -328,46 +348,63 @@ function openFly(btn,html){fly.innerHTML=html;fly.hidden=false;const r=btn.getBo
 $$('#tools .tb[data-tool]').forEach(b=>b.onclick=e=>{const t=b.dataset.tool;
  if(t==='shape'){setTool('shape');openFly(b,[['rect','Process','R','<s></s>'],['pill','Start / End','O','<s class="pill"></s>'],['diamond','Decision','D','<s class="dm"></s>']].map(([k,n,key,ic])=>`<button class="row" data-shape="${k}"><span class="ico">${ic}</span>${n}<span class="kbd">${key}</span></button>`).join('')+'<small>Click the canvas to place it. Drag from the dots on any shape to connect.</small>');return}
  closeFly();setTool(t)});
-$('#addbtn').onclick=e=>{setTool('select');openFly(e.currentTarget,`<button class="row" data-add="file"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg></span>Image or audio file…</button><input id="linkin" placeholder="…or paste a link and press Enter" spellcheck="false"><small>YouTube links become players. Links to images show the image. Other links become a small card.</small>`);setTimeout(()=>$('#linkin')?.focus(),30)};
+$('#addbtn').onclick=e=>{setTool('select');openFly(e.currentTarget,`<button class="row" data-add="file"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg></span>Image, audio or video file…</button><input id="linkin" placeholder="…or paste a link and press Enter" spellcheck="false"><small>YouTube links become players. Links to image or video files show them. Other links become a small card.</small>`);setTimeout(()=>$('#linkin')?.focus(),30)};
 fly.addEventListener('pointerdown',e=>e.stopPropagation());
 fly.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.shape){S.shape=b.dataset.shape;closeFly();setTool('shape')}if(b.dataset.add==='file'){closeFly();pickFiles()}});
 fly.addEventListener('keydown',e=>{if(e.target.id==='linkin'&&e.key==='Enter'&&e.target.value.trim()){addLink(e.target.value.trim(),viewCenter());closeFly()}if(e.key==='Escape')closeFly()});
-async function pickFiles(){if(!T)return;try{const sel=await T.dialog.open({multiple:true,filters:[{name:'Images and audio',extensions:[...IMG_EXT,...AUD_EXT]}]});if(sel)[].concat(sel).forEach((p,i)=>addPath(p,off(viewCenter(),i)))}catch(e){toast(String(e))}}
+async function pickFiles(){if(!T)return;try{const sel=await T.dialog.open({multiple:true,filters:[{name:'Images, audio and videos',extensions:[...IMG_EXT,...AUD_EXT,...VID_EXT]}]});if(sel)addPaths([].concat(sel),viewCenter())}catch(e){toast(String(e))}}
 const viewCenter=()=>toWorld(stage.getBoundingClientRect().left+stage.clientWidth/2,stage.getBoundingClientRect().top+stage.clientHeight/2);
-let lastPt=null;const off=(p,i)=>({x:p.x+i*G*2,y:p.y+i*G*2});const hereOrCenter=()=>lastPt||viewCenter();
+let lastPt=null;const hereOrCenter=()=>lastPt||viewCenter();
 /* ---------- creating things ---------- */
 function placeNew(p){let it;
  if(S.tool==='text')it=add({type:'text',x:snapV(p.x-60),y:snapV(p.y-16),w:260,h:40,text:'',size:'m'});
  else if(S.tool==='card')it=add({type:'card',x:snapV(p.x-110),y:snapV(p.y-50),w:220,h:100,text:'',color:null});
  else{const d={rect:[160,64],pill:[160,56],diamond:[180,110]}[S.shape];it=add({type:'shape',shape:S.shape,x:snapV(p.x-d[0]/2),y:snapV(p.y-d[1]/2),w:d[0],h:d[1],text:'',color:null})}
  setTool('select');setSel([it.id]);commit();setTimeout(()=>startEdit(it),0)}
-function placeImage(it,at){it.x=snapV(at.x-it.w/2);it.y=snapV(at.y-it.h/2);const r=add(it);setSel([r.id]);commit()}
-const IMG_EXT=['png','jpg','jpeg','webp','bmp','gif','avif'],AUD_EXT=['mp3','wav','flac','ogg','oga','opus','m4a','aac','wma','aiff'];
+// New files and links: one goes where the mouse is, several are laid out next to each other around it and stay selected together.
+function placeItems(its,at){its=its.filter(Boolean);if(!its.length)return;const cols=Math.ceil(Math.sqrt(its.length)),gap=G*2,rows=[];
+ for(let i=0;i<its.length;i+=cols)rows.push(its.slice(i,i+cols));
+ const wide=r=>r.reduce((s,i)=>s+i.w+gap,-gap),high=r=>Math.max(...r.map(i=>i.h)),x0=at.x-Math.max(...rows.map(wide))/2;let y=at.y-(rows.reduce((s,r)=>s+high(r)+gap,-gap))/2;
+ rows.forEach(r=>{let x=x0;r.forEach(i=>{i.x=snapV(x);i.y=snapV(y);x+=i.w+gap;add(i)});y+=high(r)+gap});
+ setSel(its.map(i=>i.id));commit()}
+const IMG_EXT=['png','jpg','jpeg','webp','bmp','gif','avif'],AUD_EXT=['mp3','wav','flac','ogg','oga','opus','m4a','aac','wma','aiff'],VID_EXT=['mp4','mov','mkv','webm','avi','m4v','ts','mts','m2ts','flv','wmv','3gp'];
 const baseName=p=>String(p).split(/[\\/]/).pop();
 const srcOf=it=>it.path&&T?T.core.convertFileSrc(it.path):it.src;
-function addImage(src,name,at,from,path){const im=new Image();im.onload=()=>{const w=Math.min(340,im.naturalWidth||340);const it={type:'image',name,from,w,h:Math.round(w*(im.naturalHeight||200)/(im.naturalWidth||320)),ar:(im.naturalWidth||320)/(im.naturalHeight||200)};if(path)it.path=path;else it.src=src;placeImage(it,at)};im.onerror=()=>toast("Couldn't load that image");im.src=src}
-function addAudio(url,name,at,path){const a=new Audio();a.preload='metadata';a.onloadedmetadata=()=>placeAud(a.duration);a.onerror=()=>placeAud(0);a.src=url;let done=false;function placeAud(d){if(done)return;done=true;const it={type:'audio',name,dur:isFinite(d)?d:0,w:320,h:88};if(path)it.path=path;else it.src=url;placeImage(it,at)}}
-// A file dragged in from Explorer (or picked) is only linked by its path, so the canvas file stays small. Pasted data has no path and is stored inside the canvas file.
-function addPath(p,at){const ext=(p.match(/\.([^.\\/]+)$/)||[])[1]?.toLowerCase();if(IMG_EXT.includes(ext))addImage(T.core.convertFileSrc(p),baseName(p),at,undefined,p);else if(AUD_EXT.includes(ext))addAudio(T.core.convertFileSrc(p),baseName(p),at,p);else toast('Only images, audio and links for now')}
-function addFile(f,at){const isImg=f.type.startsWith('image/'),isAud=f.type.startsWith('audio/');if(!isImg&&!isAud)return toast('Only images, audio and links for now');
- if(f.size>12e6)return toast('That file is big. Drag it in from Explorer instead so it is linked, not copied into the canvas.');
- const r=new FileReader();r.onload=()=>{isImg?addImage(r.result,f.name||'pasted image',at):addAudio(r.result,f.name||'pasted audio',at)};r.readAsDataURL(f)}
+// Each of these resolves to an item that isn't on the canvas yet, or null when the file can't be used.
+const source=(it,url,path)=>(path?it.path=path:it.src=url,it);
+function makeImage(url,name,path,from){return new Promise(res=>{const im=new Image();im.onload=()=>{const nw=im.naturalWidth||340,nh=im.naturalHeight||200,w=Math.min(340,nw);res(source({type:'image',name,from,w,h:Math.round(w*nh/nw),ar:nw/nh},url,path))};im.onerror=()=>{toast("Couldn't load "+name);res(null)};im.src=url})}
+function makeAudio(url,name,path){return new Promise(res=>{const a=new Audio(),ok=()=>res(source({type:'audio',name,dur:isFinite(a.duration)?a.duration:0,w:320,h:88},url,path));a.preload='metadata';a.onloadedmetadata=a.onerror=ok;a.src=url})}
+// A video this page can't decode still gets its place (with its thumbnail); playing it opens the player window.
+function makeVideo(url,name,path){return new Promise(res=>{const v=document.createElement('video'),ok=()=>{clearTimeout(t);const ar=v.videoWidth&&v.videoHeight?v.videoWidth/v.videoHeight:16/9,w=ar<1?260:420;res(source({type:'video',name,dur:isFinite(v.duration)?v.duration:0,w,h:Math.round(w/ar),ar},url,path));v.removeAttribute('src');v.load()};const t=setTimeout(ok,6000);v.preload='metadata';v.muted=true;v.onloadedmetadata=v.onerror=ok;v.src=url})}
+const makerFor=ext=>IMG_EXT.includes(ext)?makeImage:AUD_EXT.includes(ext)?makeAudio:VID_EXT.includes(ext)?makeVideo:null;
+const skipped=n=>n&&toast(n===1?'Only images, audio, videos and links go on a canvas':n+' files skipped: only images, audio and videos go on a canvas');
+// Files from Explorer or the library are only linked by their path, so the canvas file stays small.
+async function addPaths(paths,at){const its=await Promise.all(paths.map(p=>makerFor((p.match(/\.([^.\\/]+)$/)||[])[1]?.toLowerCase())?.(T.core.convertFileSrc(p),baseName(p),p)));
+ placeItems(its,at);skipped(its.filter(i=>i===undefined).length)}
+// Pasted data has no path and is stored inside the canvas file.
+async function addFiles(files,at){const big=files.filter(f=>f.size>12e6);if(big.length)toast('That file is big. Drag it in from Explorer instead so it is linked, not copied into the canvas.');
+ const its=await Promise.all(files.filter(f=>!big.includes(f)).map(async f=>{const k=f.type.split('/')[0],mk={image:makeImage,audio:makeAudio,video:makeVideo}[k];if(!mk)return;
+  const url=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>res(null);r.readAsDataURL(f)});return url?mk(url,f.name||'pasted '+k):null}));
+ placeItems(its,at);skipped(its.filter(i=>i===undefined).length)}
 function ytId(u){const m=u.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/);return m&&m[1]}
 function addLink(u,at){let url;try{url=new URL(/^https?:/.test(u)?u:'https://'+u)}catch{return toast('That doesn’t look like a link')}
  const dom=url.hostname.replace(/^www\./,'');const vid=ytId(url.href);
- if(vid)return placeImage({type:'embed',vid,url:url.href,title:'YouTube video',w:400,h:257,ar:400/257},at);
- if(/\.(png|jpe?g|gif|webp|avif|svg)(\?|#|$)/i.test(url.pathname))return addImage(url.href,url.pathname.split('/').pop(),at,dom);
- if(/\.(mp3|wav|ogg|flac|m4a|opus)(\?|#|$)/i.test(url.pathname))return addAudio(url.href,decodeURIComponent(url.pathname.split('/').pop()),at);
- placeImage({type:'link',url:url.href,dom,title:dom+url.pathname.replace(/\/$/,''),w:300,h:190},at)}
+ if(vid)return placeItems([{type:'embed',vid,url:url.href,title:'YouTube video',w:400,h:257,ar:400/257}],at);
+ const last=decodeURIComponent(url.pathname.split('/').pop()),put=p=>p.then(i=>placeItems([i],at));
+ if(/\.(png|jpe?g|gif|webp|avif|svg)(\?|#|$)/i.test(url.pathname))return put(makeImage(url.href,last,null,dom));
+ if(/\.(mp3|wav|ogg|flac|m4a|opus)(\?|#|$)/i.test(url.pathname))return put(makeAudio(url.href,last));
+ if(/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url.pathname))return put(makeVideo(url.href,last));
+ placeItems([{type:'link',url:url.href,dom,title:dom+url.pathname.replace(/\/$/,''),w:300,h:190}],at)}
 const typing=el=>!!el?.closest?.('input,[contenteditable="true"],[contenteditable="plaintext-only"]');
 addEventListener('paste',e=>{if(!loaded||typing(e.target))return;const cd=e.clipboardData,at=hereOrCenter();
- if(cd.files.length){e.preventDefault();[...cd.files].forEach((f,i)=>addFile(f,off(at,i)));return}
+ // Copied files: the app knows where they are, so all of them can be linked. Copied pictures (no file) come as data.
+ if(cd.files.length||cd.types.includes('Files')){e.preventDefault();const files=[...cd.files];T.core.invoke('clipboard_files').catch(()=>[]).then(paths=>paths?.length?addPaths(paths,at):addFiles(files,at));return}
  const t=(cd.getData('text/plain')||'').trim();if(!t)return;e.preventDefault();
  if(/^(https?:\/\/|www\.)\S+$/i.test(t))addLink(t,at);else{const it=add({type:'card',x:snapV(at.x-110),y:snapV(at.y-50),w:220,h:100,text:t});setSel([it.id]);commit()}});
 stage.addEventListener('dragover',e=>{e.preventDefault();stage.classList.add('dropping')});
 stage.addEventListener('dragleave',e=>{if(e.target===stage)stage.classList.remove('dropping')});
 stage.addEventListener('drop',e=>{e.preventDefault();stage.classList.remove('dropping');const at=toWorld(e.clientX,e.clientY);
- if(e.dataTransfer.files.length)[...e.dataTransfer.files].forEach((f,i)=>addFile(f,off(at,i)));
+ if(e.dataTransfer.files.length)addFiles([...e.dataTransfer.files],at);
  else{const u=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(u)addLink(u.trim().split('\n')[0],at)}});
 /* ---------- editing ---------- */
 let editing=null;
@@ -379,7 +416,7 @@ function endEdit(){if(!editing)return;const{it,tx}=editing;editing=null;tx.onblu
 function editLabel(id){const l=lbls.get(id);if(!l)return;l.classList.add('editing','show');l.contentEditable='plaintext-only';l.focus();const r=document.createRange();r.selectNodeContents(l);getSelection().removeAllRanges();getSelection().addRange(r)}
 stage.addEventListener('dblclick',e=>{const t=e.target;const lab=t.closest('.elabel');if(lab)return editLabel(+lab.dataset.id);
  const hit=t.closest('.edge-hit');if(hit){selectEdge(+hit.dataset.id);return editLabel(+hit.dataset.id)}
- const el=t.closest('.it');if(el){const it=byId.get(+el.dataset.id);if(el.querySelector('[data-edit]')){startEdit(it,false)}return}
+ const el=t.closest('.it');if(el){const it=byId.get(+el.dataset.id);if(el.querySelector('[data-edit]')){startEdit(it,false)}else if(it.type==='video'&&!t.closest('[data-ui]'))openPlayer(it);return}
  if(t.closest('#tools,#pop,#fly'))return;const p=toWorld(e.clientX,e.clientY);const it=add({type:'text',x:snapV(p.x-60),y:snapV(p.y-16),w:260,h:40,text:'',size:'m'});setSel([it.id]);startEdit(it)});
 /* ---------- pointer interaction ---------- */
 
@@ -414,11 +451,11 @@ stage.addEventListener('pointermove',e=>{const r=stage.getBoundingClientRect();i
   drag.orig.forEach(([o,x,y])=>{o.x=x+ddx;o.y=y+ddy;layout(o)});renderEdges()}
  else if(drag.k==='resize'){const d=drag,it=d.it,cs=Math.cos(d.q),sn=Math.sin(d.q);let dx=(e.clientX-d.sx)/S.z,dy=(e.clientY-d.sy)/S.z;[dx,dy]=[dx*cs+dy*sn,-dx*sn+dy*cs];
   const sx=d.ex,sy=d.ey,sq=v=>eff(e)?Math.round(v/G)*G:Math.round(v);
-  const minW=it.type==='audio'?240:it.type==='text'?80:it.type==='embed'?240:it.type==='link'?220:90;
-  let w=sx?Math.max(minW,sq(d.w0+sx*dx)):d.w0,h=d.h0;const ar=it.type==='image'?it.ar:it.type==='embed'?16/9:0;
-  if(it.type==='image'||it.type==='embed'){const hb=it.type==='embed'?32:0;if(!sx)w=Math.max(minW,sq((d.h0-hb+sy*dy)*ar));h=Math.round(w/ar+hb)}
+  const minW=it.type==='audio'?240:it.type==='video'?200:it.type==='text'?80:it.type==='embed'?240:it.type==='link'?220:90;
+  let w=sx?Math.max(minW,sq(d.w0+sx*dx)):d.w0,h=d.h0;const ar=it.type==='image'||it.type==='video'?it.ar:it.type==='embed'?16/9:0;
+  if(ar){const hb=it.type==='embed'?32:0;if(!sx)w=Math.max(minW,sq((d.h0-hb+sy*dy)*ar));h=Math.round(w/ar+hb)}
   else if(sy){h=Math.max(it.type==='audio'?64:it.type==='link'?130:it.type==='text'?30:50,sq(d.h0+sy*dy))}
-  const rot=(x,y)=>({x:x*cs-y*sn,y:x*sn+y*cs}),ax=(it.type==='image'||it.type==='embed')&&!sx?1:sx,ay=(it.type==='image'||it.type==='embed')&&!sy?1:sy,o0=rot(-ax*d.w0/2,-ay*d.h0/2),o1=rot(-ax*w/2,-ay*h/2);
+  const rot=(x,y)=>({x:x*cs-y*sn,y:x*sn+y*cs}),ax=ar&&!sx?1:sx,ay=ar&&!sy?1:sy,o0=rot(-ax*d.w0/2,-ay*d.h0/2),o1=rot(-ax*w/2,-ay*h/2);
   const ncx=d.cx+o0.x-o1.x,ncy=d.cy+o0.y-o1.y;it.w=w;it.h=h;it.x=Math.round(ncx-w/2);it.y=Math.round(ncy-h/2);
   layout(it);renderEdges();placePop()}
  else if(drag.k==='rotate'){const it=drag.it,c=centerScreen(it);let r=drag.r0+(Math.atan2(e.clientY-c.y,e.clientX-c.x)-drag.a0)*180/Math.PI;
@@ -459,25 +496,45 @@ function getPlayer(it){let p=players.get(it.id);if(p)return p;const el=els.get(i
  const dur=()=>it.dur||14;let t=0,playing=false,raf=0,last=0;const a=srcOf(it)?new Audio(srcOf(it)):null;
  const paint=()=>{fill.style.clipPath=`inset(0 ${100-clamp(t/dur()*100,0,100)}% 0 0)`;tm.textContent=fmt(t)+' / '+fmt(dur())};
  const tick=n=>{if(!playing)return;if(a)t=a.currentTime;else{t+=(n-last)/1000;last=n}if(t>=dur()){t=0;p.pause();paint();return}paint();raf=requestAnimationFrame(tick)};
- p={get playing(){return playing},toggle(){playing?p.pause():p.play()},play(){if(curAudio&&curAudio!==p)curAudio.pause();curAudio=p;playing=true;btn.innerHTML=ICON.pause;if(a){a.currentTime=t;a.play().catch(()=>{})}last=performance.now();raf=requestAnimationFrame(tick)},
+ p={get playing(){return playing},toggle(){playing?p.pause():p.play()},play(){if(curAudio&&curAudio!==p)curAudio.pause();pauseVideos();curAudio=p;playing=true;btn.innerHTML=ICON.pause;if(a){a.currentTime=t;a.play().catch(()=>{})}last=performance.now();raf=requestAnimationFrame(tick)},
   pause(){playing=false;btn.innerHTML=ICON.play;a?.pause();cancelAnimationFrame(raf)},stop(){p.pause();t=0;paint()},seek(f){t=f*dur();if(a)a.currentTime=t;paint()}};
  players.set(it.id,p);return p}
+/* ---------- video ---------- */
+const videoOf=it=>els.get(it.id)?.querySelector('video');
+const pauseVideos=but=>$$('#items video').forEach(v=>v!==but&&v.pause());
+function setupVideo(it,el){const v=el.querySelector('video'),tm=el.querySelector('.tm'),bar=el.querySelector('.vs i'),msg=el.querySelector('.vmsg');
+ try{const n=parseFloat(localStorage.getItem('viewerVol'));if(isFinite(n))v.volume=clamp(n,0,100)/100}catch{} // as loud as the player window
+ const dur=()=>isFinite(v.duration)?v.duration:it.dur||0,paint=()=>{tm.textContent=fmt(v.currentTime)+' / '+fmt(dur());bar.style.width=(dur()?v.currentTime/dur()*100:0)+'%'};
+ v.ontimeupdate=v.onloadedmetadata=v.onseeked=paint;
+ v.onplay=v.onpause=()=>{const on=!v.paused;el.classList.toggle('playing',on);el.querySelector('.vp').innerHTML=on?ICON.pause:ICON.play;if(on){curAudio?.pause();pauseVideos(v)}};
+ v.onvolumechange=()=>el.querySelector('[data-a=vmute]').innerHTML=v.muted?ICON.mute:ICON.vol;
+ const lost=()=>{el.classList.add('missing');msg.textContent='Not found: '+(it.name||'video')};
+ let bad=false,gone=false;v.onerror=()=>{bad=true;if(gone||!it.path)return lost();el.classList.add('noplay');msg.textContent='Plays in the player window'};
+ // A frame from the video as its still, also for the ones that can't play here.
+ if(it.path&&T)T.core.invoke('thumbnail',{path:it.path}).then(t=>{if(t?.path)v.poster=T.core.convertFileSrc(t.path)},()=>{gone=true;if(bad)lost()});
+ const seek=u=>{u.onpointerdown=e=>{if(e.button)return;const go=x=>{const r=u.getBoundingClientRect();v.currentTime=clamp((x.clientX-r.left)/r.width,0,1)*dur();paint()};u.setPointerCapture(e.pointerId);go(e);u.onpointermove=go;u.onpointerup=u.onlostpointercapture=()=>{u.onpointermove=null}}};seek(el.querySelector('.vs'))}
+// Fullscreen is the app's own video player: it takes over at this spot, and hands it back when it is left (cvVideoAt).
+function openPlayer(it){const v=videoOf(it);if(!v||els.get(it.id).classList.contains('missing'))return;v.pause();
+ if(!it.path){v.controls=true;v.requestFullscreen().catch(()=>{});v.onfullscreenchange=()=>{if(!document.fullscreenElement)v.controls=false};return} // a pasted or linked one has no file to open
+ store('playerStart',JSON.stringify({path:it.path,t:v.currentTime||0,at:Date.now()}));T.core.invoke('open_viewer',{paths:[it.path]})}
 itemsEl.addEventListener('click',e=>{const u=e.target.closest('[data-ui]');if(!u)return;const el=u.closest('.it'),it=byId.get(+el.dataset.id);
  if(u.dataset.a==='play')getPlayer(it).toggle();
+ if(u.dataset.a==='vplay'){if(el.classList.contains('noplay'))openPlayer(it);else{const v=videoOf(it);v.paused?v.play().catch(()=>{}):v.pause()}}
+ if(u.dataset.a==='vmute'){const v=videoOf(it);v.muted=!v.muted}
+ if(u.dataset.a==='vfull')openPlayer(it);
  if(u.dataset.a==='ext'&&T)T.core.invoke('open_url',{url:it.url});
  if(u.dataset.a==='seek'){const r=u.getBoundingClientRect();const p=getPlayer(it);p.seek(clamp((e.clientX-r.left)/r.width,0,1))}
  if(u.dataset.a==='load'){u.parentNode.innerHTML=`<iframe src="https://www.youtube-nocookie.com/embed/${esc(it.vid)}?autoplay=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`}});
 /* ---------- keyboard ---------- */
 addEventListener('keydown',e=>{const mod=e.ctrlKey||e.metaKey;
- if(mod&&e.key==='Tab'){e.preventDefault();e.stopPropagation();parent.dispatchEvent(new CustomEvent('tab-cycle',{detail:e.shiftKey?-1:1}))}
- else if(e.key==='F5'||mod&&e.key.toLowerCase()==='r')e.preventDefault(); // would reload the whole app
+ // Ctrl+W, Ctrl+Tab and the like are the app's (it gets every key, see frame-bridge.js). These would reload, search or print the page:
+ if(e.key==='F5'||mod&&!e.altKey&&['r','f','g','p'].includes(e.key.toLowerCase()))e.preventDefault();
+ else if(e.key==='F2'){e.preventDefault();$('#fname').click()}
  else if(mod&&e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();save().then(ok=>ok&&toast('Saved'))}},true);
 // Tapping Alt would put Windows into menu mode (same as in main.js).
 for(const k of ['keydown','keyup'])addEventListener(k,e=>{if(e.key==='Alt')e.preventDefault()},true);
-addEventListener('blur',()=>{shiftDown=spaceDown=false;stage.classList.remove('shift','pan')});
+addEventListener('blur',()=>{shiftDown=spaceDown=false;stage.classList.remove('shift','pan');save()}); // saved before anyone looks at it elsewhere
 addEventListener('contextmenu',e=>{if(!typing(e.target))e.preventDefault()});
-// The app closes its menus on a mouse press; presses in this frame never reach it by themselves.
-addEventListener('pointerdown',()=>{if(parent!==window)parent.document.body.dispatchEvent(new parent.MouseEvent('mousedown',{bubbles:true}))},true);
 addEventListener('keydown',e=>{
  if(e.key==='Shift'&&!shiftDown){shiftDown=true;stage.classList.add('shift')}
  if(!loaded||typing(e.target))return;
@@ -502,12 +559,12 @@ addEventListener('keyup',e=>{if(e.key==='Shift'){shiftDown=false;stage.classList
 /* ---------- undo ---------- */
 let undoS=[],redoS=[];const snap=()=>JSON.stringify({items:S.items,edges:S.edges.map(({_mid,...e})=>e),uid});
 function commit(){undoS.push(snap());if(undoS.length>60)undoS.shift();redoS=[];markDirty()}
-function restore(j){const d=JSON.parse(j);lbls.forEach(l=>l.remove());lbls.clear();itemsEl.innerHTML='';els.clear();byId.clear();S.items=[];players.forEach(p=>p.stop());players.clear();
- d.items.forEach(i=>{S.items.push(i);mount(i)});S.edges=d.edges;uid=d.uid;S.sel=new Set([...S.sel].filter(id=>byId.has(id)));S.selEdge=null;syncSel();updateEmpty()}
+function restore(j){const d=JSON.parse(j),at=new Map(S.items.filter(i=>i.type==='video').map(i=>[i.id,videoOf(i).currentTime]));lbls.forEach(l=>l.remove());lbls.clear();itemsEl.innerHTML='';els.clear();byId.clear();S.items=[];players.forEach(p=>p.stop());players.clear();
+ d.items.forEach(i=>{S.items.push(i);mount(i)});for(const[id,t]of at){const i=byId.get(id);if(i&&t)videoOf(i).currentTime=t}S.edges=d.edges;uid=d.uid;S.sel=new Set([...S.sel].filter(id=>byId.has(id)));S.selEdge=null;syncSel();updateEmpty()}
 function undo(){if(undoS.length<2)return;redoS.push(undoS.pop());restore(undoS[undoS.length-1]);markDirty()}
 function redo(){if(!redoS.length)return;const j=redoS.pop();undoS.push(j);restore(j);markDirty()}
 /* ---------- file format, saving, and the bridge to the app ---------- */
-let T=null,filePath='',loaded=false,readOnly=false,saveT=0,notify=()=>{},viewSet=false;
+let T=null,filePath='',loaded=false,readOnly=false,saveT=0,notify=()=>{},onSaved=()=>{},viewSet=false;
 let rev=0,savedRev=0,writing=null; // every change counts up; the file holds what `savedRev` had
 const dirty=()=>rev!==savedRev;
 const store=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{}};
@@ -524,23 +581,25 @@ async function save(){clearTimeout(saveT);if(!loaded||readOnly)return false;
  if(!dirty())return true;
  const r=rev;writing=T.core.invoke('write_canvas',{path:filePath,text:JSON.stringify(serialize())}).then(()=>true,e=>{setStat('Not saved');toast(String(e));return false});
  const ok=await writing;writing=null;
- if(ok){savedRev=r;store(draftKey(),null);if(!dirty()){setStat('Saved');notify({dirty:false})}}
+ if(ok){savedRev=r;store(draftKey(),null);onSaved();if(!dirty()){setStat('Saved');notify({dirty:false})}}
  return ok}
 // Files can come from anywhere: only known fields with the right types get in.
 const num=(v,d,a=-1e6,b=1e6)=>typeof v==='number'&&isFinite(v)?clamp(v,a,b):d,str=v=>typeof v==='string'?v:undefined;
-function cleanItem(i){if(!i||!['text','card','shape','image','audio','embed','link'].includes(i.type)||!Number.isInteger(i.id))return null;
+function cleanItem(i){if(!i||!['text','card','shape','image','audio','video','embed','link'].includes(i.type)||!Number.isInteger(i.id))return null;
  const o={id:i.id,type:i.type,x:num(i.x,0),y:num(i.y,0),w:num(i.w,200,20,20000),h:num(i.h,100,20,20000)};
  for(const k of ['text','name','src','path','from','vid','title','url','dom','desc'])if(str(i[k])!==undefined)o[k]=i[k];
  if(Object.hasOwn(COL,i.color))o.color=i.color;if(['s','m','l'].includes(i.size))o.size=i.size;if(i.fs)o.fs=num(i.fs,14,8,200);if(i.rot)o.rot=num(i.rot,0);
  if(i.type==='shape')o.shape=['rect','pill','diamond'].includes(i.shape)?i.shape:'rect';
- if(i.type==='image')o.ar=num(i.ar,o.w/o.h,.01,100);if(i.type==='audio')o.dur=num(i.dur,0,0);
+ if(i.type==='image'||i.type==='video')o.ar=num(i.ar,o.w/o.h,.01,100);if(i.type==='audio'||i.type==='video')o.dur=num(i.dur,0,0);
  return o}
 function loadData(d){(Array.isArray(d.items)?d.items:[]).forEach(r=>{const i=cleanItem(r);if(i&&!byId.has(i.id)){S.items.push(i);mount(i)}});
  S.edges=(Array.isArray(d.edges)?d.edges:[]).filter(e=>e&&Number.isInteger(e.id)&&byId.has(e.from)&&byId.has(e.to)).map(e=>({id:e.id,from:e.from,to:e.to,fs:['l','r','t','b'].includes(e.fs)?e.fs:null,label:str(e.label)||''}));
  uid=1+[...S.items,...S.edges].reduce((m,x)=>Math.max(m,x.id),0);
  if(typeof d.snap==='boolean'){S.snap=d.snap;$('#snapsw').classList.toggle('on',d.snap);stage.classList.toggle('snap',d.snap)}}
-// Called by the app (canvas-tabs.js) once this page has loaded.
-window.cvInit=async function(cfg){T=cfg.T;filePath=cfg.path;notify=cfg.onChange||notify;$('#fname').textContent=baseName(filePath).replace(/\.dxcanvas$/i,'');
+// Called by the app (canvas-host.js) once this page has loaded.
+const stem=p=>baseName(p).replace(/\.dxcanvas$/i,''),showName=()=>$('#fname').textContent=stem(filePath);
+window.cvInit=async function(cfg){T=cfg.T;filePath=cfg.path;notify=cfg.onChange||notify;onSaved=cfg.onSaved||onSaved;showName();
+ if(cfg.onRename)nameField($('#fname'),{stem:()=>stem(filePath),commit:cfg.onRename,fail:toast});
  try{const text=await T.core.invoke('read_canvas',{path:filePath});
   let draft=null;try{draft=localStorage.getItem(draftKey())}catch{} // changes from the last moment before the app closed
   const src=draft||text;
@@ -552,10 +611,16 @@ window.cvInit=async function(cfg){T=cfg.T;filePath=cfg.path;notify=cfg.onChange|
 // The tab came to the front (before that the page has no size, so nothing can be centred).
 window.cvShown=function(){if(!loaded)return;if(!viewSet){viewSet=true;fit()}else applyView();renderEdges()};
 window.cvFlush=()=>{if(editing)endEdit();return save()};
-window.cvRenamed=p=>{filePath=p;$('#fname').textContent=baseName(p).replace(/\.dxcanvas$/i,'');rememberView()};
+window.cvRenamed=p=>{filePath=p;showName();rememberView()};
 // Files dropped on the app window arrive as paths (the window's native drop), with the position inside this page.
-window.cvDropPaths=(paths,x,y)=>{if(!loaded)return;const at=toWorld(x,y);paths.forEach((p,i)=>addPath(p,off(at,i)))};
+window.cvDropPaths=(paths,x,y)=>{if(!loaded)return;const at=toWorld(x,y);addPaths(paths,at)};
 window.cvDropHover=on=>stage.classList.toggle('dropping',on&&loaded);
+window.cvHidden=()=>pauseVideos();
+window.cvVideoAt=(path,t)=>{for(const i of S.items)if(i.type==='video'&&i.path===path){const v=videoOf(i);if(v.paused)v.currentTime=t}};
+// Another window saved this canvas: show what is in the file now. Changes made here that aren't written yet win.
+window.cvReload=async()=>{if(!loaded||dirty()||writing||drag||editing)return;const r=rev;
+ try{const text=await T.core.invoke('read_canvas',{path:filePath});if(r!==rev||editing||drag||text===JSON.stringify(serialize()))return;
+  const d=JSON.parse(text);if(d?.format!=='dxcap-canvas')return;const sel=S.sel;restore('{"items":[],"edges":[],"uid":1}');loadData(d);S.sel=new Set([...sel].filter(id=>byId.has(id)));syncSel();updateEmpty();undoS=[snap()];redoS=[]}catch{}};
 const lastCall=()=>{if(!loaded||!dirty())return;if(editing)endEdit();store(draftKey(),JSON.stringify(serialize()));save()};
 addEventListener('beforeunload',lastCall);addEventListener('pagehide',lastCall);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)lastCall()});

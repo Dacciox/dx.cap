@@ -83,7 +83,7 @@ const extOf = (p) => (p.match(/\.([^.\\/]+)$/)?.[1] || "").toUpperCase();
 const AUDIO_RE = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aiff)$/i;
 // Text files open in the built-in text editor (one window per file).
 const TEXT_VIEW_RE = /\.(txt|md|log|srt|csv|json|ini|cfg|conf|ya?ml|toml|xml|nfo|bat|cmd|ps1|sh|py|js|css|html?)$/i;
-// Canvas files (.dxcanvas) open in the canvas editor (canvas-tabs.js).
+// Canvas files (.dxcanvas) too; as a tab they open in canvas-tabs.js.
 const CANVAS_RE = /\.dxcanvas$/i;
 const VIEW_RE = /\.(png|jpe?g|webp|bmp|gif|avif|mp4|mov|mkv|webm|avi|m4v|ts|mts|m2ts|flv|wmv|3gp)$/i;
 // When each file was last opened (for sorting by "Recently opened").
@@ -104,9 +104,7 @@ const openDefault = (paths) => {
     const first = paths.find((p) => VIEW_RE.test(p));
     if (first) invoke("open_viewer", { paths: [first] });
   }
-  paths.filter((p) => TEXT_VIEW_RE.test(p)).forEach((p) => invoke("open_viewer", { paths: [p] }));
-  const canvases = paths.filter((p) => CANVAS_RE.test(p));
-  if (canvases.length) openMany(canvases);
+  paths.filter((p) => TEXT_VIEW_RE.test(p) || CANVAS_RE.test(p)).forEach((p) => invoke("open_viewer", { paths: [p] })); // a window each
   paths.filter((p) => !AUDIO_RE.test(p) && !VIEW_RE.test(p) && !TEXT_VIEW_RE.test(p) && !CANVAS_RE.test(p)).forEach((p) => invoke("open_path", { path: p }));
 };
 const editable = (e) => e && (e.kind === "video" || e.kind === "image" || (e.kind === "doc" && (TEXT_VIEW_RE.test(e.path) || CANVAS_RE.test(e.path))));
@@ -139,25 +137,13 @@ async function openMany(paths) {
   let first = null;
   for (const p of paths) {
     let e;
-    if (CANVAS_RE.test(p)) { // canvas: a tab with the canvas editor
-      const t = await window.canvasEd.open(p, { show: false });
-      e = t && entryOfCanvas(t);
-      first ??= e;
-      continue;
-    }
-    if (TEXT_VIEW_RE.test(p)) { // text: an editor tab (double-click in the library opens the standalone window instead)
-      const t = await window.textEd.open(p, { show: false });
-      e = t && entryOfText(t);
-      first ??= e;
-      continue;
-    }
-    if (PLAIN_RE.test(p)) {
+    const ed = editorFor(p);
+    if (ed) { // screenshots, text (double-click in the library opens the standalone window instead), canvases
+      const t = await ed.open(p, { show: false });
+      e = t && entryOf(t);
+    } else if (PLAIN_RE.test(p)) {
       if (!AUDIO_RE.test(p)) invoke("open_path", { path: p }); // documents: the default app for the file
       continue;
-    }
-    if (IMAGE_RE.test(p)) {
-      const t = await window.shotEd.open(p, { show: false });
-      e = t && entryOfShot(t);
     } else {
       await addClip(p, { show: false });
       const c = state.clips.find((x) => x.path === p);
@@ -172,10 +158,8 @@ const load = (path) => addClip(path);
 
 async function addClip(path, { show = true, replace = -1, quiet = false } = {}) {
   if (show && !$("rp-dlg").hidden) closeDlg(); // a toast click can land while Settings is open
-  // Screenshots open in the image editor.
-  if (IMAGE_RE.test(path)) return void window.shotEd.open(path, { show });
-  if (TEXT_VIEW_RE.test(path)) return void window.textEd.open(path, { show });
-  if (CANVAS_RE.test(path)) return void window.canvasEd.open(path, { show });
+  const ed = editorFor(path); // everything but videos has its own editor
+  if (ed) return void ed.open(path, { show });
   if (replace < 0) {
     const ex = state.clips.findIndex((c) => c.path === path);
     if (ex >= 0) return show && showEntry(entryOfClip(state.clips[ex]));
@@ -206,9 +190,7 @@ async function addClip(path, { show = true, replace = -1, quiet = false } = {}) 
   else state.order.push({ uid: "c" + clip.id, kind: "clip", key: clip.id });
   renderClipList();
   if (show) {
-    window.shotEd.hide();
-    window.textEd.hide();
-    window.canvasEd.hide();
+    hideEditors();
     if (state.cur >= 0 && state.cur !== i) saveCurrent();
     state.cur = i;
     applyClip(clip);
@@ -1731,19 +1713,22 @@ document.addEventListener("fullscreenchange", () => {
 
 // ------------------------------------------------------------ tabs (clips and screenshots)
 const entryOfClip = (c) => state.order.find((e) => e.kind === "clip" && e.key === c.id);
-const entryOfShot = (t) => state.order.find((e) => e.kind === "shot" && e.ref === t);
-const entryOfCanvas = (t) => state.order.find((e) => e.kind === "canvas" && e.ref === t);
-const entryOfText = (t) => state.order.find((e) => e.kind === "text" && e.ref === t);
-const shotOpen = () => !!window.shotEd.active && !window.shotEd.hidden();
-const textOpen = () => !!window.textEd.active && !window.textEd.hidden();
-const canvasOpen = () => !!window.canvasEd.active && !window.canvasEd.hidden();
-const overlayOpen = () => shotOpen() || textOpen() || canvasOpen(); // a full-window editor tab covers the clip editor and the library
+const entryOf = (ref) => state.order.find((e) => e.ref === ref); // any tab that isn't a clip
+// The full-window editors, by tab kind. A new kind of tab only has to be added here (and in editorFor): switching tabs,
+// Ctrl+W, Ctrl+Tab, closing, renaming and restoring the session all go through this list. Each one offers open, activate,
+// hide, hidden, active, renamed and close, and sends "<kind>-opened", "<kind>-change" and "<kind>-closed".
+// An editor that is a page in a frame also needs bridgeFrame (frame-bridge.js), or the app never sees its keys.
+const EDITORS = { shot: window.shotEd, text: window.textEd, canvas: window.canvasEd };
+const editorFor = (path) => (IMAGE_RE.test(path) ? EDITORS.shot : TEXT_VIEW_RE.test(path) ? EDITORS.text : CANVAS_RE.test(path) ? EDITORS.canvas : null);
+const isOpen = (ed) => !!ed.active && !ed.hidden();
+const openEditor = () => Object.values(EDITORS).find(isOpen);
+const overlayOpen = () => !!openEditor(); // a full-window editor tab covers the clip editor and the library
+const hideEditors = (but) => { for (const ed of Object.values(EDITORS)) if (ed !== but) ed.hide(); };
 
 // The tab on screen: a uid, or null while the library is shown.
 function activeUid() {
-  if (shotOpen()) return window.shotEd.active.uid;
-  if (textOpen()) return window.textEd.active.uid;
-  if (canvasOpen()) return window.canvasEd.active.uid;
+  const ed = openEditor();
+  if (ed) return ed.active.uid;
   const c = state.clips[state.cur];
   return !app.classList.contains("empty") && c ? "c" + c.id : null;
 }
@@ -1751,9 +1736,7 @@ function activeUid() {
 function showLibrary() {
   video.pause();
   saveCurrent();
-  window.shotEd.hide();
-  window.textEd.hide();
-  window.canvasEd.hide();
+  hideEditors();
   app.classList.add("empty");
   renderTabs();
   refreshLibrary();
@@ -1761,25 +1744,13 @@ function showLibrary() {
 function showEntry(e) {
   if (!e) return showLibrary();
   video.pause();
-  if (e.kind === "shot") {
+  const ed = EDITORS[e.kind];
+  if (ed) {
     saveCurrent();
-    window.textEd.hide();
-    window.canvasEd.hide();
-    window.shotEd.activate(e.ref);
-  } else if (e.kind === "text") {
-    saveCurrent();
-    window.shotEd.hide();
-    window.canvasEd.hide();
-    window.textEd.activate(e.ref);
-  } else if (e.kind === "canvas") {
-    saveCurrent();
-    window.shotEd.hide();
-    window.textEd.hide();
-    window.canvasEd.activate(e.ref);
+    hideEditors(ed);
+    ed.activate(e.ref);
   } else {
-    window.shotEd.hide();
-    window.textEd.hide();
-    window.canvasEd.hide();
+    hideEditors();
     const i = state.clips.findIndex((c) => c.id === e.key);
     if (i >= 0) switchTo(i);
   }
@@ -1796,7 +1767,6 @@ function cycleTab(d) {
   const at = state.order.findIndex((e) => e.uid === activeUid());
   showEntry(state.order[(at < 0 ? (d > 0 ? 0 : n - 1) : (at + d + n) % n)]);
 }
-window.addEventListener("tab-cycle", (e) => cycleTab(e.detail));
 
 function clipDot(c) {
   if (c.status === "running") return "run";
@@ -1817,7 +1787,6 @@ const TXT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" st
 const seenTabs = new Set();
 function renderTabs() {
   const act = activeUid();
-  if (canvasOpen() && act !== window.canvasEd.active.uid) window.canvasEd.hide(); // another editor came to the front
   $("tab-lib").classList.toggle("sel", act === null);
   const list = $("tab-list");
   list.innerHTML = "";
@@ -1930,9 +1899,7 @@ function closeEntry(e) {
   if (e.kind === "clip") {
     const i = state.clips.findIndex((c) => c.id === e.key);
     if (i >= 0) removeClip(i);
-  } else if (e.kind === "text") window.textEd.close(e.ref);
-  else if (e.kind === "canvas") window.canvasEd.close(e.ref);
-  else window.shotEd.close(e.ref);
+  } else EDITORS[e.kind].close(e.ref);
 }
 
 // ---- drag a tab sideways to reorder (pointer events; the webview's own file-drop would swallow HTML5 drag and drop)
@@ -2028,8 +1995,18 @@ $("tab-lib").onclick = showLibrary;
 }
 
 // Screenshot editor events keep the tab row in step.
-window.addEventListener("shot-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "shot", ref: e.detail }));
-window.addEventListener("shot-change", renderTabs);
+// The editors report their tabs with events; one that comes to the front takes the screen from the others.
+for (const [kind, ed] of Object.entries(EDITORS)) {
+  window.addEventListener(`${kind}-opened`, (e) => state.order.push({ uid: e.detail.uid, kind, ref: e.detail }));
+  window.addEventListener(`${kind}-change`, () => { if (isOpen(ed)) hideEditors(ed); renderTabs(); });
+  window.addEventListener(`${kind}-closed`, (e) => {
+    const at = state.order.findIndex((x) => x.ref === e.detail.tab);
+    if (at < 0) return;
+    state.order.splice(at, 1);
+    if (kind === "shot") reportUnsaved();
+    afterRemove(at, e.detail.wasActive);
+  });
+}
 // Unsaved screenshot edits: the app asks before it closes (text tabs keep theirs as a draft).
 let unsavedSent = 0;
 const unsavedShots = () => state.order.filter((e) => e.kind === "shot" && e.ref.dirty).length;
@@ -2047,31 +2024,6 @@ listen("confirm-close", async ({ payload: quit }) => {
   if (await askUnsaved(quit ? "Quit without saving" : "Close without saving")) invoke("close_anyway", { quit });
 });
 window.addEventListener("shot-library", showLibrary);
-// Text tabs (text-tabs.js) the same way.
-window.addEventListener("text-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "text", ref: e.detail }));
-window.addEventListener("text-change", renderTabs);
-// Canvas tabs (canvas-tabs.js) the same way. A canvas that comes to the front takes the screen from the other editors.
-window.addEventListener("canvas-opened", (e) => state.order.push({ uid: e.detail.uid, kind: "canvas", ref: e.detail }));
-window.addEventListener("canvas-change", () => { if (canvasOpen()) { window.shotEd.hide(); window.textEd.hide(); } renderTabs(); });
-window.addEventListener("canvas-closed", (e) => {
-  const at = state.order.findIndex((x) => x.ref === e.detail.tab);
-  if (at < 0) return;
-  state.order.splice(at, 1);
-  afterRemove(at, e.detail.wasActive);
-});
-window.addEventListener("text-closed", (e) => {
-  const at = state.order.findIndex((x) => x.ref === e.detail.tab);
-  if (at < 0) return;
-  state.order.splice(at, 1);
-  afterRemove(at, e.detail.wasActive);
-});
-window.addEventListener("shot-closed", (e) => {
-  const at = state.order.findIndex((x) => x.ref === e.detail.shot);
-  if (at < 0) return;
-  state.order.splice(at, 1);
-  reportUnsaved();
-  afterRemove(at, e.detail.wasActive);
-});
 
 function removeClip(i) {
   const c = state.clips[i];
@@ -2100,6 +2052,25 @@ function removeClip(i) {
 }
 
 // ------------------------------------------------------------ keyboard
+// App shortcuts: they work on every tab and in every text box. This runs before any editor sees the key (and framed
+// editors pass their keys on, see frame-bridge.js), so an editor never has to handle these itself.
+const APP_KEYS = {
+  tab: (e) => cycleTab(e.shiftKey ? -1 : 1),
+  w: () => { // closes the tab on screen (the library has none, a clip that is exporting stays)
+    const en = state.order.find((x) => x.uid === activeUid());
+    const c = en?.kind === "clip" && state.clips.find((x) => x.id === en.key);
+    if (en && !(c && c.status === "running")) closeEntry(en);
+  },
+  o: () => pickFile(),
+};
+window.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (!e.ctrlKey || e.altKey || e.metaKey || !Object.hasOwn(APP_KEYS, k) || (e.shiftKey && k !== "tab")) return;
+  if (rp.listening || cap.key || !$("confirm").hidden) return; // a new hotkey is being picked, or a question is open
+  e.preventDefault();
+  e.stopPropagation(); // the listeners on this window still run: they report system-wide hotkeys
+  if (!e.repeat || k === "tab") APP_KEYS[k](e);
+}, true);
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && ["number", "text", "search"].includes(e.target.type)) {
     if (e.key === "Enter") e.target.blur();
@@ -2107,16 +2078,6 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !$("ctx").hidden) return hideCtx();
   if (e.key === "Escape" && !jpop().hidden) return closeJoin();
-  if (e.ctrlKey && e.key.toLowerCase() === "o") return e.preventDefault(), pickFile();
-  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "w") {
-    // Close the tab on screen (the library has none).
-    e.preventDefault();
-    const en = state.order.find((x) => x.uid === activeUid());
-    const c = en?.kind === "clip" && state.clips.find((x) => x.id === en.key);
-    if (en && !(c && c.status === "running")) closeEntry(en);
-    return;
-  }
-  if (e.ctrlKey && e.key === "Tab" && !shotOpen()) return e.preventDefault(), cycleTab(e.shiftKey ? -1 : 1);
   if (overlayOpen() || !state.probe || app.classList.contains("empty")) return;
   const step = e.shiftKey ? 1 : frame();
   switch (e.key) {
@@ -2146,7 +2107,7 @@ document.addEventListener("keydown", (e) => {
 getCurrentWebview().onDragDropEvent((ev) => {
   const t = ev.payload.type;
   if (ownDrag) { app.classList.remove("dragover"); return; } // a drag that started in our own library: only Explorer etc. may receive it
-  if (canvasOpen()) { // files dropped on a canvas go onto it instead of opening as clips
+  if (isOpen(EDITORS.canvas)) { // files dropped on a canvas go onto it instead of opening as clips
     app.classList.remove("dragover");
     window.canvasEd.hover(t === "enter" || t === "over");
     if (t === "drop" && ev.payload.paths?.length) window.canvasEd.drop(ev.payload.paths, ev.payload.position);
@@ -2199,9 +2160,7 @@ async function restoreSession() {
   try { snap = JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch {}
   try {
     for (const t of snap?.tabs || []) {
-      if (t.kind === "shot") await window.shotEd.open(t.path, { show: false }).catch(() => {});
-      else if (t.kind === "text") await window.textEd.open(t.path, { show: false }).catch(() => {});
-      else if (t.kind === "canvas") await window.canvasEd.open(t.path, { show: false }).catch(() => {});
+      if (EDITORS[t.kind]) await EDITORS[t.kind].open(t.path, { show: false }).catch(() => {});
       else if (t.kind === "clip") {
         await addClip(t.path, { show: false, quiet: true });
         const c = state.clips.find((x) => x.path === t.path);
@@ -2228,7 +2187,7 @@ async function restoreSession() {
 restoreSession().then(() => invoke("initial_file")).then((p) => p && load(p));
 
 // ------------------------------------------------------------ right-click menu toggle
-const CTX_NOTE = "Also in the “Open with” list for videos, images, audio and text files";
+const CTX_NOTE = "Also in the “Open with” list for videos, images, audio, text files and canvases";
 async function renderCtxMenu(st) {
   st ??= await invoke("context_menu_status");
   $("ctx-menu").hidden = $("ctx-sect").hidden = !st.supported;
@@ -2621,6 +2580,7 @@ function renderMoreClips() {
       showCtx(ev.clientX, ev.clientY, [
         { label: n > 1 ? `Open ${n} items` : "Open", run: () => openDefault(openTargets(c.dataset.path)) },
         ...(editable(e) ? [{ label: "Edit in dx.cap", key: "E", run: () => openMany(openTargets(c.dataset.path).filter((p) => !PLAIN_RE.test(p) || TEXT_VIEW_RE.test(p))) }] : []),
+        { label: n > 1 ? `Copy ${n} items` : "Copy", key: "Ctrl+C", run: () => copySelected() },
         { label: "Rename", key: "F2", run: () => renameClip(c) },
         { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
         "sep",
@@ -2635,6 +2595,7 @@ function renderMoreClips() {
     if (cached) {
       if (cached.duration) c.querySelector(".d").textContent = fmtShort(cached.duration);
       if (cached.text != null) c.querySelector(".tx").textContent = cached.text;
+      if (cached.html) canvasPreview(c, cached.html);
       if (cached.url) {
         const img = c.querySelector("img");
         img.classList.add("ok");
@@ -2891,6 +2852,7 @@ async function deleteSelected() {
       await window.canvasEd.flush(p);
       await invoke("recycle_file", { path: p });
       window.canvasEd.deleted(p);
+      window.__TAURI__.event.emit("file-deleted", { path: p }); // its own window closes too
       done.push(p);
     } catch (err) {
       failed.push(`${fileName(p)}: ${err}`);
@@ -2915,10 +2877,13 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === "Delete" || e.key === "Backspace") && lib.sel.size) {
     e.preventDefault();
     deleteSelected();
-  } else if (e.key === "a" && (e.ctrlKey || e.metaKey) && $("lib-grid").querySelector(".clip")) {
+  } else if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey) && $("lib-grid").querySelector(".clip")) {
     e.preventDefault();
     lib.sel = new Set(lib.shown.map((x) => x.path));
     paintSel();
+  } else if (e.key.toLowerCase() === "c" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && lib.sel.size) {
+    e.preventDefault();
+    copySelected();
   } else if (e.key === "Enter" && lib.sel.size) {
     openDefault(selectedPaths());
   } else if ((e.key === "e" || e.key === "E") && !e.ctrlKey && !e.altKey && lib.sel.size) {
@@ -2927,8 +2892,26 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// The selected files go on the clipboard as files: paste them on a canvas, in a chat or in a folder.
+async function copySelected() {
+  const paths = selectedPaths();
+  if (!paths.length) return;
+  try {
+    await invoke("copy_files_to_clipboard", { paths });
+    libNote(`${paths.length} item${paths.length === 1 ? "" : "s"} copied`);
+  } catch (e) { libNote(`Couldn't copy: ${e}`, true); }
+}
+// A short message where the library shows its count.
+function libNote(text, fail = false) {
+  const el = $("lib-count");
+  el.textContent = text;
+  el.classList.toggle("fail", fail);
+  clearTimeout(libNote.t);
+  libNote.t = setTimeout(() => { el.textContent = countLabel(); el.classList.remove("fail"); }, fail ? 6000 : 2500);
+}
+
 // A file that is open in a tab got a new name: the tab follows it.
-function pathRenamed(old, np) {
+function pathRenamed(old, np, tell = true) {
   for (const c of state.clips) {
     if (c.result?.path === old) c.result.path = np;
     if (c.path !== old) continue;
@@ -2945,10 +2928,20 @@ function pathRenamed(old, np) {
       video.currentTime = t;
     }
   }
-  window.shotEd.renamed(old, np);
-  window.textEd.renamed(old, np);
-  window.canvasEd.renamed(old, np);
+  for (const ed of Object.values(EDITORS)) ed.renamed(old, np);
+  if (lib.sel.delete(old)) lib.sel.add(np);
   renderClipList();
+  if (tell) window.__TAURI__.event.emit("file-renamed", { old, path: np }); // a canvas window may have it open
+}
+// A canvas was renamed in its own window.
+listen("file-renamed", ({ payload: p }) => { pathRenamed(p.old, p.path, false); if (libVisible()) refreshLibrary(); });
+
+// Rename from an editor's file name (screenshots, canvases); returns the new path.
+async function renamePath(path, name) {
+  await window.canvasEd.flush(path);
+  const np = await invoke("rename_file", { path, name });
+  pathRenamed(path, np);
+  return np;
 }
 
 // Rename a clip in the library: the name turns into a text box on the card.
@@ -3021,11 +3014,29 @@ const ICON_DOC = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" st
 const ICON_CANVAS = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="6" y="7" width="5.5" height="4" rx="1"/><circle cx="16" cy="15" r="2.5"/><path d="M11.5 9h2a2.5 2.5 0 012.5 2.5v1"/></svg>';
 const ICON_EDIT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5l.7-3L11 2.7a1.4 1.4 0 012 2L5.5 12.8z"/><path d="M9.8 4l2.2 2.2"/></svg>';
 const ICON_AUDIO = '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>';
+function canvasPreview(card, html) {
+  if (!html) return;
+  const el = document.createElement("div");
+  el.className = "cvt";
+  el.innerHTML = html;
+  card.querySelector(".ph").after(el);
+}
 function pumpThumbs() {
   while (lib.running < 3 && lib.queue.length) {
     const card = lib.queue.shift();
     if (!card.isConnected) continue;
     lib.running++;
+    if (CANVAS_RE.test(card.dataset.path)) { // drawn from the file; an empty one keeps its icon
+      invoke("read_canvas", { path: card.dataset.path })
+        .then((text) => window.canvasThumb(text, (path) => invoke("thumbnail", { path }).then((t) => t.path && convertFileSrc(t.path))))
+        .then((html) => {
+          canvasPreview(card, html);
+          if (card.dataset.key) lib.thumbs.set(card.dataset.key, { url: "", html });
+        })
+        .catch(() => {})
+        .finally(() => { lib.running--; pumpThumbs(); });
+      continue;
+    }
     if (card.dataset.kind === "doc") {
       if (!card.querySelector(".tx")) { lib.running--; continue; } // PDF and friends: icon only
       invoke("text_preview", { path: card.dataset.path })
@@ -3180,7 +3191,7 @@ async function initReplay() {
 initReplay();
 
 // The window was hidden to the tray (it stays loaded): stop playback, so it comes back paused.
-listen("main-hidden", () => { video.pause(); if (typeof persistSession === "function") persistSession(); });
+listen("main-hidden", () => { video.pause(); if (isOpen(EDITORS.canvas)) EDITORS.canvas.active.view.hidden(); if (typeof persistSession === "function") persistSession(); });
 listen("replay-status", ({ payload }) => { rp.status = payload; renderReplay(); });
 listen("replay-saved", () => { if (lib.root) refreshLibrary(); });
 

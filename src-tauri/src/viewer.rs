@@ -1,4 +1,4 @@
-//! Built-in viewers: one extra window (`viewer.html`) that shows an image, plays audio, plays a video or edits a text file.
+//! Built-in viewers: one extra window (`viewer.html`) that shows an image, plays audio, plays a video or edits a text file or a canvas.
 //! It runs standalone (Explorer's "Open with", `dxcap.exe --view <file>`) and from the clip library.
 
 use crate::ffmpeg::command;
@@ -26,7 +26,10 @@ fn has_ext(p: &Path, list: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-/// "image", "audio", "video" or "text" for the files the viewers can open.
+/// Canvas files (the app's own format, see canvas.html).
+pub const CANVAS_EXT: &[&str] = &["dxcanvas"];
+
+/// "image", "audio", "video", "text" or "canvas" for the files the viewers can open.
 pub fn kind_of(p: &Path) -> Option<&'static str> {
     if has_ext(p, IMAGE_EXT) {
         Some("image")
@@ -36,6 +39,8 @@ pub fn kind_of(p: &Path) -> Option<&'static str> {
         Some("video")
     } else if has_ext(p, TEXT_EXT) {
         Some("text")
+    } else if has_ext(p, CANVAS_EXT) {
+        Some("canvas")
     } else {
         None
     }
@@ -331,12 +336,12 @@ pub fn open(app: &AppHandle, paths: Vec<String>) {
         }
         "audio" => open_in(app, "viewer-audio".into(), "audio", paths),
         // One editor window per file (opening the same file again brings its window forward).
-        "text" => {
-            for p in paths.iter().filter(|p| kind_of(Path::new(p)) == Some("text")).take(8) {
+        kind @ ("text" | "canvas") => {
+            for p in paths.iter().filter(|p| kind_of(Path::new(p)) == Some(kind)).take(8) {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 p.to_lowercase().hash(&mut h);
-                open_in(app, format!("viewer-text-{:x}", h.finish()), "text", vec![p.clone()]);
+                open_in(app, format!("viewer-{kind}-{:x}", h.finish()), kind, vec![p.clone()]);
             }
         }
         _ => open_in(app, "viewer-video".into(), "video", vec![first.clone()]),
@@ -350,7 +355,7 @@ pub fn open(app: &AppHandle, paths: Vec<String>) {
 fn default_size(kind: &str) -> (f64, f64) {
     match kind {
         "audio" => (960.0, 640.0),
-        "image" => (1280.0, 800.0),
+        "image" | "canvas" => (1280.0, 800.0),
         "text" => (900.0, 700.0),
         _ => (1280.0, 810.0),
     }
@@ -484,7 +489,7 @@ fn open_in(app: &AppHandle, label: String, kind: &str, paths: Vec<String>) {
     }
     #[cfg(windows)]
     if let Ok(win) = built {
-        // Own taskbar button per viewer type: windows of one type (video, image, audio, text) stack
+        // Own taskbar button per viewer type: windows of one type (video, image, audio, text, canvas) stack
         // together, and each type is separate from the others and from the editor. Done on the
         // main thread, where COM is initialised.
         let aumid = format!("dx.cap.viewer.{kind}");
@@ -505,6 +510,7 @@ fn kind_icon(kind: &str) -> Option<tauri::image::Image<'static>> {
         "image" => include_bytes!("../assets/filetypes/image.png"),
         "audio" => include_bytes!("../assets/filetypes/audio.png"),
         "text" => include_bytes!("../assets/filetypes/text.png"),
+        "canvas" => include_bytes!("../assets/filetypes/canvas.png"),
         _ => include_bytes!("../assets/filetypes/video.png"),
     };
     tauri::image::Image::from_bytes(bytes).ok()
@@ -561,6 +567,7 @@ mod tests {
         assert_eq!(kind_of(Path::new("x.flac")), Some("audio"));
         assert_eq!(kind_of(Path::new("x.mkv")), Some("video"));
         assert_eq!(kind_of(Path::new("x.txt")), Some("text"));
+        assert_eq!(kind_of(Path::new("x.DXCANVAS")), Some("canvas"));
         assert_eq!(kind_of(Path::new("x.pdf")), None);
         assert_eq!(kind_of(Path::new("x.ts")), Some("video"));
     }

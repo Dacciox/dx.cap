@@ -1,7 +1,7 @@
 //! "Open with dx.cap" / "Edit with dx.cap" in Explorer's right-click menu, plus the Open with / Default apps registration.
 //! Written under HKCU (no admin) and pointing at wherever the exe lives now,
 //! so it works for the portable build. Re-enable after moving the exe.
-//! Video, image, audio and text files each get their own icon (embedded .ico files, written to %LOCALAPPDATA%\dxcap\icons).
+//! Video, image, audio, text and canvas files each get their own icon (embedded .ico files, written to %LOCALAPPDATA%\dxcap\icons).
 
 #[allow(dead_code)] // used on Windows only
 pub const VIDEO_EXT: &[&str] = &[
@@ -38,12 +38,13 @@ mod imp {
     const LEGACY_PROGID: &str = "dxcap.media";
     const CAPS: &str = r"Software\dxcap\Capabilities";
 
-    /// Per-type icons (video / image / audio / text), embedded so the portable exe stays one file.
-    const ICONS: [(&str, &[u8]); 4] = [
+    /// Per-type icons (video / image / audio / text / canvas), embedded so the portable exe stays one file.
+    const ICONS: [(&str, &[u8]); 5] = [
         ("video", include_bytes!("../assets/filetypes/video.ico")),
         ("image", include_bytes!("../assets/filetypes/image.ico")),
         ("audio", include_bytes!("../assets/filetypes/audio.ico")),
         ("text", include_bytes!("../assets/filetypes/text.ico")),
+        ("canvas", include_bytes!("../assets/filetypes/canvas.ico")),
     ];
 
     fn kind_of(ext: &str) -> &'static str {
@@ -53,6 +54,8 @@ mod imp {
             "image"
         } else if AUDIO_EXT.contains(&ext) {
             "audio"
+        } else if crate::viewer::CANVAS_EXT.contains(&ext) {
+            "canvas"
         } else {
             "text"
         }
@@ -67,6 +70,7 @@ mod imp {
             "video" => "dx.cap video",
             "image" => "dx.cap image",
             "audio" => "dx.cap audio",
+            "canvas" => "dx.cap canvas",
             _ => "dx.cap text",
         }
     }
@@ -131,12 +135,12 @@ mod imp {
         }
     }
 
-    /// Runs once after updating from a version that used one shared icon: if the right-click entries are
-    /// on but the per-type file types are missing, write them without the user switching the toggle off and on.
+    /// Runs once after updating from a version that knew fewer file types (or one shared icon): if the right-click
+    /// entries are on but the newest type is missing, write them without the user switching the toggle off and on.
     pub fn migrate() {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let on = hkcu.open_subkey(format!(r"{}\command", key_path("mp4"))).is_ok();
-        let migrated = hkcu.open_subkey(format!(r"Software\Classes\{}\DefaultIcon", progid("video"))).is_ok();
+        let migrated = hkcu.open_subkey(format!(r"Software\Classes\{}\DefaultIcon", progid("canvas"))).is_ok();
         if on && !migrated {
             let _ = set(true);
         }
@@ -199,7 +203,7 @@ mod imp {
             .chain(AUDIO_EXT.iter().map(|e| (*e, "Open with dx.cap")))
             .chain(VIDEO_EXT.iter().map(|e| (*e, "Open with dx.cap")))
             .collect();
-        // Right-click entries only for media. Text files just join the "Open with" list below, so dx.cap does not clutter every .txt menu.
+        // Right-click entries only for media. Text and canvas files just join the "Open with" list below, so dx.cap does not clutter every .txt menu.
         for (ext, label) in &exts {
             let path = view_key_path(ext);
             if enable {
@@ -212,7 +216,7 @@ mod imp {
                 let _ = hkcu.delete_subkey_all(&path);
             }
         }
-        let exts: Vec<(&str, &str)> = exts.into_iter().chain(crate::viewer::TEXT_EXT.iter().map(|e| (*e, "Open with dx.cap"))).collect();
+        let exts: Vec<(&str, &str)> = exts.into_iter().chain(crate::viewer::TEXT_EXT.iter().chain(crate::viewer::CANVAS_EXT).map(|e| (*e, "Open with dx.cap"))).collect();
         let app_path = app_key_path(exe);
         if enable {
             let (k, _) = hkcu.create_subkey(&app_path).map_err(|e| e.to_string())?;
@@ -234,7 +238,7 @@ mod imp {
     /// does not let a program make itself the default: the user picks it there (or via "Always use this app").
     fn register_default_apps(hkcu: &RegKey, exe: &str, view_cmd: &str, exts: &[(&str, &str)], enable: bool) -> Result<(), String> {
         let e = |x: std::io::Error| x.to_string();
-        let kinds = ["video", "image", "audio", "text"];
+        let kinds = ["video", "image", "audio", "text", "canvas"];
         let legacy_path = format!(r"Software\Classes\{LEGACY_PROGID}");
         if enable {
             let icons = write_icons(exe);

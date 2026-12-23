@@ -301,6 +301,10 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #library .clip .edit-btn:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 .clip .th .tx { position: absolute; inset: 0; margin: 0; padding: 26px 10px 8px; background: #161618; color: #aeb0b5; font: 10px/1.45 "Azeret Mono", Consolas, monospace;
   letter-spacing: -.03em; overflow: hidden; white-space: pre; }
+.clip .th .cvt { position: absolute; inset: 0; background: #1c1c1e; font-family: Monda, sans-serif; color: #e8e8ea; pointer-events: none; }
+.clip .th .cvt svg { width: 100%; height: 100%; display: block; }
+.clip .th .cvt foreignObject { overflow: visible; }
+.clip .th .cvt div { box-sizing: border-box; white-space: pre-wrap; word-break: break-word; line-height: 1.4; }
 .clip .th .tx:empty::before { content: "(empty)"; color: #5c5c61; }
 .clip .rp-tag.shot { background: #e8e8ea; color: #1c1c1e; }
 .clip .rp-tag { position: absolute; left: 5px; top: 5px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 3px; letter-spacing: .04em; }
@@ -382,6 +386,9 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #se-cv { position: absolute; left: 0; top: 0; box-shadow: 0 8px 30px rgba(0,0,0,.6); cursor: crosshair; touch-action: none; }
 #se-tip { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.65); color: var(--muted); font-size: 12px; padding: 3px 9px; border-radius: 4px; pointer-events: none; }
 #se-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.name-field { cursor: text; border-radius: 6px; padding: 3px 6px; margin-left: -6px; }
+.name-field:hover { background: var(--panel2, #2b2b2e); }
+.name-field input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; padding: 2px 6px; outline: 0; max-width: 100%; }
 #se-top .kseg button { height: 30px; }
 
 #se-stage::-webkit-scrollbar { width: 10px; height: 10px; }
