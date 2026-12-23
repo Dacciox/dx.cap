@@ -2277,7 +2277,7 @@ async function chooseLibFolder() {
 async function refreshLibrary() {
   const has = !!lib.root;
   $("library").classList.toggle("has-folder", has);
-  for (const id of ["lib-search", "lib-open", "lib-size-wrap", "lib-live", "vw-wrap", "lib-dir", "lib-view"]) $(id).hidden = !has;
+  for (const id of ["lib-search", "srch-ic", "lib-open", "lib-size-wrap", "lib-live", "vw-wrap", "lib-dir", "lib-view"]) $(id).hidden = !has;
   renderFolderPop();
   if (!has) return;
   const gen = ++lib.gen;
@@ -2576,6 +2576,7 @@ function renderMoreClips() {
     };
     c.onmouseenter = () => (hoverClip = c);
     c.onmouseleave = () => hoverClip === c && (hoverClip = null);
+    if (e.kind === "video" && !list) attachSkim(c);
     // Thumbnails seen before are put back at once (no fade, no black flash when a filter changes).
     const cached = lib.thumbs.get(c.dataset.key);
     if (cached) {
@@ -2606,6 +2607,53 @@ function renderMoreClips() {
 }
 
 let hoverClip = null;
+
+// Hover to preview: sliding the mouse across a video card scrubs through the clip (left edge = start, right edge = end).
+// One muted <video> is created on demand over the thumbnail and thrown away when the mouse leaves; clips the webview can't decode just keep their still.
+function attachSkim(c) {
+  const th = c.querySelector(".th");
+  const bar = document.createElement("div");
+  bar.className = "pv-bar";
+  bar.innerHTML = "<b></b>";
+  th.appendChild(bar);
+  const dEl = th.querySelector(".d");
+  let v = null, frac = 0, timer = 0, dur = "";
+  const stop = () => {
+    clearTimeout(timer);
+    c.classList.remove("skim");
+    if (v) { v.removeAttribute("src"); v.load(); v.remove(); v = null; }
+    if (dEl && dur) dEl.textContent = dur;
+  };
+  const fracOf = (ev) => { const r = th.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); };
+  const show = () => {
+    if (!v || !v.duration || !isFinite(v.duration)) return;
+    const t = Math.min(v.duration - 0.05, frac * v.duration);
+    if (!v.seeking) v.currentTime = Math.max(0, t);
+    bar.firstChild.style.width = frac * 100 + "%";
+    if (dEl) dEl.textContent = fmtShort(frac * v.duration) + " / " + fmtShort(v.duration);
+  };
+  th.addEventListener("mousemove", (ev) => {
+    frac = fracOf(ev);
+    bar.firstChild.style.width = frac * 100 + "%";
+    if (!v && !timer) {
+      timer = setTimeout(() => { // a short pause first, so sweeping past cards doesn't load them all
+        timer = 0;
+        if (!c.matches(":hover")) return;
+        dur = dEl ? dEl.textContent : "";
+        v = document.createElement("video");
+        v.className = "pv-v";
+        v.muted = true;
+        v.preload = "auto";
+        v.addEventListener("loadeddata", () => { if (!v) return; c.classList.add("skim"); v.classList.add("ok"); show(); });
+        v.addEventListener("seeked", () => { if (v && v.classList.contains("ok") && !v.seeking) show(); });
+        v.addEventListener("error", stop);
+        v.src = convertFileSrc(c.dataset.path);
+        th.insertBefore(v, th.querySelector(".d"));
+      }, 120);
+    } else show();
+  });
+  c.addEventListener("mouseleave", stop);
+}
 
 // ---- selecting and deleting clips in the library
 let lastSel = null;
@@ -2962,7 +3010,7 @@ $("lib-open").onclick = () => lib.root && invoke("open_path", { path: lib.root }
 {
   const size = $("lib-size");
   const apply = () => $("lib-grid").style.setProperty("--cell", size.value + "px");
-  size.value = localStorage.getItem("libCell") || "176";
+  size.value = localStorage.getItem("libCell") || "220";
   apply();
   size.oninput = () => { apply(); localStorage.setItem("libCell", size.value); };
 }
@@ -2973,6 +3021,18 @@ const libVisible = () => !document.hidden && lib.root && $("library").offsetPare
 setInterval(() => { if (libVisible() && document.hasFocus()) refreshLibrary(); }, 4000);
 window.addEventListener("focus", () => { if (libVisible()) refreshLibrary(); });
 $("lib-search").oninput = filterLibrary;
+{
+  // Search lives behind a magnifier: click it (or press Ctrl+F) to open the box; it folds away again when left empty.
+  const tools = document.querySelector("#lib-head .lh-tools"), inp = $("lib-search");
+  const open = () => { tools.classList.add("srch"); inp.focus(); inp.select(); };
+  $("srch-ic").onclick = () => (tools.classList.contains("srch") && !inp.value ? inp.blur() : open());
+  inp.onblur = () => { if (!inp.value) tools.classList.remove("srch"); };
+  inp.onkeydown = (e) => { if (e.key === "Escape") { inp.value = ""; filterLibrary(); inp.blur(); tools.classList.remove("srch"); } };
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && libVisible() && !inp.hidden) { e.preventDefault(); open(); }
+  });
+  new MutationObserver(() => { if (inp.value) tools.classList.add("srch"); }).observe(inp, { attributes: true });
+}
 $("lib-kind").onclick = (e) => {
   const k = e.target.dataset?.k;
   if (!k || k === lib.kind) return; // already on it: nothing to redo
