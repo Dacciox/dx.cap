@@ -396,6 +396,24 @@
     draw();
   }
 
+  // A quarter turn (dir 1: clockwise, -1: counter-clockwise). Like a crop, marks made so far are baked in and turn with the picture.
+  function rotate(dir) {
+    if (!S || S.drag) return;
+    closeText(true);
+    pushUndo();
+    const src = flat(), out = newCanvas(src.height, src.width), g = out.getContext("2d");
+    g.translate(out.width / 2, out.height / 2);
+    g.rotate(dir * Math.PI / 2);
+    g.drawImage(src, -src.width / 2, -src.height / 2);
+    S.base = out;
+    S.objs = [];
+    S.crop = null;
+    $("se-cropbar").hidden = true;
+    draw();
+    S.thumb = null; // the tab's thumbnail turns too
+    notify();
+  }
+
   // ------------------------------------------------------------ output
   function flat() {
     const c = newCanvas(S.base.width, S.base.height);
@@ -499,6 +517,8 @@
   $("se-w").onclick = (e) => { const w = +e.target.dataset?.w; if (w && S) setWidth(w); };
   $("se-undo").onclick = undo;
   $("se-redo").onclick = redo;
+  $("se-rot-l").onclick = () => rotate(-1);
+  $("se-rot-r").onclick = () => rotate(1);
   $("se-copy").onclick = copy;
   $("se-save").onclick = () => save(false);
   $("se-savecopy").onclick = () => save(true);
@@ -516,6 +536,7 @@
     else if (e.key === "Enter" && S.crop) applyCrop();
     else if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); redo(); }
+    else if ((e.ctrlKey || e.metaKey) && k === "r") { e.preventDefault(); rotate(e.shiftKey ? -1 : 1); }
     else if ((e.ctrlKey || e.metaKey) && k === "0") { e.preventDefault(); S.fit = true; applyZoom(); }
     else if ((e.ctrlKey || e.metaKey) && k === "1") { e.preventDefault(); zoomTo(1); }
     else if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=")) { e.preventDefault(); zoomTo(stepScale(1)); }

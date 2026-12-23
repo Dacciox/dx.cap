@@ -739,6 +739,9 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 /* ---------------------------------------------------------------- text tabs (texted.css has the editor itself) */
 #text-ed { position: fixed; inset: 40px 0 0 0; z-index: 1000; background: var(--bg); display: flex; flex-direction: column; animation: none; }
 #text-ed .te-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#canvas-ed { position: fixed; inset: 40px 0 0 0; z-index: 1000; background: var(--bg); display: flex; flex-direction: column; animation: none; }
+#canvas-ed .cv-host { flex: 1; min-height: 0; display: flex; }
+#canvas-ed iframe { flex: 1; border: 0; width: 100%; height: 100%; background: var(--bg); color-scheme: dark; }
 .tab .t.txt { display: flex; align-items: center; justify-content: center; color: var(--muted); background: #161618; }
 
 /* ---- library: view popover, grouping, list view */
@@ -1084,3 +1087,7 @@ html[data-look="subtle"] #replay.blocked { border-color: #7a5a1f; }
 .clip.skim .pv-bar { opacity: 1; }
 .clip.skim .th .d { z-index: 3; color: var(--accent); background: rgba(0,0,0,.85); }
 .clip .th .rp-tag { z-index: 3; }
+/* screenshot editor: quarter-turn buttons beside the size and zoom */
+#se-rot { display: flex; gap: 2px; flex: none; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 2px; }
+#se-foot #se-rot button { width: 32px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; border: 0; background: transparent; border-radius: 7px; color: var(--muted); }
+#se-foot #se-rot button:hover { color: var(--text); background: rgba(255,255,255,.07); }

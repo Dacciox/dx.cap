@@ -264,6 +264,10 @@
     <div id="se-stage"><canvas id="se-cv"></canvas><div id="se-tip"></div></div>
     <div id="se-foot" class="panel">
       <span id="se-name"></span><span id="se-dims" class="tag num"></span><button id="se-zoom" class="tag" title="Zoom (Ctrl+scroll). Click or Ctrl+0 to fit">100%</button>
+      <div id="se-rot">
+        <button id="se-rot-l" title="Rotate left 90° (Ctrl+Shift+R)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4M4 9h5"/><path d="M4.6 9A8 8 0 1 1 4 13"/></svg></button>
+        <button id="se-rot-r" title="Rotate right 90° (Ctrl+R)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9V4M20 9h-5"/><path d="M19.4 9A8 8 0 1 0 20 13"/></svg></button>
+      </div>
       <span class="grow"></span>
       <span id="se-msg" class="hint"></span>
       <div id="se-cropbar" hidden><button id="se-crop-ok" class="primary">Apply crop (Enter)</button><button id="se-crop-no">Cancel</button></div>
@@ -273,6 +277,7 @@
     </div>
   </div>
   <div id="text-ed" hidden></div>
+  <div id="canvas-ed" hidden></div>
   <div id="confirm" hidden>
     <div class="box">
       <div id="confirm-msg"></div>
@@ -293,6 +298,7 @@
     <button id="pm-file"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M1.8 4.3a1 1 0 011-1h3.1l1.4 1.6h5.9a1 1 0 011 1v6.1a1 1 0 01-1 1H2.8a1 1 0 01-1-1z"/></svg>Open file…<kbd>Ctrl O</kbd></button>
     <button id="pm-link"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a3 3 0 004.2 0l2-2a3 3 0 00-4.2-4.2l-.8.8M9.5 6.5a3 3 0 00-4.2 0l-2 2a3 3 0 004.2 4.2l.8-.8"/></svg>Download from link…<kbd>Ctrl V</kbd></button>
     <button id="pm-text"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3.5 1.8h5.6l3.4 3.4v8.2a1 1 0 01-1 1h-8a1 1 0 01-1-1V2.8a1 1 0 011-1z"/><path d="M9 1.8v3.6h3.5M5.5 8.5h5M5.5 11h5"/></svg>New text file</button>
+    <button id="pm-canvas"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="1.8" y="2.3" width="12.4" height="11.4" rx="1.6"/><rect x="3.8" y="4.3" width="3.6" height="2.8" rx=".6"/><circle cx="11" cy="9.6" r="1.7"/><path d="M7.4 5.7h1.6a2 2 0 012 2v.2"/></svg>New canvas</button>
   </div>
   <div id="dl-pop" class="xpop" hidden>
     <div class="dpurl"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a3 3 0 004.2 0l2-2a3 3 0 00-4.2-4.2l-.8.8M9.5 6.5a3 3 0 00-4.2 0l-2 2a3 3 0 004.2 4.2l.8-.8"/></svg><input id="dl-url" type="text" spellcheck="false" placeholder="Paste a link" /></div>
@@ -307,6 +313,7 @@
   <script src="shot-editor.js"></script>
   <script src="texted.js"></script>
   <script src="text-tabs.js"></script>
+  <script src="canvas-tabs.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
