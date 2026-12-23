@@ -1085,7 +1085,13 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
         let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
         // Window titles can be very long; a file name can't.
         let who = if target.is_empty() { "Desktop".to_string() } else { sanitize(&target).chars().take(80).collect::<String>().trim().to_string() };
-        let out = folder.join(format!("Replay {who} {stamp}.mp4"));
+        // Two saves within a second must not overwrite each other.
+        let mut out = folder.join(format!("Replay {who} {stamp}.mp4"));
+        let mut n = 2;
+        while out.exists() {
+            out = folder.join(format!("Replay {who} {stamp} ({n}).mp4"));
+            n += 1;
+        }
 
         let newest = segs.last().and_then(|p| std::fs::metadata(p).ok());
         let newest_age = newest.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map(|d| d.as_millis()).unwrap_or(0);
