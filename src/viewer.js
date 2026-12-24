@@ -854,10 +854,10 @@ const board = (() => {
 })();
 
 // ============================================================ window-level wiring
-// Own title bar: window buttons + always-on-top pin (remembered across viewers).
+// Own title bar: window buttons + always-on-top pin (per window: a new viewer always opens unpinned).
 {
   const win = getCurrentWindow();
-  const setPin = (on) => { $("wpin").classList.toggle("on", on); win.setAlwaysOnTop(on).catch(() => {}); localStorage.setItem("viewerOnTop", on ? "1" : "0"); };
+  const setPin = (on) => { $("wpin").classList.toggle("on", on); win.setAlwaysOnTop(on).catch(() => {}); };
   const togglePin = () => setPin(!$("wpin").classList.contains("on"));
   $("wpin").onclick = togglePin;
   $("wmin").onclick = () => win.minimize();
@@ -868,7 +868,6 @@ const board = (() => {
     win.close();
   };
   // Double-click to maximize comes from data-tauri-drag-region; a second handler here would undo it.
-  if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
   document.addEventListener("keydown", (e) => {
     if (!e.ctrlKey || e.altKey || e.shiftKey) return;
     if (e.key === "t" || e.key === "T") { e.preventDefault(); togglePin(); }
