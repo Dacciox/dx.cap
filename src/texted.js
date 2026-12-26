@@ -43,7 +43,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fileName = (p) => p.split(/[\\/]/).pop();
 
 /** onChange({ dirty, path }) fires when the unsaved-changes state or the file changes. */
-window.createTextEditor = function createTextEditor({ root, invoke, onChange = () => {} }) {
+window.createTextEditor = function createTextEditor({ root, invoke, onChange = () => {}, onRename = null }) {
   root.classList.add("te");
   root.innerHTML = TEMPLATE;
   const $ = (id) => root.querySelector("#" + id);
@@ -287,7 +287,8 @@ window.createTextEditor = function createTextEditor({ root, invoke, onChange = (
 
   function key(e) {
     const k = e.key, ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && (k === "f" || k === "F")) { e.preventDefault(); openFind(); }
+    if (k === "F2" && onRename && !e.target.closest?.("input")) { e.preventDefault(); $("tname").click(); }
+    else if (ctrl && (k === "f" || k === "F")) { e.preventDefault(); openFind(); }
     else if (ctrl && (k === "s" || k === "S")) { e.preventDefault(); save(); }
     else if (ctrl && k === "0") { e.preventDefault(); zoom(0); }
     else if (ctrl && (k === "=" || k === "+")) { e.preventDefault(); zoom(1); }
@@ -295,6 +296,12 @@ window.createTextEditor = function createTextEditor({ root, invoke, onChange = (
     else if (e.altKey && (k === "z" || k === "Z")) { e.preventDefault(); setWrap(!wrap); }
     else if (k === "F3") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
   }
+  // Click the file name (or F2) to rename the file. `onRename(name)` does it and tells everyone; the new name arrives via renamed().
+  if (onRename && window.nameField) window.nameField($("tname"), {
+    stem: () => fileName(path).replace(/\.[^.]+$/, ""),
+    commit: (name) => onRename(name, path),
+    fail: (e) => flash(e),
+  });
   function stop() { flushDraft(); }
   function renamed(np) { // the file has a new name: go on under it, the draft too
     if (loaded) try { localStorage.removeItem(draftKey(path)); } catch {}
