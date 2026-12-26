@@ -27,6 +27,7 @@
     t.ed = window.createTextEditor({
       root: host,
       invoke,
+      onRename: (name) => window.renamePath(t.path, name),
       onChange: ({ dirty }) => { if (t.dirty !== dirty) { t.dirty = dirty; emit("text-change"); } },
     });
     tabs.push(t);

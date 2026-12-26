@@ -810,7 +810,18 @@ const text = (() => {
     root: $("v-text"),
     invoke,
     onChange: ({ dirty, path }) => { $("titlebar").classList.toggle("mod", dirty); if (path) setTitle(fileName(path)); },
+    onRename: async (name, old) => {
+      const np = await invoke("rename_file", { path: old, name });
+      renamed(old, np);
+      emit("file-renamed", { old, path: np });
+    },
   }));
+  function renamed(old, np) {
+    if (ed?.path() !== old) return;
+    ed.renamed(np);
+    setTitle(fileName(np));
+  }
+  listen("file-renamed", ({ payload: p }) => renamed(p.old, p.path));
   return { open: (p) => make().open(p), key: (e) => ed?.key(e), stop: () => ed?.stop(), flushDraft: () => ed?.flushDraft() };
 })();
 
