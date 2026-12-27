@@ -810,7 +810,18 @@ const text = (() => {
     root: $("v-text"),
     invoke,
     onChange: ({ dirty, path }) => { $("titlebar").classList.toggle("mod", dirty); if (path) setTitle(fileName(path)); },
+    onRename: async (name, old) => {
+      const np = await invoke("rename_file", { path: old, name });
+      renamed(old, np);
+      emit("file-renamed", { old, path: np });
+    },
   }));
+  function renamed(old, np) {
+    if (ed?.path() !== old) return;
+    ed.renamed(np);
+    setTitle(fileName(np));
+  }
+  listen("file-renamed", ({ payload: p }) => renamed(p.old, p.path));
   return { open: (p) => make().open(p), key: (e) => ed?.key(e), stop: () => ed?.stop(), flushDraft: () => ed?.flushDraft() };
 })();
 
@@ -854,10 +865,10 @@ const board = (() => {
 })();
 
 // ============================================================ window-level wiring
-// Own title bar: window buttons + always-on-top pin (remembered across viewers).
+// Own title bar: window buttons + always-on-top pin (per window: a new viewer always opens unpinned).
 {
   const win = getCurrentWindow();
-  const setPin = (on) => { $("wpin").classList.toggle("on", on); win.setAlwaysOnTop(on).catch(() => {}); localStorage.setItem("viewerOnTop", on ? "1" : "0"); };
+  const setPin = (on) => { $("wpin").classList.toggle("on", on); win.setAlwaysOnTop(on).catch(() => {}); };
   const togglePin = () => setPin(!$("wpin").classList.contains("on"));
   $("wpin").onclick = togglePin;
   $("wmin").onclick = () => win.minimize();
@@ -868,7 +879,6 @@ const board = (() => {
     win.close();
   };
   // Double-click to maximize comes from data-tauri-drag-region; a second handler here would undo it.
-  if (localStorage.getItem("viewerOnTop") === "1") setPin(true);
   document.addEventListener("keydown", (e) => {
     if (!e.ctrlKey || e.altKey || e.shiftKey) return;
     if (e.key === "t" || e.key === "T") { e.preventDefault(); togglePin(); }

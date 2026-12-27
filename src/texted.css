@@ -48,3 +48,6 @@
 .te-status { display: flex; align-items: center; gap: 14px; height: 28px; margin: 0 12px 10px; padding: 0 12px; flex: none; background: #161617; border: 1px solid #2c2c2f; border-top: 0; border-radius: 0 0 8px 8px; font-size: 12px; color: var(--muted); }
 .te-status button { border: 0 !important; background: transparent !important; height: 22px; padding: 0 8px; color: var(--muted); font-size: 12px; border-radius: 4px; }
 .te-status button:hover { background: #2a2a2c !important; color: var(--text); }
+.te-name.name-field { cursor: text; border-radius: 6px; }
+.te-name.name-field:hover { background: var(--panel2, #2b2b2e); }
+.te-name.name-field input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; padding: 2px 6px; outline: 0; max-width: 100%; }
