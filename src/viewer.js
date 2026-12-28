@@ -730,8 +730,8 @@ const video = (() => {
   $("vfwd").onclick = () => jump(5);
   $("vsnap").onclick = snap;
   $("vfull").onclick = fullscreen;
-  $("vedit").onclick = () => editInApp(path);
-  $("vm-edit").onclick = () => editInApp(path);
+  $("vedit").onclick = () => { v.pause(); editInApp(path); };
+  $("vm-edit").onclick = () => { v.pause(); editInApp(path); };
   $("vm-ext").onclick = () => invoke("open_path", { path });
   // Speed picker: a small card above the speed button (pills + -/+), fixed-size button so the bar never shifts
   const spop = $("spop");

@@ -213,6 +213,8 @@
       <div class="dlg">
         <header>Settings <span class="grow"></span><button id="rp-x" class="ov-x">✕</button></header>
         <div class="body">
+          <div class="tabs" id="set-tabs"><button data-t="general" class="on">General</button><button data-t="keys">Keybinds</button><button data-t="capture">Capture</button><button data-t="rec">Recording</button><button data-t="replay">Instant replay</button></div>
+          <div class="tabpane" data-t="general">
           <div class="sect">Updates</div>
           <div class="row"><div class="l">Automatically check for updates<small>Looks for a new version when dx.cap starts and asks before installing</small></div>
             <label class="rp-sw"><input type="checkbox" id="upd-auto" /><span></span></label></div>
@@ -221,8 +223,25 @@
           <div class="sect">Appearance</div>
           <div class="row"><div class="l">Look<small>Subtle is the default. Plain is the classic flat look. Subtle adds a slow animated background, softer panels and a livelier scrollbar to the library and editor</small></div>
             <div class="lseg" id="look-seg"><span data-v="plain">Plain</span><span data-v="subtle">Subtle</span></div></div>
-          <div class="sect">Keybinds</div>
-          <div class="row"><div class="l">Save instant replay<small>Saves the last stretch of play. Works while a game is focused</small></div>
+          <div class="sect">Sound</div>
+          <div class="row"><div class="l">Soft camera sound<small>A quiet click and ding when a screenshot is taken or a replay is saved</small></div>
+            <label class="rp-sw"><input type="checkbox" id="cap-sound" /><span></span></label></div>
+          <div class="sect">Saving</div>
+          <div class="row"><div class="l">Notify when saved<small>A small toast in the screen corner</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-notify" /><span></span></label></div>
+          <div class="row"><div class="l">Saved to<small id="rp-folder" class="num"></small></div><button id="rp-folder-pick">Change…</button></div>
+          <div class="row"><div class="l">Keep recording in the tray when I close the window<small>Only instant replay stays running, the editor is closed completely. Turn off to quit the whole app when you close the window</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-tray" /><span></span></label></div>
+          <div class="sect" id="ctx-sect">Windows</div>
+          <div class="row" id="ctx-menu"><div class="l">Add dx.cap to the right-click menu<small id="ctx-note">Also in the “Open with” list for videos, images, audio and text files</small></div>
+            <label class="rp-sw"><input type="checkbox" id="ctx-toggle" /><span></span></label></div>
+          <div class="row" id="auto-menu"><div class="l">Start dx.cap when I sign in to Windows<small id="auto-note">Starts minimized in the tray, without opening the window</small></div>
+            <label class="rp-sw"><input type="checkbox" id="auto-toggle" /><span></span></label></div>
+          <div class="row" id="defapp-row"><div class="l">Use dx.cap as the default app<small>Windows only applies the file icons once you click “Set default” on its dx.cap page</small></div>
+            <button id="defapp-open">Open Default apps</button></div>
+          </div>
+          <div class="tabpane" data-t="keys" hidden>
+                    <div class="row"><div class="l">Save instant replay<small>Saves the last stretch of play. Works while a game is focused</small></div>
             <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
           <div class="row"><div class="l">Start / stop recording<small>Records the screen until you press it again. Works while a game is focused</small></div>
             <span class="kbd" id="cap-screen"></span><button data-k="screen_key" class="cap-ch">Change</button></div>
@@ -233,35 +252,37 @@
           <div class="row"><div class="l">Record a region<small>Same selection, then records it. Press again to stop</small></div>
             <span class="kbd" id="cap-record"></span><button data-k="record_key" class="cap-ch">Change</button></div>
           <div class="row"><div class="l"><small id="cap-diag">Click Change, then press the keys you want. Esc keeps the old one</small></div><button id="cap-reset">Reset capture keys</button></div>
-          <div class="sect">Sound</div>
-          <div class="row"><div class="l">Soft camera sound<small>A quiet click and ding when a screenshot is taken or a replay is saved</small></div>
-            <label class="rp-sw"><input type="checkbox" id="cap-sound" /><span></span></label></div>
-          <div class="sect">Recording</div>
+          </div>
+          <div class="tabpane" data-t="capture" hidden>
+          <div class="sect">Shared by recording and instant replay</div>
+          <div class="row" id="rp-mon-row"><div class="l">Monitor<small>Which screen is recorded. The main monitor by default</small></div>
+            <select id="rp-monitor"></select></div>
+          <div class="row"><div class="l">Show the mouse cursor<small>Draws the cursor in recordings and replays</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-cursor" /><span></span></label></div>
+          <div class="row"><div class="l">Desktop sound<small>A track with everything your PC plays: game, voice chat, music</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-aud-desktop" /><span></span></label></div>
+          <div class="row"><div class="l">Microphone<small>A track with your voice. Pick which tracks to keep when you trim the clip</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rp-aud-mic" /><span></span></label></div>
+          <div class="row" id="rp-mic-row"><div class="l">Microphone device<small>Used for the microphone track</small></div>
+            <select id="rp-mic"></select></div>
+          </div>
+          <div class="tabpane" data-t="rec" hidden>
           <div class="row"><div class="l">What to record<small>Focused game: the screen the game is on, with an extra track of only the game's sound. Press the key while in the game</small></div>
             <div class="rseg" data-key="rec_source"><span data-v="screen">Whole screen</span><span data-v="game">Focused game</span></div></div>
-          <div class="row" id="rec-mon-row"><div class="l">Monitor<small>The main monitor by default</small></div>
-            <select id="rec-monitor"></select></div>
           <div class="row"><div class="l">Resolution<small>A smaller screen is never scaled up</small></div>
             <div class="rseg" data-key="rec_resolution"><span data-v="720">720p</span><span data-v="1080">1080p</span><span data-v="1440">1440p</span><span data-v="0">Native</span></div></div>
           <div class="row"><div class="l">Frame rate</div>
             <div class="rseg" data-key="rec_fps"><span data-v="30">30</span><span data-v="60">60</span><span data-v="120">120</span></div></div>
           <div class="row"><div class="l">Quality<small id="rec-size"></small></div>
             <div class="rseg" data-key="rec_bitrate"><span data-v="standard">Standard</span><span data-v="high">High</span><span data-v="max">Max</span></div></div>
-          <div class="row"><div class="l">Desktop sound<small>Everything your PC plays</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rec-aud-desktop" /><span></span></label></div>
-          <div class="row"><div class="l">Microphone<small>Your voice on its own track</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rec-aud-mic" /><span></span></label></div>
-          <div class="row" id="rec-mic-row"><div class="l">Microphone device<small>Shared with instant replay</small></div>
-            <select id="rec-mic"></select></div>
-          <div class="row"><div class="l">Show the mouse cursor</div>
-            <label class="rp-sw"><input type="checkbox" id="rec-cursor" /><span></span></label></div>
           <div class="row"><div class="l">Show the recording timer on screen<small>A small pill in the top left corner. It is not part of the video</small></div>
             <label class="rp-sw"><input type="checkbox" id="rec-pill" /><span></span></label></div>
           <div class="row"><div class="l">Pause instant replay while recording<small>One encoder at a time. The replay buffer starts fresh when you stop</small></div>
             <label class="rp-sw"><input type="checkbox" id="rec-pause-replay" /><span></span></label></div>
           <div class="row"><div class="l">Open in the editor when stopped</div>
             <label class="rp-sw"><input type="checkbox" id="rec-open" /><span></span></label></div>
-          <div class="sect">Instant replay</div>
+          </div>
+          <div class="tabpane" data-t="replay" hidden>
           <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
             <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span><span data-v="custom">Custom</span></div></div>
           <div class="row" id="rp-custom-row"><div class="l">Custom length<small>Between 10 seconds and 15 minutes. Longer buffers use more disk space while recording</small></div>
@@ -276,31 +297,9 @@
             <label class="rp-sw"><input type="checkbox" id="rp-game-only" /><span></span></label></div>
           <div class="row" id="rp-fb-row"><div class="l">When no game is detected<small>What to record while no game is focused</small></div>
             <div class="rseg" data-key="fallback_desktop"><span data-v="false">Don't record</span><span data-v="true">Whole desktop</span></div></div>
-          <div class="row"><div class="l">Show the mouse cursor<small>Draws the cursor in replays</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rp-cursor" /><span></span></label></div>
-          <div class="row" id="rp-mon-row"><div class="l">Monitor to record<small>Used when recording the desktop. The main monitor by default</small></div>
-            <select id="rp-monitor"></select></div>
-          <div class="row"><div class="l">Keep recording in the tray when I close the window<small>Only instant replay stays running, the editor is closed completely. Turn off to quit the whole app when you close the window</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rp-tray" /><span></span></label></div>
-          <div class="row"><div class="l">Notify when saved<small>A small toast in the screen corner</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rp-notify" /><span></span></label></div>
-          <div class="row"><div class="l">Saved to<small id="rp-folder" class="num"></small></div><button id="rp-folder-pick">Change…</button></div>
-          <div class="sect">Replay audio tracks</div>
           <div class="row"><div class="l">Game sound<small>A track with only one app's sound: the detected game, or the app you are in when no game is detected</small></div>
             <label class="rp-sw"><input type="checkbox" id="rp-aud-game" /><span></span></label></div>
-          <div class="row"><div class="l">Desktop sound<small>A track with everything your PC plays: game, voice chat, music</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rp-aud-desktop" /><span></span></label></div>
-          <div class="row"><div class="l">Microphone<small>A track with your voice. Pick which tracks to keep when you trim the clip</small></div>
-            <label class="rp-sw"><input type="checkbox" id="rp-aud-mic" /><span></span></label></div>
-          <div class="row" id="rp-mic-row"><div class="l">Microphone device<small>Used for the microphone track</small></div>
-            <select id="rp-mic"></select></div>
-          <div class="sect" id="ctx-sect">Windows</div>
-          <div class="row" id="ctx-menu"><div class="l">Add dx.cap to the right-click menu<small id="ctx-note">Also in the “Open with” list for videos, images, audio and text files</small></div>
-            <label class="rp-sw"><input type="checkbox" id="ctx-toggle" /><span></span></label></div>
-          <div class="row" id="auto-menu"><div class="l">Start dx.cap when I sign in to Windows<small id="auto-note">Starts minimized in the tray, without opening the window</small></div>
-            <label class="rp-sw"><input type="checkbox" id="auto-toggle" /><span></span></label></div>
-          <div class="row" id="defapp-row"><div class="l">Use dx.cap as the default app<small>Windows only applies the file icons once you click “Set default” on its dx.cap page</small></div>
-            <button id="defapp-open">Open Default apps</button></div>
+          </div>
         </div>
         <footer><button id="rp-cancel">Cancel</button><button id="rp-ok" class="primary">Save</button></footer>
       </div>
