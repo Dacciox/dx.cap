@@ -1874,6 +1874,7 @@ mod hook {
         let _ = APP.set(app.clone());
         *BINDS.lock().unwrap() = binds.iter().filter_map(|(id, s)| parse(s).map(|combo| Bind { id: *id, combo, down: false })).collect();
         start();
+        start_poll();
     }
 
     unsafe extern "system" fn proc(code: i32, wparam: usize, lparam: isize) -> isize {
@@ -1998,8 +1999,32 @@ mod hook {
         }
         std::thread::spawn(|| {
             let mut was = false;
+            let mut bind_was: Vec<bool> = Vec::new();
             loop {
                 std::thread::sleep(Duration::from_millis(15));
+                // Screenshot / recording keys get the same safety net: with a drop-down (a native popup window of
+                // this app) open, the hook callback doesn't see their keys. A press found by both fires once (debounce).
+                let combos: Vec<(u8, (bool, bool, bool, Key))> = BINDS.lock().map(|b| b.iter().map(|x| (x.id, x.combo)).collect()).unwrap_or_default();
+                if CAPTURE.load(Ordering::SeqCst) {
+                    for w in bind_was.iter_mut() { *w = true; }
+                } else {
+                    let mut next = Vec::with_capacity(combos.len());
+                    for (i, (id, (c, a, sh, key))) in combos.iter().enumerate() {
+                        let vk = match key {
+                            Key::Vk(v) => *v,
+                            Key::Scan(sc, e) => unsafe { MapVirtualKeyW(*sc | if *e { 0xE000 } else { 0 }, 3) },
+                        };
+                        let now = unsafe { vk != 0 && held(vk as i32) && held(0x11) == *c && held(0x12) == *a && held(0x10) == *sh };
+                        if now && !bind_was.get(i).copied().unwrap_or(false) {
+                            if let Some(app) = APP.get() {
+                                let (app, id) = (app.clone(), *id);
+                                std::thread::spawn(move || crate::capture::trigger(&app, id));
+                            }
+                        }
+                        next.push(now);
+                    }
+                    bind_was = next;
+                }
                 let want = KEY.lock().ok().and_then(|k| *k);
                 let Some((c, a, sh, key)) = want else {
                     was = false;
