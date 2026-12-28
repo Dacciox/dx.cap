@@ -2501,7 +2501,7 @@ async function chooseLibFolder() {
 async function refreshLibrary() {
   const has = !!lib.root;
   $("library").classList.toggle("has-folder", has);
-  for (const id of ["lib-search", "srch-ic", "lib-open", "lib-size-wrap", "lib-live", "vw-wrap", "lib-dir", "lib-view"]) $(id).hidden = !has;
+  for (const id of ["lib-search", "srch-ic", "lib-open", "lib-size-wrap", "lib-live", "vw-wrap", "lib-dir", "lib-view", "lib-fav"]) $(id).hidden = !has;
   renderFolderPop();
   if (!has) return;
   const gen = ++lib.gen;
@@ -2537,6 +2537,7 @@ async function refreshLibrary() {
   lib.live = hadClips; // live update: cards must not replay their CSS entrance (the "rise" fade) or the whole grid blinks
   lib.adopt = new Map([...$("lib-grid").querySelectorAll(".clip")].filter((el) => el.querySelector("img")).map((el) => [el.dataset.key, el.querySelector("img")]));
   renderFolderSelect();
+  renderGameSelect();
   filterLibrary();
   lib.adopt = null;
   lib.live = false;
@@ -2592,6 +2593,26 @@ lib.shut = new Set(); // collapsed group titles
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const SORT_LABEL = { date: "Date", opened: "Recent", name: "Name", type: "Type", size: "Size", folder: "Folder" };
 const KIND_LABEL = { video: "Videos", image: "Screenshots", audio: "Audio", doc: "Documents" };
+// Favorites: a star on the card, kept by path. The game of a replay is in its file name ("Replay <game> <date> <time>.mp4").
+lib.fav = new Set();
+try { lib.fav = new Set(JSON.parse(localStorage.getItem("libFav") || "[]")); } catch { /* keep empty */ }
+lib.favOnly = localStorage.getItem("libFavOnly") === "1";
+const saveFav = () => { try { localStorage.setItem("libFav", JSON.stringify([...lib.fav])); } catch {} };
+const gameOf = (e) => e.kind === "video" ? (/^Replay (.+?) \d{4}-\d\d-\d\d \d\d-\d\d-\d\d(?: \(\d+\))?\.[^.]+$/.exec(e.name)?.[1] || "") : "";
+function setFav(paths, on) {
+  for (const p of paths) on ? lib.fav.add(p) : lib.fav.delete(p);
+  saveFav();
+  for (const el of $("lib-grid").querySelectorAll(".clip")) el.classList.toggle("fav", lib.fav.has(el.dataset.path));
+  if (lib.favOnly && !on) filterLibrary();
+}
+function renderGameSelect() {
+  const games = [...new Set(lib.all.map(gameOf).filter(Boolean))].sort((a, b) => collator.compare(a, b));
+  const sel = $("lib-game");
+  $("vp-game-s").hidden = !games.length;
+  const cur = localStorage.getItem("libGame") ?? "*";
+  sel.innerHTML = `<option value="*">All games</option>` + games.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
+  sel.value = games.includes(cur) ? cur : "*";
+}
 const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
 function dateBucket(ms) {
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -2645,10 +2666,12 @@ function sortLibrary() {
 function syncViewUI() {
   const sub = $("lib-folder").hidden ? "*" : $("lib-folder").value;
   const parts = [];
+  const game = $("vp-game-s").hidden ? "*" : $("lib-game").value;
   if (sub !== "*") parts.push(sub || "Top folder");
+  if (game !== "*") parts.push(game);
   parts.push((lib.group === "none" ? "Ungrouped" : "By " + lib.group) + " · " + SORT_LABEL[lib.sort]);
   $("vw-sum").textContent = parts.join(" · ");
-  $("vw-btn").classList.toggle("mod", sub !== "*" || lib.group !== "date" || lib.sort !== "date");
+  $("vw-btn").classList.toggle("mod", sub !== "*" || game !== "*" || lib.group !== "date" || lib.sort !== "date");
   for (const b of $("vp-group").children) b.classList.toggle("on", b.dataset.v === lib.group);
   for (const b of $("vp-sort").children) b.classList.toggle("on", b.dataset.v === lib.sort);
   for (const b of $("lib-view").children) b.classList.toggle("on", b.dataset.v === lib.view);
@@ -2662,6 +2685,8 @@ $("vp-reset").onclick = () => {
   setSort("date"); lib.group = "date"; lib.shut.clear(); saveView();
   localStorage.setItem("libSub", "*");
   $("lib-folder").value = "*";
+  localStorage.setItem("libGame", "*");
+  $("lib-game").value = "*";
   filterLibrary();
 };
 $("lib-view").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.dataset.v === lib.view) return; lib.view = b.dataset.v; saveView(); filterLibrary(); };
@@ -2693,7 +2718,9 @@ function filterLibrary() {
     b.hidden = b.dataset.k !== "all" && !kinds.has(b.dataset.k);
     b.classList.toggle("active", b.dataset.k === lib.kind);
   }
-  lib.shown = lib.all.filter((e) => (lib.kind === "all" || e.kind === lib.kind) && (sub === "*" || e.folder === sub) && (!q || e.name.toLowerCase().includes(q)));
+  const game = $("vp-game-s").hidden ? "*" : $("lib-game").value;
+  $("lib-fav").classList.toggle("active", lib.favOnly);
+  lib.shown = lib.all.filter((e) => (lib.kind === "all" || e.kind === lib.kind) && (sub === "*" || e.folder === sub) && (game === "*" || gameOf(e) === game) && (!lib.favOnly || lib.fav.has(e.path)) && (!q || e.name.toLowerCase().includes(q)));
   sortLibrary();
   $("lib-count").textContent = countLabel();
   const grid = $("lib-grid");
@@ -2704,7 +2731,7 @@ function filterLibrary() {
   lib.lastG = null;
   lib.queue = [];
   if (!lib.shown.length) {
-    grid.innerHTML = `<div class="lib-msg">${lib.all.length ? "Nothing matches." : lib.roots.length && lib.roots.every((p) => lib.off.has(p)) ? "All library folders are hidden. Tick one in the folders list." : multiRoot() ? "No clips in these folders yet." : "No clips in this folder yet."}</div>`;
+    grid.innerHTML = `<div class="lib-msg">${lib.all.length ? (lib.favOnly && !q ? "No favorites here yet. Click the star on a clip to add one." : "Nothing matches.") : lib.roots.length && lib.roots.every((p) => lib.off.has(p)) ? "All library folders are hidden. Tick one in the folders list." : multiRoot() ? "No clips in these folders yet." : "No clips in this folder yet."}</div>`;
     return;
   }
   renderMoreClips();
@@ -2771,6 +2798,14 @@ function renderMoreClips() {
         multiRoot() && lib.group !== "folder" ? `<span>·</span><span class="f rt"><i class="rdot r${Math.max(0, lib.roots.indexOf(e.root)) % 6}"></i>${escapeHtml(baseName(e.root))}${e.folder ? " / " + escapeHtml(e.folder) : ""}</span>`
         : e.folder && lib.group !== "folder" ? `<span>·</span><span class="f">${escapeHtml(e.folder)}</span>` : ""}</div>`;
     if (lib.sel.has(e.path)) c.classList.add("sel");
+    if (lib.fav.has(e.path)) c.classList.add("fav");
+    const sb = document.createElement("button");
+    sb.className = "fav-btn";
+    sb.title = "Favorite";
+    sb.innerHTML = '<svg viewBox="0 0 16 16" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>';
+    sb.onclick = (ev) => { ev.stopPropagation(); setFav([e.path], !lib.fav.has(e.path)); };
+    sb.ondblclick = (ev) => ev.stopPropagation();
+    c.querySelector(".th").appendChild(sb);
     c.onclick = (ev) => {
       if (ev.target.closest("input")) return;
       ev.stopPropagation();
@@ -2794,6 +2829,7 @@ function renderMoreClips() {
         { label: n > 1 ? `Open ${n} items` : "Open", run: () => openDefault(openTargets(c.dataset.path)) },
         ...(editable(e) ? [{ label: "Edit in dx.cap", key: "E", run: () => openMany(openTargets(c.dataset.path).filter((p) => !PLAIN_RE.test(p) || TEXT_VIEW_RE.test(p))) }] : []),
         { label: n > 1 ? `Copy ${n} items` : "Copy", key: "Ctrl+C", run: () => copySelected() },
+        { label: [...lib.sel].every((p) => lib.fav.has(p)) ? "Remove from favorites" : "Add to favorites", run: () => setFav([...lib.sel], ![...lib.sel].every((p) => lib.fav.has(p))) },
         { label: "Rename", key: "F2", run: () => renameClip(c) },
         { label: "Show in folder", run: () => revealItemInDir(c.dataset.path) },
         "sep",
@@ -3125,6 +3161,7 @@ function libNote(text, fail = false) {
 
 // A file that is open in a tab got a new name: the tab follows it.
 function pathRenamed(old, np, tell = true) {
+  if (lib.fav.delete(old)) { lib.fav.add(np); saveFav(); }
   for (const c of state.clips) {
     if (c.result?.path === old) c.result.path = np;
     if (c.path !== old) continue;
@@ -3343,6 +3380,8 @@ $("lib-kind").onclick = (e) => {
   localStorage.setItem("libKind", k);
   filterLibrary();
 };
+$("lib-fav").onclick = () => { lib.favOnly = !lib.favOnly; localStorage.setItem("libFavOnly", lib.favOnly ? "1" : "0"); filterLibrary(); };
+$("lib-game").onchange = (e) => { localStorage.setItem("libGame", e.target.value); filterLibrary(); };
 $("lib-folder").onchange = (e) => {
   localStorage.setItem("libSub", e.target.value);
   filterLibrary();

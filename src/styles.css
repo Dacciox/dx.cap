@@ -1127,3 +1127,17 @@ html[data-look="subtle"] #replay.blocked { border-color: #7a5a1f; }
 #crop-bar input:focus { border-color: var(--accent); }
 #player-wrap.cropping #file-info, #player-wrap.cropping #info-btn, #player-wrap.cropping #ptime, #player-wrap.cropping #notes { display: none; }
 #crop-badge { position: absolute; right: 12px; bottom: 10px; z-index: 5; padding: 4px 10px; font-size: 12px; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; background: rgba(12,12,13,.65); pointer-events: none; }
+
+/* favorites + game filter */
+#lib-fav { flex: none; padding: 4px 7px; display: inline-flex; align-items: center; }
+#lib-fav svg { width: 14px; height: 14px; }
+#lib-fav.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#lib-fav.active svg { fill: currentColor; }
+.vp-s:has(#lib-game[hidden]) { display: none; }
+#library .clip .fav-btn { position: absolute; left: 6px; bottom: 6px; z-index: 4; width: 24px; height: 24px; padding: 0; display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.6); border: 0; border-radius: 6px; color: #fff; opacity: 0; transition: opacity .12s; }
+#library .clip .fav-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; }
+#library .clip:hover .fav-btn, #library .clip.fav .fav-btn { opacity: 1; }
+#library .clip.fav .fav-btn { color: #f5c542; }
+#library .clip.fav .fav-btn svg { fill: currentColor; }
+#library .clip .fav-btn:hover { background: rgba(0,0,0,.85); }
