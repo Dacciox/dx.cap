@@ -1168,3 +1168,12 @@ html[data-look="subtle"] #replay.blocked { border-color: #7a5a1f; }
 #library .clip.fav .fav-btn { color: #f5c542; }
 #library .clip.fav .fav-btn svg { fill: currentColor; }
 #library .clip .fav-btn:hover { background: rgba(0,0,0,.85); }
+
+/* Settings tabs */
+#set-tabs { display: flex; gap: 2px; margin: 8px 0 4px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 2; }
+#set-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; color: var(--muted); font-weight: 600; cursor: pointer; }
+#set-tabs button:hover { color: var(--text, #eee); }
+#set-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+.dlg .tabpane[hidden] { display: none; }
+.dlg .tabpane > .sect:first-child { margin-top: 8px; }
+#rp-dlg .body { min-height: 440px; }

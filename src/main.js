@@ -3507,12 +3507,7 @@ function syncDialog() {
     $("rp-len-min").value = Math.floor(d.length_secs / 60);
     $("rp-len-sec").value = d.length_secs % 60;
   }
-  $("rp-mon-row").style.display = !d.game_only || d.fallback_desktop ? "" : "none";
   $("rp-hotkey").textContent = hkLabel(d.hotkey);
-  $("rec-aud-desktop").checked = d.rec_audio_desktop;
-  $("rec-aud-mic").checked = d.rec_audio_mic;
-  $("rec-mic-row").style.display = d.rec_audio_mic ? "" : "none";
-  $("rec-cursor").checked = d.rec_cursor;
   $("rec-pill").checked = d.rec_pill;
   $("rec-pause-replay").checked = d.rec_pause_replay;
   $("rec-open").checked = d.rec_open;
@@ -3523,7 +3518,7 @@ function syncDialog() {
   $("rp-aud-game").checked = d.audio_game;
   $("rp-aud-desktop").checked = d.audio_desktop;
   $("rp-aud-mic").checked = d.audio_mic;
-  $("rp-mic-row").style.display = d.audio_mic ? "" : "none";
+  $("rp-mic-row").style.display = d.audio_mic || d.rec_audio_mic ? "" : "none";
   $("rp-tray").checked = d.keep_in_tray !== false;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer";
@@ -3553,8 +3548,6 @@ $("rp-settings").onclick = async () => {
   const main = mons.find((m) => m.primary);
   sel.value = mons.some((m) => m.id === rp.draft.monitor) ? rp.draft.monitor : main?.id ?? "";
   rp.monitors = mons;
-  $("rec-monitor").innerHTML = sel.innerHTML;
-  $("rec-monitor").value = mons.some((m) => m.id === rp.draft.rec_monitor) ? rp.draft.rec_monitor : main?.id ?? "";
   const mics = await invoke("replay_mics").catch(() => []);
   const ms = $("rp-mic");
   ms.innerHTML = "";
@@ -3562,8 +3555,7 @@ $("rp-settings").onclick = async () => {
   for (const m of mics) ms.add(new Option(m.name, m.id));
   if (rp.draft.mic_device && !mics.some((m) => m.id === rp.draft.mic_device)) ms.add(new Option("Unplugged microphone (using the default)", rp.draft.mic_device));
   ms.value = rp.draft.mic_device || "";
-  $("rec-mic").innerHTML = ms.innerHTML;
-  $("rec-mic").value = ms.value;
+  showTab("general");
   syncDialog();
   await capLoad().catch(() => {});
   $("rp-dlg").hidden = false;
@@ -3576,6 +3568,12 @@ $("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
   $("rp-dlg").addEventListener("mousedown", (e) => { downOnBackdrop = e.target === $("rp-dlg"); });
   $("rp-dlg").addEventListener("click", (e) => { if (downOnBackdrop && e.target === $("rp-dlg")) closeDlg(); downOnBackdrop = false; });
 }
+const showTab = (t) => {
+  for (const b of $("set-tabs").children) b.classList.toggle("on", b.dataset.t === t);
+  for (const p of document.querySelectorAll("#rp-dlg .tabpane")) p.hidden = p.dataset.t !== t;
+  $("rp-dlg").querySelector(".body").scrollTop = 0;
+};
+$("set-tabs").onclick = (e) => { const t = e.target.dataset?.t; if (t) showTab(t); };
 $("rp-folder-pick").onclick = async () => {
   const dir = await open({ directory: true, multiple: false, defaultPath: rp.draft.folder || lib.root || undefined });
   if (dir) { rp.draft.folder = dir; syncDialog(); }
@@ -3610,18 +3608,17 @@ for (const id of ["rp-len-min", "rp-len-sec"]) {
   $(id).oninput = setCustomLen;
   $(id).onchange = () => { setCustomLen(); $(id).blur(); syncDialog(); };
 }
-$("rp-monitor").onchange = (e) => { rp.draft.monitor = e.target.value; };
+$("rp-monitor").onchange = (e) => { rp.draft.monitor = rp.draft.rec_monitor = e.target.value; syncDialog(); };
 $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syncDialog(); };
 $("rp-aud-game").onchange = (e) => { rp.draft.audio_game = e.target.checked; };
-$("rp-aud-desktop").onchange = (e) => { rp.draft.audio_desktop = e.target.checked; };
-$("rp-aud-mic").onchange = (e) => { rp.draft.audio_mic = e.target.checked; syncDialog(); };
-$("rp-mic").onchange = $("rec-mic").onchange = (e) => { rp.draft.mic_device = $("rp-mic").value = $("rec-mic").value = e.target.value; };
-$("rec-monitor").onchange = (e) => { rp.draft.rec_monitor = e.target.value; syncDialog(); };
-for (const [id, key] of [["rec-aud-desktop", "rec_audio_desktop"], ["rec-aud-mic", "rec_audio_mic"], ["rec-cursor", "rec_cursor"], ["rec-pill", "rec_pill"], ["rec-pause-replay", "rec_pause_replay"], ["rec-open", "rec_open"]]) {
+$("rp-aud-desktop").onchange = (e) => { rp.draft.audio_desktop = rp.draft.rec_audio_desktop = e.target.checked; };
+$("rp-aud-mic").onchange = (e) => { rp.draft.audio_mic = rp.draft.rec_audio_mic = e.target.checked; syncDialog(); };
+$("rp-mic").onchange = (e) => { rp.draft.mic_device = e.target.value; };
+for (const [id, key] of [["rec-pill", "rec_pill"], ["rec-pause-replay", "rec_pause_replay"], ["rec-open", "rec_open"]]) {
   $(id).onchange = (e) => { rp.draft[key] = e.target.checked; syncDialog(); };
 }
 $("rp-tray").onchange = (e) => { rp.draft.keep_in_tray = e.target.checked; };
-$("rp-cursor").onchange = (e) => { rp.draft.capture_cursor = e.target.checked; };
+$("rp-cursor").onchange = (e) => { rp.draft.capture_cursor = rp.draft.rec_cursor = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
 function finishKey(hotkey) {
   rp.listening = false;
