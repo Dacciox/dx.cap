@@ -53,6 +53,15 @@
       </div>
 
       <div id="rp-row">
+      <div id="rec" class="off">
+        <button id="rec-btn"><i></i><span id="rec-btn-t">Start recording</span></button>
+        <button id="rec-pause" hidden></button>
+        <div id="rec-main" hidden>
+          <div><b id="rec-time" class="num">00:00</b> <span id="rec-state" class="dim">recording</span></div>
+          <div id="rec-sub" class="hint num"></div>
+        </div>
+        <span id="rec-hk" class="kbd"></span>
+      </div>
       <div id="replay" class="off">
         <span class="rp-dot"></span>
         <div class="rp-main">
@@ -215,6 +224,8 @@
           <div class="sect">Keybinds</div>
           <div class="row"><div class="l">Save instant replay<small>Saves the last stretch of play. Works while a game is focused</small></div>
             <span id="rp-hotkey" class="kbd"></span><button id="rp-hk-change">Change</button></div>
+          <div class="row"><div class="l">Start / stop recording<small>Records the screen until you press it again. Works while a game is focused</small></div>
+            <span class="kbd" id="cap-screen"></span><button data-k="screen_key" class="cap-ch">Change</button></div>
           <div class="row"><div class="l">Screenshot of this monitor<small>The monitor the mouse is on, saved at once</small></div>
             <span class="kbd" id="cap-full"></span><button data-k="full_key" class="cap-ch">Change</button></div>
           <div class="row"><div class="l">Screenshot of a region<small>Drag an area, or click a window. Saved when you let go</small></div>
@@ -225,13 +236,42 @@
           <div class="sect">Sound</div>
           <div class="row"><div class="l">Soft camera sound<small>A quiet click and ding when a screenshot is taken or a replay is saved</small></div>
             <label class="rp-sw"><input type="checkbox" id="cap-sound" /><span></span></label></div>
+          <div class="sect">Recording</div>
+          <div class="row"><div class="l">What to record<small>Focused game: the screen the game is on, with an extra track of only the game's sound. Press the key while in the game</small></div>
+            <div class="rseg" data-key="rec_source"><span data-v="screen">Whole screen</span><span data-v="game">Focused game</span></div></div>
+          <div class="row" id="rec-mon-row"><div class="l">Monitor<small>The main monitor by default</small></div>
+            <select id="rec-monitor"></select></div>
+          <div class="row"><div class="l">Resolution<small>A smaller screen is never scaled up</small></div>
+            <div class="rseg" data-key="rec_resolution"><span data-v="720">720p</span><span data-v="1080">1080p</span><span data-v="1440">1440p</span><span data-v="0">Native</span></div></div>
+          <div class="row"><div class="l">Frame rate</div>
+            <div class="rseg" data-key="rec_fps"><span data-v="30">30</span><span data-v="60">60</span><span data-v="120">120</span></div></div>
+          <div class="row"><div class="l">Quality<small id="rec-size"></small></div>
+            <div class="rseg" data-key="rec_bitrate"><span data-v="standard">Standard</span><span data-v="high">High</span><span data-v="max">Max</span></div></div>
+          <div class="row"><div class="l">Desktop sound<small>Everything your PC plays</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rec-aud-desktop" /><span></span></label></div>
+          <div class="row"><div class="l">Microphone<small>Your voice on its own track</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rec-aud-mic" /><span></span></label></div>
+          <div class="row" id="rec-mic-row"><div class="l">Microphone device<small>Shared with instant replay</small></div>
+            <select id="rec-mic"></select></div>
+          <div class="row"><div class="l">Show the mouse cursor</div>
+            <label class="rp-sw"><input type="checkbox" id="rec-cursor" /><span></span></label></div>
+          <div class="row"><div class="l">Show the recording timer on screen<small>A small pill in the top left corner. It is not part of the video</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rec-pill" /><span></span></label></div>
+          <div class="row"><div class="l">Pause instant replay while recording<small>One encoder at a time. The replay buffer starts fresh when you stop</small></div>
+            <label class="rp-sw"><input type="checkbox" id="rec-pause-replay" /><span></span></label></div>
+          <div class="row"><div class="l">Open in the editor when stopped</div>
+            <label class="rp-sw"><input type="checkbox" id="rec-open" /><span></span></label></div>
           <div class="sect">Instant replay</div>
           <div class="row"><div class="l">Replay length<small>The last stretch of play kept ready to save</small></div>
             <div class="rseg" data-key="length_secs"><span data-v="30">30s</span><span data-v="60">1 min</span><span data-v="120">2 min</span><span data-v="300">5 min</span><span data-v="custom">Custom</span></div></div>
           <div class="row" id="rp-custom-row"><div class="l">Custom length<small>Between 10 seconds and 15 minutes. Longer buffers use more disk space while recording</small></div>
             <input id="rp-len-min" class="rp-len-in" type="number" min="0" max="15" step="1" /> <span class="dim">min</span> <input id="rp-len-sec" class="rp-len-in" type="number" min="0" max="59" step="1" /> <span class="dim">sec</span></div>
+          <div class="row"><div class="l">Resolution<small>A smaller screen is never scaled up</small></div>
+            <div class="rseg" data-key="resolution"><span data-v="720">720p</span><span data-v="1080">1080p</span><span data-v="1440">1440p</span><span data-v="0">Native</span></div></div>
+          <div class="row"><div class="l">Frame rate</div>
+            <div class="rseg" data-key="fps"><span data-v="30">30</span><span data-v="60">60</span><span data-v="120">120</span></div></div>
           <div class="row"><div class="l">Quality<small>Uses your GPU encoder when there is one</small></div>
-            <div class="rseg" data-key="quality"><span data-v="720p30">720p30</span><span data-v="1080p60">1080p60</span><span data-v="native">Native</span></div></div>
+            <div class="rseg" data-key="bitrate"><span data-v="standard">Standard</span><span data-v="high">High</span><span data-v="max">Max</span></div></div>
           <div class="row"><div class="l">Record only the game I am playing<small>Captures the focused fullscreen or borderless game instead of the whole desktop</small></div>
             <label class="rp-sw"><input type="checkbox" id="rp-game-only" /><span></span></label></div>
           <div class="row" id="rp-fb-row"><div class="l">When no game is detected<small>What to record while no game is focused</small></div>

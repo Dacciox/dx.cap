@@ -8,6 +8,7 @@ mod ffmpeg;
 mod library;
 mod record;
 mod replay;
+mod screenrec;
 mod shell;
 mod updater;
 mod textfile;
@@ -546,7 +547,7 @@ fn open_path(app: AppHandle, path: String) {
 
 /// Bring the editor forward. When the app is only running in the tray the window doesn't
 /// exist (closing it unloads the whole editor), so it is created again.
-fn show_main(app: &AppHandle) {
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         viewer::raise(&w);
     } else if let Some(cfg) = app.config().app.windows.first() {
@@ -558,7 +559,7 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn open_in_main(app: &AppHandle, path: String) {
+pub(crate) fn open_in_main(app: &AppHandle, path: String) {
     if app.get_webview_window("main").is_some() {
         show_main(app);
         let _ = app.emit("open-file", path);
@@ -572,6 +573,14 @@ struct TrayItems {
     status: MenuItem<tauri::Wry>,
     save: MenuItem<tauri::Wry>,
     toggle: MenuItem<tauri::Wry>,
+    screen: MenuItem<tauri::Wry>,
+    screen_pause: MenuItem<tauri::Wry>,
+}
+
+/// Closing the windows must not end the app: replay is staying in the tray, or a recording is running.
+fn keeps_running(app: &AppHandle) -> bool {
+    let cfg = app.state::<replay::Replay>().config();
+    (cfg.enabled && cfg.keep_in_tray) || screenrec::is_active()
 }
 
 /// Keep the tray menu's labels in step with the recorder.
@@ -591,12 +600,23 @@ fn refresh_tray_now(app: &AppHandle) {
         "waiting" if !st.last_game.is_empty() => format!("{} closed · can still be saved", st.last_game),
         "waiting" => "Waiting for a fullscreen game".to_string(),
         "blocked" => "Capture blocked".to_string(),
+        "paused" => "Instant replay is paused while recording".to_string(),
         "saving" => "Saving…".to_string(),
         _ => "Instant replay is off".to_string(),
     };
     let _ = items.status.set_text(label);
     let _ = items.save.set_text(format!("Save last {}", if cfg.length_secs >= 60 { format!("{} min", cfg.length_secs / 60) } else { format!("{} s", cfg.length_secs) }));
     let _ = items.save.set_enabled(st.state == "recording" || !st.last_game.is_empty());
+    let rec = screenrec::status();
+    let active = matches!(rec.state.as_str(), "recording" | "paused");
+    let _ = items.screen.set_text(match rec.state.as_str() {
+        "recording" | "paused" => "Stop recording",
+        "finishing" => "Finishing recording…",
+        _ => "Start recording",
+    });
+    let _ = items.screen.set_enabled(rec.state != "finishing");
+    let _ = items.screen_pause.set_text(if rec.state == "paused" { "Resume recording" } else { "Pause recording" });
+    let _ = items.screen_pause.set_enabled(active);
     let _ = items.toggle.set_text(if cfg.enabled { "Turn instant replay off" } else { "Turn instant replay on" });
 }
 
@@ -614,7 +634,10 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&shot, &shot_full, &rec, &sep0, &status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
+    let screen = MenuItem::with_id(app, "screenrec", "Start recording", true, None::<&str>)?;
+    let screen_pause = MenuItem::with_id(app, "screenpause", "Pause recording", false, None::<&str>)?;
+    let sep4 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&screen, &screen_pause, &sep4, &shot, &shot_full, &rec, &sep0, &status, &sep1, &save, &toggle, &sep2, &folder, &open, &sep3, &quit])?;
     let mut tray = TrayIconBuilder::new()
         .tooltip("dx.cap")
         .menu(&menu)
@@ -631,6 +654,11 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                     let _ = replay::save(&app, None);
                 });
             }
+            "screenrec" => {
+                let app = app.clone();
+                std::thread::spawn(move || screenrec::toggle(&app));
+            }
+            "screenpause" => screenrec::toggle_pause(),
             "toggle" => {
                 let on = !app.state::<replay::Replay>().config().enabled;
                 replay::set_enabled(app, on);
@@ -661,7 +689,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(TrayItems { status, save, toggle });
+    app.manage(TrayItems { status, save, toggle, screen, screen_pause });
     Ok(())
 }
 
@@ -720,8 +748,7 @@ fn main() {
                 // brings it back at once, exactly as it was (the page pauses playback when told it was hidden).
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     let app = window.app_handle();
-                    let cfg = app.state::<replay::Replay>().config();
-                    if cfg.enabled && cfg.keep_in_tray {
+                    if keeps_running(app) {
                         api.prevent_close();
                         let _ = window.hide();
                         let _ = app.emit("main-hidden", ());
@@ -732,8 +759,7 @@ fn main() {
             }
             if let tauri::WindowEvent::Destroyed = event {
                 let app = window.app_handle();
-                let cfg = app.state::<replay::Replay>().config();
-                let stays = cfg.enabled && cfg.keep_in_tray;
+                let stays = keeps_running(app);
                 match window.label() {
                     "main" => {
                         set_unsaved(0);
@@ -752,14 +778,13 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, clipboard_files, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file, read_canvas, write_canvas, create_canvas_file, open_url, set_unsaved, close_anyway])
+        .invoke_handler(tauri::generate_handler![drag_out, probe, keyframes, plan, export, make_preview, cancel, initial_file, context_menu_status, set_context_menu, open_default_apps, autostart_status, set_autostart, detect_gpu, copy_file_to_clipboard, copy_files_to_clipboard, clipboard_files, list_videos, thumbnail, av_offset, text_preview, recycle_file, snapshot, rename_file, measure_loudness, audio_envelope, replay_get, replay_set_config, replay_set_enabled, replay_save, replay_monitors, replay_mics, replay_capture_key, replay_hotkey_valid, open_clip, toast_open, open_path, open_viewer, viewer_initial, list_siblings, expand_audio, audio_info, audio_analyze, read_text, write_text, read_image, save_image, record::record_stop, record::record_discard, screenrec::rec_get, screenrec::rec_toggle, screenrec::rec_pause, capture::snip_finish, capture::snip_cancel, capture::snip_windows, capture::snip_ready, capture::hotkey_dom, capture::capture_get, capture::capture_set, updater::update_check, updater::update_install, dl::dl_info, dl::dl_start, dl::dl_cancel, create_text_file, read_canvas, write_canvas, create_canvas_file, open_url, set_unsaved, close_anyway])
         .build(tauri::generate_context!())
         .expect("error while building dx.cap");
     app.run(|app, event| match event {
         // Closing the window with instant replay on keeps the app alive in the tray, with no editor loaded.
         tauri::RunEvent::ExitRequested { code: None, api, .. } => {
-            let cfg = app.state::<replay::Replay>().config();
-            if cfg.enabled && cfg.keep_in_tray {
+            if keeps_running(app) {
                 api.prevent_exit();
             }
         }
@@ -768,6 +793,7 @@ fn main() {
             if app.state::<Runner>().cancel() {
                 std::thread::sleep(std::time::Duration::from_millis(300)); // time for it to delete the half-written file
             }
+            screenrec::shutdown(app);
             record::stop(app);
             replay::stop(app)
         }

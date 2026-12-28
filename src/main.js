@@ -6,7 +6,7 @@ const { getCurrentWebview } = window.__TAURI__.webview;
 
 const $ = (id) => document.getElementById(id);
 const PLAY_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5.5 3.2v9.6a.5.5 0 0 0 .76.43l7.6-4.8a.5.5 0 0 0 0-.86l-7.6-4.8a.5.5 0 0 0-.76.43z" fill="currentColor"/></svg>';
-const PAUSE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9.5" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>';
+const REC_PAUSE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9.5" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>';
 // Bars glide toward their target instead of jumping each time a progress event arrives.
 function setBar(el, frac) {
   frac = Math.max(0, Math.min(1, frac || 0));
@@ -2598,7 +2598,7 @@ lib.fav = new Set();
 try { lib.fav = new Set(JSON.parse(localStorage.getItem("libFav") || "[]")); } catch { /* keep empty */ }
 lib.favOnly = localStorage.getItem("libFavOnly") === "1";
 const saveFav = () => { try { localStorage.setItem("libFav", JSON.stringify([...lib.fav])); } catch {} };
-const gameOf = (e) => e.kind === "video" ? (/^Replay (.+?) \d{4}-\d\d-\d\d \d\d-\d\d-\d\d/.exec(e.name)?.[1] || "") : "";
+const gameOf = (e) => e.kind === "video" ? (/^(?:Replay|Recording) (.+?) \d{4}-\d\d-\d\d \d\d-\d\d-\d\d/.exec(e.name)?.[1] || "") : "";
 function setFav(paths, on) {
   for (const p of paths) on ? lib.fav.add(p) : lib.fav.delete(p);
   saveFav();
@@ -2613,7 +2613,7 @@ function renderGameSelect() {
   sel.innerHTML = `<option value="*">All games</option>` + games.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
   sel.value = games.includes(cur) ? cur : "*";
 }
-const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
+const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Recording ") ? "REC" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
 function dateBucket(ms) {
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(new Date()) - day(new Date(ms))) / 86400000);
@@ -2775,7 +2775,7 @@ function renderMoreClips() {
     const c = document.createElement("div");
     if (grp) { c.dataset.g = grp; if (lib.shut.has(grp)) c.classList.add("gshut"); }
     const isShot = e.kind === "image";
-    c.className = (e.name.startsWith("Replay ") ? "clip rp" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
+    c.className = (e.name.startsWith("Replay ") ? "clip rp" : e.name.startsWith("Recording ") ? "clip rec" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
     if (lib.live) c.classList.add("still");
     c.title = e.path;
     c.dataset.path = e.path;
@@ -3409,7 +3409,7 @@ function renderReplay() {
   const el = $("replay"), state = st.state || "off";
   el.className = state;
   $("rp-toggle").checked = cfg.enabled;
-  const names = { off: "off", waiting: "waiting for a game", recording: "recording", saving: "saving…", blocked: "paused: capture blocked" };
+  const names = { off: "off", waiting: "waiting for a game", recording: "recording", saving: "saving…", blocked: "paused: capture blocked", paused: "paused while recording" };
   $("rp-state").textContent = "· " + (names[state] ?? state);
   let sub = "";
   if (state === "recording") sub = `${fmtBuf(cfg.length_secs)} buffer`; // the configured length; no live counter
@@ -3427,6 +3427,33 @@ function renderReplay() {
   $("rp-hk").textContent = hkLabel(cfg.hotkey);
   $("rp-save").disabled = state !== "recording" && !st.last_game;
 }
+
+// ------------------------------------------------------------ regular recording
+let recStatus = { state: "off", secs: 0, bytes: 0, target: "" };
+const fmtRecTime = (s) => [...(s >= 3600 ? [Math.floor(s / 3600)] : []), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, "0")).join(":");
+const SCREC_PAUSE = '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3.5" y="3" width="3.2" height="10" rx="1"/><rect x="9.3" y="3" width="3.2" height="10" rx="1"/></svg>';
+const SCREC_RESUME = '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M5 3.2v9.6L13 8z"/></svg>';
+function renderRec() {
+  const { state, secs, bytes, target } = recStatus, on = state === "recording" || state === "paused";
+  $("rec").className = state;
+  $("rec-btn-t").textContent = on ? "Stop" : "Start recording";
+  $("rec-btn").disabled = state === "finishing";
+  $("rec-pause").hidden = !on;
+  $("rec-pause").innerHTML = state === "paused" ? SCREC_RESUME : SCREC_PAUSE;
+  $("rec-pause").title = state === "paused" ? "Resume recording" : "Pause recording";
+  $("rec-main").hidden = state === "off";
+  $("rec-time").textContent = fmtRecTime(secs);
+  $("rec-state").textContent = "· " + (state === "finishing" ? "saving…" : state);
+  $("rec-sub").textContent = `${target} · ${bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB"}`;
+}
+function renderRecKey(key) { $("rec-hk").textContent = hkLabel(key); $("rec-btn").title = `Record the screen until you press Stop (${hkLabel(key)})`; }
+listen("rec-status", ({ payload }) => { recStatus = payload; renderRec(); });
+invoke("rec_get").then((s) => { recStatus = s; renderRec(); });
+$("rec-btn").onclick = () => {
+  if (recStatus.state === "off" && !rp.cfg?.folder && lib.root && rp.cfg) { rp.cfg.folder = lib.root; invoke("replay_set_config", { config: rp.cfg }); }
+  invoke("rec_toggle");
+};
+$("rec-pause").onclick = () => invoke("rec_pause");
 
 async function initReplay() {
   const info = await invoke("replay_get");
@@ -3482,6 +3509,14 @@ function syncDialog() {
   }
   $("rp-mon-row").style.display = !d.game_only || d.fallback_desktop ? "" : "none";
   $("rp-hotkey").textContent = hkLabel(d.hotkey);
+  $("rec-aud-desktop").checked = d.rec_audio_desktop;
+  $("rec-aud-mic").checked = d.rec_audio_mic;
+  $("rec-mic-row").style.display = d.rec_audio_mic ? "" : "none";
+  $("rec-cursor").checked = d.rec_cursor;
+  $("rec-pill").checked = d.rec_pill;
+  $("rec-pause-replay").checked = d.rec_pause_replay;
+  $("rec-open").checked = d.rec_open;
+  $("rec-size").textContent = `About ${recGbPerHour(d)} GB per hour`;
   $("rp-game-only").checked = d.game_only;
   $("rp-notify").checked = d.notify;
   $("rp-cursor").checked = d.capture_cursor !== false;
@@ -3492,6 +3527,15 @@ function syncDialog() {
   $("rp-tray").checked = d.keep_in_tray !== false;
   $("rp-fb-row").style.display = d.game_only ? "" : "none";
   $("rp-folder").textContent = d.folder || "Videos\\Clip Trimmer";
+}
+// The same bitrate table as the recorder (`video_kbps`), turned into disk use.
+function recGbPerHour(d) {
+  const screen = rp.monitors?.find((m) => m.id === d.rec_monitor) ?? rp.monitors?.find((m) => m.primary);
+  const sh = screen ? screen.rect[3] - screen.rect[1] : 1080;
+  const h = d.rec_resolution ? Math.min(d.rec_resolution, sh) : sh;
+  const base = h <= 720 ? 9000 : h <= 1080 ? 14000 : h <= 1440 ? 20000 : 32000;
+  const kbps = base * (d.rec_fps <= 30 ? 0.67 : d.rec_fps <= 60 ? 1 : 1.5) * ({ standard: 0.65, max: 1.5 }[d.rec_bitrate] ?? 1);
+  return Math.round((kbps + 160) * 3600 / 8e6);
 }
 // Appearance: applies at once and is remembered on its own (it is not part of the Save/Cancel draft).
 {
@@ -3508,6 +3552,9 @@ $("rp-settings").onclick = async () => {
   for (const m of mons) sel.add(new Option(m.label, m.id));
   const main = mons.find((m) => m.primary);
   sel.value = mons.some((m) => m.id === rp.draft.monitor) ? rp.draft.monitor : main?.id ?? "";
+  rp.monitors = mons;
+  $("rec-monitor").innerHTML = sel.innerHTML;
+  $("rec-monitor").value = mons.some((m) => m.id === rp.draft.rec_monitor) ? rp.draft.rec_monitor : main?.id ?? "";
   const mics = await invoke("replay_mics").catch(() => []);
   const ms = $("rp-mic");
   ms.innerHTML = "";
@@ -3515,6 +3562,8 @@ $("rp-settings").onclick = async () => {
   for (const m of mics) ms.add(new Option(m.name, m.id));
   if (rp.draft.mic_device && !mics.some((m) => m.id === rp.draft.mic_device)) ms.add(new Option("Unplugged microphone (using the default)", rp.draft.mic_device));
   ms.value = rp.draft.mic_device || "";
+  $("rec-mic").innerHTML = ms.innerHTML;
+  $("rec-mic").value = ms.value;
   syncDialog();
   await capLoad().catch(() => {});
   $("rp-dlg").hidden = false;
@@ -3566,7 +3615,11 @@ $("rp-game-only").onchange = (e) => { rp.draft.game_only = e.target.checked; syn
 $("rp-aud-game").onchange = (e) => { rp.draft.audio_game = e.target.checked; };
 $("rp-aud-desktop").onchange = (e) => { rp.draft.audio_desktop = e.target.checked; };
 $("rp-aud-mic").onchange = (e) => { rp.draft.audio_mic = e.target.checked; syncDialog(); };
-$("rp-mic").onchange = (e) => { rp.draft.mic_device = e.target.value; };
+$("rp-mic").onchange = $("rec-mic").onchange = (e) => { rp.draft.mic_device = $("rp-mic").value = $("rec-mic").value = e.target.value; };
+$("rec-monitor").onchange = (e) => { rp.draft.rec_monitor = e.target.value; syncDialog(); };
+for (const [id, key] of [["rec-aud-desktop", "rec_audio_desktop"], ["rec-aud-mic", "rec_audio_mic"], ["rec-cursor", "rec_cursor"], ["rec-pill", "rec_pill"], ["rec-pause-replay", "rec_pause_replay"], ["rec-open", "rec_open"]]) {
+  $(id).onchange = (e) => { rp.draft[key] = e.target.checked; syncDialog(); };
+}
 $("rp-tray").onchange = (e) => { rp.draft.keep_in_tray = e.target.checked; };
 $("rp-cursor").onchange = (e) => { rp.draft.capture_cursor = e.target.checked; };
 $("rp-notify").onchange = (e) => { rp.draft.notify = e.target.checked; };
@@ -3699,7 +3752,7 @@ setInterval(autoCheck, 6 * 60 * 60 * 1000);
 
 // ------------------------------------------------------------ screenshot / recording keys (rows live in the settings dialog)
 const cap = { cfg: null, draft: null, key: null };
-const capIds = { full_key: "cap-full", region_key: "cap-region", record_key: "cap-record" };
+const capIds = { full_key: "cap-full", region_key: "cap-region", record_key: "cap-record", screen_key: "cap-screen" };
 function capPaint() {
   if (!cap.draft) return;
   for (const k in capIds) {
@@ -3721,6 +3774,7 @@ async function capSave() {
   const vals = Object.keys(capIds).map((k) => cap.draft[k]);
   if (new Set(vals).size < vals.length) { $("cap-diag").textContent = "Each capture action needs its own key."; return false; }
   await invoke("capture_set", { config: cap.draft });
+  renderRecKey(cap.draft.screen_key);
   return true;
 }
 for (const b of document.querySelectorAll(".cap-ch")) {
@@ -3733,7 +3787,8 @@ listen("replay-key", ({ payload }) => {
   if (payload.hotkey) cap.draft[k] = payload.hotkey;
   capPaint();
 });
-$("cap-reset").onclick = () => { capStop(); cap.draft = { ...cap.draft, full_key: "PrintScreen", region_key: "Ctrl+PrintScreen", record_key: "Shift+PrintScreen" }; capPaint(); };
+$("cap-reset").onclick = () => { capStop(); cap.draft = { ...cap.draft, full_key: "PrintScreen", region_key: "Ctrl+PrintScreen", record_key: "Shift+PrintScreen", screen_key: "Alt+F9" }; capPaint(); };
+invoke("capture_get").then((c) => renderRecKey(c.screen_key));
 renderTabs();
 
 // ------------------------------------------------------------ hotkeys while this window has the focus

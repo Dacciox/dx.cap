@@ -29,8 +29,14 @@ pub struct Config {
     pub length_secs: u32,
     /// Global shortcut, in Tauri syntax, e.g. "Alt+F10".
     pub hotkey: String,
-    /// "720p30", "1080p60" or "native".
+    /// Only in settings saved by older versions ("720p30", "1080p60" or "native"), see `upgrade`.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub quality: String,
+    /// Picture height to scale down to (0 = as the screen is).
+    pub resolution: u32,
+    pub fps: u32,
+    /// "standard", "high" or "max".
+    pub bitrate: String,
     /// Record only the focused fullscreen game and its audio.
     pub game_only: bool,
     /// With `game_only`: record the whole desktop while no game is detected.
@@ -54,13 +60,30 @@ pub struct Config {
     pub mic_device: String,
     /// Draw the mouse cursor in the recording.
     pub capture_cursor: bool,
+    /// Regular recording (`screenrec`): "screen", or "game" for the focused game's screen with a track of its sound.
+    pub rec_source: String,
+    /// Monitor to record (DXGI device name, "" = main monitor).
+    pub rec_monitor: String,
+    pub rec_resolution: u32,
+    pub rec_fps: u32,
+    pub rec_bitrate: String,
+    pub rec_audio_desktop: bool,
+    pub rec_audio_mic: bool,
+    pub rec_cursor: bool,
+    /// A small timer in the screen's corner (not part of the recording).
+    pub rec_pill: bool,
+    /// Stop the replay buffer while recording (one encoder at a time).
+    pub rec_pause_replay: bool,
+    /// Open the finished recording in the editor.
+    pub rec_open: bool,
     /// Version of the saved settings (0 = from before this field existed), see `upgrade`.
     #[serde(default)]
     pub rev: u32,
 }
 
 /// Version 1: recording the desktop while no game is detected became the default.
-const CONFIG_REV: u32 = 1;
+/// Version 2: the quality presets became a separate resolution and frame rate.
+const CONFIG_REV: u32 = 2;
 
 /// Brings settings saved by an older version up to date; true if something changed. Each step runs once,
 /// so a choice made afterwards is kept.
@@ -68,7 +91,15 @@ fn upgrade(cfg: &mut Config) -> bool {
     if cfg.rev >= CONFIG_REV {
         return false;
     }
-    cfg.fallback_desktop = true;
+    if cfg.rev < 1 {
+        cfg.fallback_desktop = true;
+    }
+    (cfg.resolution, cfg.fps) = match cfg.quality.as_str() {
+        "720p30" => (720, 30),
+        "native" => (0, 60),
+        _ => (cfg.resolution, cfg.fps),
+    };
+    cfg.quality.clear();
     cfg.rev = CONFIG_REV;
     true
 }
@@ -79,7 +110,10 @@ impl Default for Config {
             enabled: false,
             length_secs: 120,
             hotkey: "Alt+F10".into(),
-            quality: "1080p60".into(),
+            quality: String::new(),
+            resolution: 1080,
+            fps: 60,
+            bitrate: "high".into(),
             game_only: true,
             fallback_desktop: true,
             keep_in_tray: true,
@@ -92,6 +126,17 @@ impl Default for Config {
             audio_mic: false,
             mic_device: String::new(),
             capture_cursor: true,
+            rec_source: "screen".into(),
+            rec_monitor: String::new(),
+            rec_resolution: 1080,
+            rec_fps: 60,
+            rec_bitrate: "high".into(),
+            rec_audio_desktop: true,
+            rec_audio_mic: false,
+            rec_cursor: true,
+            rec_pill: true,
+            rec_pause_replay: true,
+            rec_open: false,
             rev: CONFIG_REV,
         }
     }
@@ -99,7 +144,7 @@ impl Default for Config {
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Status {
-    /// off | waiting | recording | blocked | saving
+    /// off | waiting | recording | blocked | saving | paused (a regular recording is running)
     pub state: String,
     /// What is being recorded (game name, or "Desktop").
     pub target: String,
@@ -137,7 +182,7 @@ fn save_ended(now_game: Option<bool>, ended: Option<Duration>) -> bool {
 
 /// What one audio track listens to.
 #[derive(Clone, Debug)]
-enum Source {
+pub(crate) enum Source {
     /// One app's sound: the detected game, or (no game found) whichever app has focus right now.
     Game(Option<u32>),
     Desktop,
@@ -145,7 +190,7 @@ enum Source {
 }
 
 impl Source {
-    fn name(&self) -> &'static str {
+    pub(crate) fn name(&self) -> &'static str {
         match self {
             Source::Game(_) => "Game",
             Source::Desktop => "Desktop",
@@ -182,6 +227,8 @@ pub struct Replay {
     session: Arc<Mutex<Option<Session>>>,
     ended: Mutex<Option<Ended>>,
     saving: Mutex<()>,
+    /// Set while a regular recording has the recorder stopped.
+    held: AtomicBool,
 }
 
 /// Puts a closed game's recording aside, or (None) drops the one that is there when it is too old.
@@ -270,7 +317,9 @@ pub fn apply(app: &AppHandle, cfg: Config) {
     register_hotkey(app, &cfg.hotkey, cfg.block_key);
     let running = r.is_enabled();
     let restart_needed = old.length_secs != cfg.length_secs
-        || old.quality != cfg.quality
+        || old.resolution != cfg.resolution
+        || old.fps != cfg.fps
+        || old.bitrate != cfg.bitrate
         || old.game_only != cfg.game_only
         || old.fallback_desktop != cfg.fallback_desktop
         || old.monitor != cfg.monitor
@@ -287,6 +336,8 @@ pub fn apply(app: &AppHandle, cfg: Config) {
     }
     if !cfg.enabled {
         set_status(app, "off", "", 0, "");
+    } else if r.held.load(Ordering::SeqCst) {
+        set_status(app, "paused", "", 0, "");
     }
     crate::refresh_tray(app); // "Save last ..." follows the length, also when the status itself didn't change
 }
@@ -316,7 +367,7 @@ pub fn register_hotkey(app: &AppHandle, hotkey: &str, block: bool) {
 fn start(app: &AppHandle) {
     let r = app.state::<Replay>();
     let mut run = r.run.lock().unwrap();
-    if run.is_some() {
+    if run.is_some() || r.held.load(Ordering::SeqCst) {
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
@@ -339,6 +390,25 @@ pub fn stop(app: &AppHandle) {
     set_status(app, "off", "", 0, "");
 }
 
+/// A regular recording stops the replay buffer while it runs (`on`) and starts it again afterwards,
+/// without touching the saved on/off setting.
+pub fn hold(app: &AppHandle, on: bool) {
+    let r = app.state::<Replay>();
+    if r.held.swap(on, Ordering::SeqCst) == on {
+        return;
+    }
+    let enabled = r.config().enabled;
+    if on {
+        stop(app);
+        if enabled {
+            set_status(app, "paused", "", 0, "");
+        }
+    } else if enabled {
+        set_status(app, "waiting", "", 0, "");
+        start(app);
+    }
+}
+
 /// Turn the recorder on or off from the UI or tray.
 pub fn set_enabled(app: &AppHandle, on: bool) {
     let mut cfg = app.state::<Replay>().config();
@@ -348,20 +418,62 @@ pub fn set_enabled(app: &AppHandle, on: bool) {
 
 // ---------------------------------------------------------------- recording
 
-struct Target {
+pub(crate) struct Target {
     hwnd: isize,
-    pid: u32,
-    name: String,
+    pub(crate) pid: u32,
+    pub(crate) name: String,
     /// Monitor the game fills: left, top, right, bottom.
-    monitor: (i32, i32, i32, i32),
+    pub(crate) monitor: (i32, i32, i32, i32),
 }
 
-fn scale_for(quality: &str) -> (u32, u32, u32) {
-    // (max height, fps, video kbps); 0 height = native.
-    match quality {
-        "720p30" => (720, 30, 6000),
-        "native" => (0, 60, 20000),
-        _ => (1080, 60, 14000),
+/// The fullscreen or borderless game that has the focus right now.
+pub(crate) fn focused_game() -> Option<Target> {
+    win::foreground_game()
+}
+
+/// Video bitrate for a picture `height` pixels tall. "High" at 1080p60 is 14 Mbit/s.
+pub(crate) fn video_kbps(height: u32, fps: u32, tier: &str) -> u32 {
+    let base = match height {
+        0..=720 => 9000.0,
+        721..=1080 => 14000.0,
+        1081..=1440 => 20000.0,
+        _ => 32000.0,
+    };
+    let rate = match fps {
+        0..=30 => 0.67,
+        31..=60 => 1.0,
+        _ => 1.5,
+    };
+    let tier = match tier {
+        "standard" => 0.65,
+        "max" => 1.5,
+        _ => 1.0,
+    };
+    (base * rate * tier) as u32
+}
+
+/// The `-f lavfi -i` source for one monitor: Desktop Duplication (ddagrab), which has no cursor flicker and sees
+/// fullscreen games, or Windows.Graphics.Capture (gfxcapture) once ddagrab was busy.
+pub(crate) fn video_source(idx: u32, rect: (i32, i32, i32, i32), fps: u32, cursor: bool) -> String {
+    if USE_WGC.load(Ordering::SeqCst) {
+        format!("gfxcapture=hmonitor={}:capture_cursor={}:max_framerate={fps}", monitor_handle(rect), cursor as u8)
+    } else {
+        format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={}", cursor as u8)
+    }
+}
+
+/// Desktop Duplication reported "busy": capture through Windows.Graphics.Capture from now on. True if that is new.
+pub(crate) fn note_busy(ffmpeg_said: &str) -> bool {
+    ffmpeg_said.to_lowercase().contains("busy") && !USE_WGC.swap(true, Ordering::SeqCst)
+}
+
+/// Even dimensions are required by the encoders; the height is capped if asked to.
+pub(crate) fn video_filter(max_h: u32) -> String {
+    let dl = "hwdownload,format=bgra,";
+    if max_h > 0 {
+        format!("{dl}scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12")
+    } else {
+        format!("{dl}scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12")
     }
 }
 
@@ -414,27 +526,26 @@ fn ffmpeg_error() -> String {
 
 /// `resume`: where an interrupted recording in `dir` goes on (seconds already recorded, next segment number).
 fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: &[u16], resume: (f64, u32)) -> Result<Child, String> {
-    let (max_h, fps, kbps) = scale_for(&cfg.quality);
-    let mut c = ffmpeg::command();
-    // Desktop Duplication (ddagrab): no cursor flicker, and it sees fullscreen games. When it is busy
-    // we use Windows.Graphics.Capture (gfxcapture) instead, never GDI (that flickers the cursor).
-    let wgc = USE_WGC.load(Ordering::SeqCst);
-    let idx = output_index(cfg, target);
-    let src = if wgc {
-        let hm = monitor_handle(output_rect(cfg, target));
-        format!("gfxcapture=hmonitor={hm}:capture_cursor={}:max_framerate={fps}", cfg.capture_cursor as u8)
-    } else {
-        format!("ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={}", cfg.capture_cursor as u8)
+    let fps = cfg.fps.clamp(1, 240);
+    let max_h = cfg.resolution;
+    let rect = output_rect(cfg, target);
+    let screen_h = (rect.3 - rect.1).max(0) as u32;
+    let height = match (max_h, screen_h) {
+        (0, 0) => 1080,
+        (0, h) => h,
+        (h, 0) => h,
+        (h, s) => h.min(s),
     };
+    let kbps = video_kbps(height, fps, &cfg.bitrate);
+    let mut c = ffmpeg::command();
+    let src = video_source(output_index(cfg, target), rect, fps, cfg.capture_cursor);
     // -xerror: when Windows takes the screen away (lock screen, UAC prompt, display change), ddagrab fails for good.
     // Without it FFmpeg drops the picture and goes on with the sound alone; it has to exit, so it is started again.
     c.args(["-xerror", "-loglevel", "error", "-f", "lavfi", "-i", &src]);
     for port in audio_ports {
         c.args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &format!("tcp://127.0.0.1:{port}")]);
     }
-    // Even dimensions are required by the encoders; cap the height if asked to.
-    let dl = "hwdownload,format=bgra,";
-    let vf = if max_h > 0 { format!("{dl}scale=-2:'min(ih,{max_h})':flags=fast_bilinear,format=nv12") } else { format!("{dl}scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12") };
+    let vf = video_filter(max_h);
     c.args(["-map", "0:v", "-vf", &vf]);
     for i in 0..audio_ports.len() {
         c.args(["-map", &format!("{}:a", i + 1)]);
@@ -461,7 +572,7 @@ fn spawn_ffmpeg(cfg: &Config, target: Option<&Target>, dir: &Path, audio_ports: 
 }
 
 /// Start and duration of a (possibly still growing) segment, from FFmpeg's banner.
-fn seg_times(p: &Path) -> Option<(f64, f64)> {
+pub(crate) fn seg_times(p: &Path) -> Option<(f64, f64)> {
     let out = ffmpeg::command().arg("-i").arg(p).stdout(Stdio::null()).stderr(Stdio::piped()).output().ok()?;
     parse_times(&String::from_utf8_lossy(&out.stderr))
 }
@@ -583,51 +694,21 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         let _ = std::fs::create_dir_all(&dir);
         let name = target.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| "Desktop".into());
         let sources = sources_for(&cfg, target.as_ref());
-        let mut listeners = Vec::new();
-        let mut bind_err = None;
-        for _ in &sources {
-            match TcpListener::bind("127.0.0.1:0") {
-                Ok(l) => listeners.push(l),
-                Err(e) => {
-                    bind_err = Some(e);
-                    break;
-                }
-            }
-        }
-        if let Some(e) = bind_err {
-            set_status(&app, "blocked", &name, 0, &format!("Audio socket failed: {e}"));
-            sleep_until_ok = Instant::now() + Duration::from_secs(5);
-            continue;
-        }
-        let ports: Vec<u16> = listeners.iter().map(|l| l.local_addr().map(|a| a.port()).unwrap_or(0)).collect();
-        let audio_stop = Arc::new(AtomicBool::new(false));
         let tracks: Vec<&'static str> = sources.iter().map(|s| s.name()).collect();
         // A game track that cannot be tapped falls back to the whole desktop only when there is no desktop track.
-        let fallback = !cfg.audio_desktop;
-        // FFmpeg opens its inputs one after another. Every track starts counting its time only once all of
-        // them are connected, so they begin together with the video and not up to a few hundred ms apart.
-        let ready = Arc::new(AtomicUsize::new(0));
-        let total = sources.len();
-        let audio: Vec<_> = listeners
-            .into_iter()
-            .zip(sources)
-            .map(|(l, src)| {
-                let s = audio_stop.clone();
-                let ready = ready.clone();
-                std::thread::spawn(move || audio_source_thread(l, src, s, fallback, ready, total))
-            })
-            .collect();
-        let join_audio = |audio: Vec<std::thread::JoinHandle<()>>| {
-            for h in audio {
-                let _ = h.join();
+        let audio = match Audio::start(sources, !cfg.audio_desktop) {
+            Ok(a) => a,
+            Err(e) => {
+                set_status(&app, "blocked", &name, 0, &format!("Audio socket failed: {e}"));
+                sleep_until_ok = Instant::now() + Duration::from_secs(5);
+                continue;
             }
         };
         let used_wgc = USE_WGC.load(Ordering::SeqCst);
-        let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, &ports, resume) {
+        let mut child = match spawn_ffmpeg(&cfg, target.as_ref(), &dir, &audio.ports, resume) {
             Ok(c) => c,
             Err(e) => {
-                audio_stop.store(true, Ordering::SeqCst);
-                join_audio(audio);
+                audio.stop();
                 set_status(&app, "blocked", &name, 0, &e);
                 sleep_until_ok = Instant::now() + Duration::from_secs(10);
                 continue;
@@ -688,10 +769,10 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
             ticks += 1;
             std::thread::sleep(Duration::from_millis(400));
         }
-        audio_stop.store(true, Ordering::SeqCst);
+        audio.signal_stop();
         let _ = child.kill();
         let _ = child.wait();
-        join_audio(audio);
+        audio.stop();
         let last = segments(&dir).pop();
         if slept {
             log("replay: the PC was asleep, starting a new recording");
@@ -740,6 +821,45 @@ fn supervise(app: AppHandle, cfg: Config, stop: Arc<AtomicBool>, session: Arc<Mu
         }
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The audio threads of one FFmpeg run: one TCP port per track, in stream order.
+pub(crate) struct Audio {
+    pub(crate) ports: Vec<u16>,
+    stop: Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Audio {
+    pub(crate) fn start(sources: Vec<Source>, fallback: bool) -> std::io::Result<Audio> {
+        let listeners = sources.iter().map(|_| TcpListener::bind("127.0.0.1:0")).collect::<std::io::Result<Vec<_>>>()?;
+        let ports = listeners.iter().map(|l| l.local_addr().map(|a| a.port()).unwrap_or(0)).collect();
+        let stop = Arc::new(AtomicBool::new(false));
+        // FFmpeg opens its inputs one after another. Every track starts counting its time only once all of
+        // them are connected, so they begin together with the video and not up to a few hundred ms apart.
+        let ready = Arc::new(AtomicUsize::new(0));
+        let total = sources.len();
+        let threads = listeners
+            .into_iter()
+            .zip(sources)
+            .map(|(l, src)| {
+                let (s, ready) = (stop.clone(), ready.clone());
+                std::thread::spawn(move || audio_source_thread(l, src, s, fallback, ready, total))
+            })
+            .collect();
+        Ok(Audio { ports, stop, threads })
+    }
+
+    pub(crate) fn signal_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn stop(self) {
+        self.signal_stop();
+        for t in self.threads {
+            let _ = t.join();
+        }
+    }
 }
 
 /// Capture one process's audio (`Some(pid)`) or the default output device (`None`), as for region recording.
@@ -1130,11 +1250,11 @@ pub struct Saved {
 }
 
 /// `-metadata:s:a:N handler_name=Game` per track, so the editor can label them.
-fn track_names(tracks: &[&str]) -> Vec<String> {
+pub(crate) fn track_names(tracks: &[&str]) -> Vec<String> {
     tracks.iter().enumerate().flat_map(|(i, n)| [format!("-metadata:s:a:{i}"), format!("handler_name={n}")]).collect()
 }
 
-fn sanitize(s: &str) -> String {
+pub(crate) fn sanitize(s: &str) -> String {
     let t: String = s.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c }).collect();
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1148,7 +1268,7 @@ pub fn save(app: &AppHandle, secs: Option<u32>) -> Result<Saved, String> {
     let now = r.session.lock().unwrap().as_ref().map(|s| (of(s), s.game));
     let closed = r.ended.lock().unwrap().as_ref().filter(|e| save_ended(now.as_ref().map(|n| n.1), Some(e.at.elapsed()))).map(|e| of(&e.session));
     let from_closed = closed.is_some();
-    let (dir, tracks, target) = closed.or(now.map(|n| n.0)).ok_or("Replay isn't recording right now.")?;
+    let (dir, tracks, target) = closed.or(now.map(|n| n.0)).ok_or(if r.held.load(Ordering::SeqCst) { "Instant replay is paused while you record." } else { "Replay isn't recording right now." })?;
     let prev = r.status();
     set_status(app, "saving", &target, prev.buffered, "");
 
@@ -2163,5 +2283,22 @@ mod config_tests {
         // a new install
         let mut c = Config::default();
         assert!(!upgrade(&mut c) && c.fallback_desktop);
+    }
+
+    #[test]
+    fn quality_presets_become_resolution_and_fps() {
+        let mut c: Config = serde_json::from_str(r#"{"rev":1,"quality":"720p30","fallback_desktop":false}"#).unwrap();
+        assert!(upgrade(&mut c));
+        assert_eq!((c.resolution, c.fps, c.quality.as_str(), c.fallback_desktop), (720, 30, "", false));
+        let mut c: Config = serde_json::from_str(r#"{"rev":1,"quality":"native"}"#).unwrap();
+        assert!(upgrade(&mut c));
+        assert_eq!((c.resolution, c.fps), (0, 60));
+    }
+
+    #[test]
+    fn high_quality_keeps_the_old_bitrates() {
+        assert_eq!(super::video_kbps(1080, 60, "high"), 14000);
+        assert_eq!(super::video_kbps(1440, 60, "high"), 20000);
+        assert_eq!(super::video_kbps(720, 30, "high"), 6030);
     }
 }
