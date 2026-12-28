@@ -746,6 +746,39 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #rp-row #replay button, #rp-row #replay .rp-sw, #rp-row #replay .rp-dot { flex: none; white-space: nowrap; }
 @media (max-width: 900px) { #rec-sub, #rec-hk, #ver { display: none; } }
 
+/* ---- recording controls, layout "bar": record and replay merged into one segmented strip, Settings on its own */
+#rec-group { display: flex; align-items: stretch; flex: none; height: 36px; border: 1px solid var(--line); border-radius: 10px; background: linear-gradient(180deg, #29292c, #252527); box-shadow: var(--shadow1); overflow: hidden; }
+#rec-group #rec, #rec-group #replay { flex: none; height: auto; border: 0; border-radius: 0; box-shadow: none; background: none; }
+#rec-group #replay { border-left: 1px solid var(--line); }
+#rec-group #rec-hk { margin-left: 0; }
+#rec-group #rec.recording, #rec-group #replay.recording { background: linear-gradient(90deg, rgba(237,66,69,.1), transparent 70%); }
+#rec-group #rec.paused, #rec-group #replay.blocked { background: linear-gradient(90deg, rgba(224,160,48,.1), transparent 70%); }
+#rp-row #gen-settings button { height: 36px; }
+#rp-row #ver { margin-left: auto; }
+.gsvg { display: none; }
+
+/* ---- layout "title": no bottom bar, the controls sit in the title bar beside the window buttons */
+html[data-rec="title"] #rp-row { display: none; }
+html[data-rec="title"] #drop { grid-template-rows: minmax(0, 1fr); }
+#tb-ctl { display: flex; align-items: center; gap: 6px; flex: none; align-self: center; margin-right: 8px; }
+#tb-ctl:empty { display: none; }
+#tb-ctl #rec { flex: none; height: 28px; min-width: 0; gap: 6px; padding: 0; border: 0; background: none; box-shadow: none; }
+#tb-ctl #rec-main { order: -1; margin-right: 2px; }
+#tb-ctl #rec-state, #tb-ctl #rec-sub, #tb-ctl #rec-hk { display: none; }
+#tb-ctl #rec-btn, #tb-ctl #rec-pause { height: 28px; border-radius: 6px; }
+#tb-ctl #replay { height: 28px; padding: 0 3px 0 10px; gap: 7px; border-radius: 6px; background: none; box-shadow: none; }
+#tb-ctl #replay.recording { border-color: var(--line); background: none; }
+#tb-ctl #replay b { font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+#tb-ctl #replay .rp-dot { display: none; }
+#tb-ctl #replay.blocked .rp-dot, #tb-ctl #replay.saving .rp-dot { display: block; }
+#tb-ctl #replay #rp-save { display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 0; background: none; }
+#tb-ctl #replay #rp-save:hover:not(:disabled) { background: rgba(255,255,255,.08); }
+#tb-ctl #replay #rp-save:disabled { display: none; }
+#tabs .wc #rp-settings .gear, #tabs .wc #rp-settings .lbl { display: none; }
+#tabs .wc #rp-settings svg { display: block; width: 15px; height: 15px; }
+#tabs .wc #rp-settings:hover svg { transform: rotate(60deg); }
+#tabs .wc #rp-settings svg { transition: transform .45s var(--ease); }
+
 #upd-prog { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; }
 #upd-prog[hidden] { display: none; }
 #upd-prog .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; width: 380px; max-width: 90vw; }
