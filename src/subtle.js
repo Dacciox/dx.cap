@@ -14,7 +14,7 @@
   let clipKey = "";
   function clipToPanels() {
     const parts = [];
-    for (const [id, r] of [["library", 10], ["replay", 8]]) {
+    for (const [id, r] of [["library", 10], ["rec", 8], ["replay", 8]]) {
       const el = document.getElementById(id);
       if (!el) continue;
       const b = el.getBoundingClientRect();

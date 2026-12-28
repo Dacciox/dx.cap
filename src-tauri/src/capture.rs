@@ -26,6 +26,8 @@ pub fn play_sound(app: &AppHandle) {
 pub const ACT_REGION: u8 = 0;
 pub const ACT_FULL: u8 = 1;
 pub const ACT_RECORD: u8 = 2;
+// 3 is the replay key's debounce slot.
+pub const ACT_SCREENREC: u8 = 4;
 
 /// Hotkeys, kept in `capture.json` (Print Screen is swallowed so the Windows Snipping Tool stays out of the way).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -37,13 +39,15 @@ pub struct Config {
     pub region_key: String,
     /// Same selection, then records it.
     pub record_key: String,
+    /// Starts and stops a regular recording of the screen.
+    pub screen_key: String,
     /// A soft shutter sound when a screenshot is taken or a replay is saved.
     pub sound: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { full_key: "PrintScreen".into(), region_key: "Ctrl+PrintScreen".into(), record_key: "Shift+PrintScreen".into(), sound: true }
+        Config { full_key: "PrintScreen".into(), region_key: "Ctrl+PrintScreen".into(), record_key: "Shift+PrintScreen".into(), screen_key: "Alt+F9".into(), sound: true }
     }
 }
 
@@ -56,7 +60,7 @@ pub fn load_config(app: &AppHandle) -> Config {
 }
 
 fn register(app: &AppHandle, cfg: &Config) {
-    replay::register_binds(app, &[(ACT_FULL, cfg.full_key.as_str()), (ACT_REGION, cfg.region_key.as_str()), (ACT_RECORD, cfg.record_key.as_str())]);
+    replay::register_binds(app, &[(ACT_FULL, cfg.full_key.as_str()), (ACT_REGION, cfg.region_key.as_str()), (ACT_RECORD, cfg.record_key.as_str()), (ACT_SCREENREC, cfg.screen_key.as_str())]);
 }
 
 #[tauri::command]
@@ -97,7 +101,7 @@ pub fn init(app: &AppHandle) {
     register(app, &load_config(app));
 }
 
-static LAST: Mutex<[Option<std::time::Instant>; 4]> = Mutex::new([None; 4]);
+static LAST: Mutex<[Option<std::time::Instant>; 5]> = Mutex::new([None; 5]);
 
 /// The same key can reach us twice (the global hook and the focused window); count it once.
 pub fn debounce(slot: usize) -> bool {
@@ -129,6 +133,8 @@ pub fn hotkey_dom(app: AppHandle, combo: String, info: Option<String>) {
         Some(ACT_REGION)
     } else if is(&cfg.record_key) {
         Some(ACT_RECORD)
+    } else if is(&cfg.screen_key) {
+        Some(ACT_SCREENREC)
     } else {
         None
     };
@@ -157,6 +163,7 @@ pub fn trigger(app: &AppHandle, action: u8) {
                 start_region(app, true);
             }
         }
+        ACT_SCREENREC => crate::screenrec::toggle(app),
         ACT_FULL => {
             if let Err(e) = full_screen(app) {
                 replay::toast_message(app, "Couldn't take screenshot", &e, None, None);

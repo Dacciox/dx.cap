@@ -55,6 +55,9 @@ fn place(x: i32, y: i32, w: u32, h: u32) -> Result<(u32, i32, i32, u32, u32), St
 static STARTING: AtomicBool = AtomicBool::new(false);
 
 pub fn start(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<(), String> {
+    if crate::screenrec::is_active() {
+        return Err("Stop the screen recording first.".into());
+    }
     if is_recording() || STARTING.swap(true, Ordering::SeqCst) {
         return Err("Already recording.".into());
     }

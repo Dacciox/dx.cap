@@ -12,6 +12,7 @@ A small Windows app for two jobs: **cut a clip** and **shrink it to a target siz
 - **Clip library** with thumbnails, browsing of your clip folder, renaming and Recycle Bin delete.
 - **Built-in viewers** for images, audio (with playlist) and video, and a small **text editor** (modelled on Notepad).
 - **Screenshots** (full screen, region or window) with a small annotation editor.
+- **Screen recording**: press Start recording (or Alt+F9), press it again to stop. Pause, desktop and microphone tracks, 720p to native at 30, 60 or 120 fps.
 - **Region recording** of any screen area with desktop audio.
 - **Instant replay**: a background buffer you save with a hotkey, game-only video and audio, lives in the tray.
 - **Explorer integration**: "Open with" and "Edit with dx.cap" in the right-click menu.

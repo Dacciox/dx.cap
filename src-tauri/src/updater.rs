@@ -138,6 +138,9 @@ pub async fn update_install(app: AppHandle, url: String, size: u64, sha256: Opti
     if !url_ok(&url) {
         return Err("Refusing to download from an unexpected address".into());
     }
+    if crate::screenrec::is_active() {
+        return Err("Stop the recording first, then update.".into());
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("Could not find the app folder")?.to_path_buf();
     let work = std::env::temp_dir().join(format!("dxcap-update-{}", std::process::id()));
