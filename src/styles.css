@@ -771,9 +771,11 @@ html[data-rec="title"] #drop { grid-template-rows: minmax(0, 1fr); }
 #tb-ctl #replay b { font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 #tb-ctl #replay .rp-dot { display: none; }
 #tb-ctl #replay.blocked .rp-dot, #tb-ctl #replay.saving .rp-dot { display: block; }
-#tb-ctl #replay #rp-save { display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 0; background: none; }
-#tb-ctl #replay #rp-save:hover:not(:disabled) { background: rgba(255,255,255,.08); }
-#tb-ctl #replay #rp-save:disabled { display: none; }
+#tb-ctl #replay { cursor: pointer; padding-right: 3px; }
+#tb-ctl #replay:hover { border-color: #55555a; background: rgba(255,255,255,.06); }
+#tb-ctl #replay:hover b { color: var(--text); }
+#tb-ctl #replay:active { background: rgba(255,255,255,.1); }
+#tb-ctl #replay #rp-save { display: none; }
 #tabs .wc #rp-settings .gear, #tabs .wc #rp-settings .lbl { display: none; }
 #tabs .wc #rp-settings svg { display: block; width: 15px; height: 15px; }
 #tabs .wc #rp-settings:hover svg { transform: rotate(60deg); }
