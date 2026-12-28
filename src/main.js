@@ -2592,7 +2592,7 @@ lib.shut = new Set(); // collapsed group titles
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const SORT_LABEL = { date: "Date", opened: "Recent", name: "Name", type: "Type", size: "Size", folder: "Folder" };
 const KIND_LABEL = { video: "Videos", image: "Screenshots", audio: "Audio", doc: "Documents" };
-const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
+const specialTag = (e) => e.kind === "image" ? "" : /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
 function dateBucket(ms) {
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(new Date()) - day(new Date(ms))) / 86400000);
@@ -2748,7 +2748,7 @@ function renderMoreClips() {
     const c = document.createElement("div");
     if (grp) { c.dataset.g = grp; if (lib.shut.has(grp)) c.classList.add("gshut"); }
     const isShot = e.kind === "image";
-    c.className = (e.name.startsWith("Replay ") ? "clip rp" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
+    c.className = (e.kind !== "image" && e.name.startsWith("Replay ") ? "clip rp" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
     if (lib.live) c.classList.add("still");
     c.title = e.path;
     c.dataset.path = e.path;
