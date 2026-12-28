@@ -3416,6 +3416,24 @@ function renderReplay() {
 }
 
 // ------------------------------------------------------------ regular recording
+// Two layouts for the recording controls, picked in Settings: "bar" (under the library) or "title" (in the title bar).
+// The same elements move between the two places, so their handlers and state come along.
+const SAVE_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13.5h10"/></svg>';
+const recLayout = () => (localStorage.getItem("recLayout") === "title" ? "title" : "bar");
+function applyRecLayout() {
+  const title = recLayout() === "title";
+  document.documentElement.dataset.rec = recLayout();
+  if (title) {
+    $("tb-ctl").append($("rec"), $("replay"));
+    $("wmin").before($("rp-settings"));
+  } else {
+    $("rec-group").append($("rec"), $("replay"));
+    $("gen-settings").append($("rp-settings"));
+  }
+  $("rp-name").textContent = title ? "Replay" : "Instant replay";
+  if (title) $("rp-save").innerHTML = SAVE_ICON; else $("rp-save").textContent = "Save now";
+}
+applyRecLayout();
 let recStatus = { state: "off", secs: 0, bytes: 0, target: "" };
 const fmtRecTime = (s) => [...(s >= 3600 ? [Math.floor(s / 3600)] : []), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, "0")).join(":");
 const SCREC_PAUSE = '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3.5" y="3" width="3.2" height="10" rx="1"/><rect x="9.3" y="3" width="3.2" height="10" rx="1"/></svg>';
@@ -3423,7 +3441,7 @@ const SCREC_RESUME = '<svg viewBox="0 0 16 16" width="12" height="12" fill="curr
 function renderRec() {
   const { state, secs, bytes, target } = recStatus, on = state === "recording" || state === "paused";
   $("rec").className = state;
-  $("rec-btn-t").textContent = on ? "Stop" : "Start recording";
+  $("rec-btn-t").textContent = on ? "Stop" : recLayout() === "title" ? "Record" : "Start recording";
   $("rec-btn").disabled = state === "finishing";
   $("rec-pause").hidden = !on;
   $("rec-pause").innerHTML = state === "paused" ? SCREC_RESUME : SCREC_PAUSE;
@@ -3524,6 +3542,16 @@ function recGbPerHour(d) {
   const paintLook = () => { for (const s of $("look-seg").children) s.classList.toggle("on", s.dataset.v === window.dxLook.get()); };
   $("look-seg").onclick = (e) => { const v = e.target.dataset?.v; if (!v) return; window.dxLook.set(v); paintLook(); };
   paintLook();
+}
+{
+  const paint = () => { for (const s of $("reclay-seg").children) s.classList.toggle("on", s.dataset.v === recLayout()); };
+  $("reclay-seg").onclick = (e) => {
+    const v = e.target.dataset?.v;
+    if (!v) return;
+    localStorage.setItem("recLayout", v);
+    applyRecLayout(); renderRec(); paint();
+  };
+  paint();
 }
 $("rp-settings").onclick = async () => {
   rp.draft = { ...rp.cfg, folder: rp.cfg.folder || lib.root };
