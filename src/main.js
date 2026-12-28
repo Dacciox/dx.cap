@@ -2613,7 +2613,7 @@ function renderGameSelect() {
   sel.innerHTML = `<option value="*">All games</option>` + games.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
   sel.value = games.includes(cur) ? cur : "*";
 }
-const specialTag = (e) => /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Recording ") ? "REC" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
+const specialTag = (e) => e.kind === "image" ? "" : /_clip(_\d+)?\.[^.]+$/i.test(e.name) ? "CLIP" : e.name.startsWith("Replay ") ? "REPLAY" : e.name.startsWith("Recording ") ? "REC" : e.name.startsWith("Region ") ? "REGION" : ""; // CLIP: exported from the editor (default name "<name>_clip")
 function dateBucket(ms) {
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(new Date()) - day(new Date(ms))) / 86400000);
@@ -2775,7 +2775,7 @@ function renderMoreClips() {
     const c = document.createElement("div");
     if (grp) { c.dataset.g = grp; if (lib.shut.has(grp)) c.classList.add("gshut"); }
     const isShot = e.kind === "image";
-    c.className = (e.name.startsWith("Replay ") ? "clip rp" : e.name.startsWith("Recording ") ? "clip rec" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
+    c.className = (e.kind !== "image" && e.name.startsWith("Replay ") ? "clip rp" : e.kind !== "image" && e.name.startsWith("Recording ") ? "clip rec" : "clip") + (c.classList.contains("gshut") ? " gshut" : "");
     if (lib.live) c.classList.add("still");
     c.title = e.path;
     c.dataset.path = e.path;
