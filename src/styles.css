@@ -771,9 +771,11 @@ html[data-rec="title"] #drop { grid-template-rows: minmax(0, 1fr); }
 #tb-ctl #replay b { font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 #tb-ctl #replay .rp-dot { display: none; }
 #tb-ctl #replay.blocked .rp-dot, #tb-ctl #replay.saving .rp-dot { display: block; }
-#tb-ctl #replay #rp-save { display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 0; background: none; }
-#tb-ctl #replay #rp-save:hover:not(:disabled) { background: rgba(255,255,255,.08); }
-#tb-ctl #replay #rp-save:disabled { display: none; }
+#tb-ctl #replay { cursor: pointer; padding-right: 3px; }
+#tb-ctl #replay:hover { border-color: #55555a; background: rgba(255,255,255,.06); }
+#tb-ctl #replay:hover b { color: var(--text); }
+#tb-ctl #replay:active { background: rgba(255,255,255,.1); }
+#tb-ctl #replay #rp-save { display: none; }
 #tabs .wc #rp-settings .gear, #tabs .wc #rp-settings .lbl { display: none; }
 #tabs .wc #rp-settings svg { display: block; width: 15px; height: 15px; }
 #tabs .wc #rp-settings:hover svg { transform: rotate(60deg); }
@@ -1190,11 +1192,19 @@ html[data-look="subtle"] #replay.blocked { border-color: #7a5a1f; }
 #library .clip.fav .fav-btn svg { fill: currentColor; }
 #library .clip .fav-btn:hover { background: rgba(0,0,0,.85); }
 
-/* Settings tabs */
-#set-tabs { display: flex; gap: 2px; margin: 8px 0 4px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 2; }
-#set-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; color: var(--muted); font-weight: 600; cursor: pointer; }
-#set-tabs button:hover { color: var(--text, #eee); }
-#set-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+/* Settings: a wide dialog that follows the window, tabs listed down the left */
+#rp-dlg .dlg { width: min(1000px, 94vw); height: min(840px, 92vh); max-height: none; }
+#rp-dlg .body { flex: 1; min-height: 0; padding: 0; display: grid; grid-template-columns: 190px minmax(0, 1fr); overflow: hidden; }
+#set-tabs { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; border-right: 1px solid var(--line); overflow-y: auto; }
+#set-tabs button { background: none; border: 0; border-radius: 8px; padding: 10px 12px; color: var(--muted); font-weight: 600; text-align: left; cursor: pointer; }
+#set-tabs button:hover { color: var(--text, #eee); background: rgba(255,255,255,.04); }
+#set-tabs button.on { color: var(--accent); background: rgba(61,191,178,.12); }
+.setpanes { overflow-y: auto; padding: 4px 24px 12px; min-width: 0; }
 .dlg .tabpane[hidden] { display: none; }
-.dlg .tabpane > .sect:first-child { margin-top: 8px; }
-#rp-dlg .body { height: 540px; }
+.dlg .tabpane > .sect:first-child { margin-top: 12px; }
+@media (max-width: 720px) {
+  #rp-dlg .body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  #set-tabs { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 10px; }
+  #set-tabs button { padding: 7px 10px; }
+  .setpanes { padding: 4px 14px 12px; }
+}
