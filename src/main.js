@@ -3401,7 +3401,6 @@ renderExportBtn();
 const rp = { cfg: null, draft: null, status: null, listening: false };
 
 const fmtLen = (s) => (s >= 60 ? `${s / 60} min` : `${s}s`);
-const fmtBuf = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 function renderReplay() {
   const { cfg, status: st } = rp;
@@ -3409,22 +3408,10 @@ function renderReplay() {
   const el = $("replay"), state = st.state || "off";
   el.className = state;
   $("rp-toggle").checked = cfg.enabled;
-  const names = { off: "off", waiting: "waiting for a game", recording: "recording", saving: "saving…", blocked: "paused: capture blocked", paused: "" };
-  $("rp-state").textContent = names[state] === "" ? "" : "· " + (names[state] ?? state); // nothing to say while a recording runs
-  let sub = "";
-  if (state === "recording") sub = `${fmtBuf(cfg.length_secs)} buffer`; // the configured length; no live counter
-  else if (state === "waiting" && st.last_game) sub = `${st.last_game} closed. You can still save it for a minute.`;
-  else if (state === "waiting") sub = "Start a fullscreen or borderless game and it begins recording on its own.";
-  else if (state === "blocked") sub = st.message;
-  else if (state === "off") sub = "Turn on to keep the last " + fmtLen(cfg.length_secs) + " of your game ready to save.";
-  $("rp-sub").textContent = sub;
-  $("rp-sub").classList.toggle("num", state === "recording");
-  $("rp-target").hidden = !(state === "recording" && st.target);
-  const tr = [cfg.audio_game ? (st.target && st.target !== "Desktop" ? "game" : "app") : "", cfg.audio_desktop ? "desktop" : "", cfg.audio_mic ? "mic" : ""].filter(Boolean);
-  $("rp-target").textContent = st.target ? `${st.target}${tr.length ? " · " + tr.join(" + ") + " audio" : ""}` : "";
-  document.querySelector(".rp-hk-wrap").hidden = !cfg.enabled;
-  $("rp-len").textContent = fmtLen(cfg.length_secs);
-  $("rp-hk").textContent = hkLabel(cfg.hotkey);
+  // The strip carries no text of its own: the dot shows the state, and what needs explaining is in the tooltip.
+  el.title = state === "blocked" ? st.message : st.last_game ? `${st.last_game} closed. You can still save it for a minute.`
+    : state === "waiting" ? "Waiting for a fullscreen or borderless game." : "";
+  $("rp-save").title = `Save the last ${fmtLen(cfg.length_secs)} (${hkLabel(cfg.hotkey)})`;
   $("rp-save").disabled = state !== "recording" && !st.last_game;
 }
 
@@ -3482,7 +3469,7 @@ $("rp-toggle").onchange = (e) => {
 };
 $("rp-save").onclick = async () => {
   $("rp-save").disabled = true;
-  try { await invoke("replay_save"); } catch (err) { $("rp-sub").textContent = String(err); }
+  try { await invoke("replay_save"); } catch (err) { $("replay").title = String(err); }
 };
 
 const HK_NAMES = {

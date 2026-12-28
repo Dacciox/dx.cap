@@ -259,10 +259,6 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 #replay.recording .rp-dot { background: var(--danger); box-shadow: 0 0 0 3px rgba(237,66,69,.2); }
 #replay.waiting .rp-dot, #replay.saving .rp-dot { background: var(--accent); box-shadow: 0 0 0 3px rgba(61,191,178,.2); }
 #replay.blocked .rp-dot { background: #e0a030; box-shadow: 0 0 0 3px rgba(224,160,48,.2); }
-.rp-main { min-width: 0; }
-#rp-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#replay.blocked #rp-sub { white-space: normal; }
-.rp-chip { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; background: var(--bg); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kbd { font-family: "Azeret Mono", monospace; font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 1px 6px; background: var(--bg); color: var(--text); }
 .kbd.listening { border-color: var(--accent); color: var(--accent); }
 .rp-sw { position: relative; width: 34px; height: 18px; flex: none; cursor: pointer; display: block; }
@@ -398,7 +394,8 @@ main.dragover #library, main.dragover #player-wrap { border-color: var(--accent)
 .kbd.listening { border-color: var(--accent); color: var(--accent); }
 
 #rp-row { display: flex; gap: 8px; align-items: stretch; }
-#rp-row #replay { flex: 1; min-width: 0; }
+#rp-row #replay { flex: none; }
+#rp-row #replay b { font-size: 12.5px; white-space: nowrap; }
 #gen-settings { display: flex; align-items: center; padding: 0 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .dlg .sect { margin: 12px 0 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
 .dlg .sect:first-child { margin-top: 4px; }
@@ -498,7 +495,6 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #gen-settings button { height: 100%; padding: 0 14px; border-radius: 10px; }
 #rp-settings:hover { color: #fff; } #rp-settings:hover .gear { transform: rotate(60deg); }
 .gear { display: inline-block; transition: transform .45s var(--ease); }
-.rp-chip { border-radius: 10px; }
 .kbd { border-radius: 5px; box-shadow: 0 1px 0 rgba(0,0,0,.4); transition: border-color .15s, color .15s, transform .1s; }
 
 /* switches: spring knob, glow when on */
@@ -722,9 +718,6 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 /* ---- slim instant-replay strip (one line, version number on the same row) */
 #rp-row { align-items: center; }
 #replay { padding: 0 12px; height: 34px; gap: 9px; border-radius: 8px; }
-#replay .rp-main { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; font-size: 12.5px; }
-#replay .rp-main > div { display: inline; }
-#rp-sub { font-size: 11px; }
 #replay #rp-save { height: 24px; padding: 0 10px; font-size: 12px; }
 #replay .rp-sw { transform: scale(.88); }
 #replay .rp-dot { width: 8px; height: 8px; }
@@ -732,7 +725,7 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #rp-row #ver { font-size: 11px; padding-left: 4px; }
 
 /* regular recording: the same slim strip, left of instant replay */
-#rec { display: flex; align-items: center; gap: 8px; flex: 1.5 1 0; min-width: max-content; height: 34px; padding: 0 10px 0 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow1); white-space: nowrap; font-size: 12.5px; }
+#rec { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: max-content; height: 34px; padding: 0 10px 0 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow1); white-space: nowrap; font-size: 12.5px; }
 #rec [hidden] { display: none; }
 #rec-hk { margin-left: auto; }
 #rec-btn, #rec-pause { display: flex; align-items: center; justify-content: center; gap: 7px; height: 24px; font-size: 12px; background: var(--bg); }
@@ -750,12 +743,8 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #rec.recording { border-color: rgba(237,66,69,.45); }
 #rec.paused { border-color: #7a5a1f; }
 .clip.rec .rp-tag { background: var(--danger); color: #fff; }
-#rp-row #replay { overflow: hidden; }
 #rp-row #replay button, #rp-row #replay .rp-sw, #rp-row #replay .rp-dot { flex: none; white-space: nowrap; }
-#rp-row .rp-main, #rp-row .rp-hk-wrap { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-@media (max-width: 1600px) { #rp-target, #rp-row .rp-hk-wrap { display: none !important; } }
-@media (max-width: 1200px) { #rp-row #replay.recording #rp-sub { display: none; } }
-@media (max-width: 900px) { #rp-row #rp-sub, #rp-row #rp-state, #rec-sub, #rec-hk, #ver { display: none; } #rec { flex-grow: 1.15; } }
+@media (max-width: 900px) { #rec-sub, #rec-hk, #ver { display: none; } }
 
 #upd-prog { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; }
 #upd-prog[hidden] { display: none; }
@@ -939,9 +928,6 @@ button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #5fe0d
 #out-ext { flex: none; }
 #replay #rp-save { white-space: nowrap; }
 @media (max-width: 900px) {
-  #replay #rp-sub, #replay .rp-chip { display: none; }
-  #replay .rp-hk-wrap { font-size: 0; }
-  #replay .rp-hk-wrap .kbd { font-size: 11px; }
   #outname > .dim { display: none; }
 }
 
