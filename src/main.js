@@ -2598,7 +2598,7 @@ lib.fav = new Set();
 try { lib.fav = new Set(JSON.parse(localStorage.getItem("libFav") || "[]")); } catch { /* keep empty */ }
 lib.favOnly = localStorage.getItem("libFavOnly") === "1";
 const saveFav = () => { try { localStorage.setItem("libFav", JSON.stringify([...lib.fav])); } catch {} };
-const gameOf = (e) => e.kind === "video" ? (/^Replay (.+?) \d{4}-\d\d-\d\d \d\d-\d\d-\d\d(?: \(\d+\))?\.[^.]+$/.exec(e.name)?.[1] || "") : "";
+const gameOf = (e) => e.kind === "video" ? (/^Replay (.+?) \d{4}-\d\d-\d\d \d\d-\d\d-\d\d/.exec(e.name)?.[1] || "") : "";
 function setFav(paths, on) {
   for (const p of paths) on ? lib.fav.add(p) : lib.fav.delete(p);
   saveFav();
