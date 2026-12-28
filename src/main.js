@@ -3411,6 +3411,8 @@ function renderReplay() {
   // The strip carries no text of its own: the dot shows the state, and what needs explaining is in the tooltip.
   el.title = state === "blocked" ? st.message : st.last_game ? `${st.last_game} closed. You can still save it for a minute.`
     : state === "waiting" ? "Waiting for a fullscreen or borderless game." : "";
+  // In the title bar the whole pill is the save button, so its tooltip says what a click does.
+  if (recLayout() === "title" && !el.title) el.title = !cfg.enabled ? "Click to turn instant replay on" : state === "recording" ? `Click to save the last ${fmtLen(cfg.length_secs)} (${hkLabel(cfg.hotkey)})` : "";
   $("rp-save").title = `Save the last ${fmtLen(cfg.length_secs)} (${hkLabel(cfg.hotkey)})`;
   $("rp-save").disabled = state !== "recording" && !st.last_game;
 }
@@ -3418,7 +3420,6 @@ function renderReplay() {
 // ------------------------------------------------------------ regular recording
 // Two layouts for the recording controls, picked in Settings: "bar" (under the library) or "title" (in the title bar).
 // The same elements move between the two places, so their handlers and state come along.
-const SAVE_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13.5h10"/></svg>';
 const recLayout = () => (localStorage.getItem("recLayout") === "title" ? "title" : "bar");
 function applyRecLayout() {
   const title = recLayout() === "title";
@@ -3431,7 +3432,7 @@ function applyRecLayout() {
     $("gen-settings").append($("rp-settings"));
   }
   $("rp-name").textContent = title ? "Replay" : "Instant replay";
-  if (title) $("rp-save").innerHTML = SAVE_ICON; else $("rp-save").textContent = "Save now";
+  renderReplay();
 }
 applyRecLayout();
 let recStatus = { state: "off", secs: 0, bytes: 0, target: "" };
@@ -3488,6 +3489,13 @@ $("rp-toggle").onchange = (e) => {
 $("rp-save").onclick = async () => {
   $("rp-save").disabled = true;
   try { await invoke("replay_save"); } catch (err) { $("replay").title = String(err); }
+};
+
+// Title bar layout: clicking the pill (anywhere but its switch) saves the replay, or turns replay on when it is off.
+$("replay").onclick = (e) => {
+  if (recLayout() !== "title" || !rp.cfg || e.target.closest(".rp-sw")) return;
+  if (!rp.cfg.enabled) $("rp-toggle").click();
+  else if (!$("rp-save").disabled) $("rp-save").onclick();
 };
 
 const HK_NAMES = {
