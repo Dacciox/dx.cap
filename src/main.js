@@ -3586,7 +3586,7 @@ $("rp-x").onclick = $("rp-cancel").onclick = closeDlg;
 const showTab = (t) => {
   for (const b of $("set-tabs").children) b.classList.toggle("on", b.dataset.t === t);
   for (const p of document.querySelectorAll("#rp-dlg .tabpane")) p.hidden = p.dataset.t !== t;
-  $("rp-dlg").querySelector(".body").scrollTop = 0;
+  $("rp-dlg").querySelector(".setpanes").scrollTop = 0;
 };
 $("set-tabs").onclick = (e) => { const t = e.target.dataset?.t; if (t) showTab(t); };
 $("rp-folder-pick").onclick = async () => {
