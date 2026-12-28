@@ -3409,8 +3409,8 @@ function renderReplay() {
   const el = $("replay"), state = st.state || "off";
   el.className = state;
   $("rp-toggle").checked = cfg.enabled;
-  const names = { off: "off", waiting: "waiting for a game", recording: "recording", saving: "saving…", blocked: "paused: capture blocked", paused: "paused while recording" };
-  $("rp-state").textContent = "· " + (names[state] ?? state);
+  const names = { off: "off", waiting: "waiting for a game", recording: "recording", saving: "saving…", blocked: "paused: capture blocked", paused: "" };
+  $("rp-state").textContent = names[state] === "" ? "" : "· " + (names[state] ?? state); // nothing to say while a recording runs
   let sub = "";
   if (state === "recording") sub = `${fmtBuf(cfg.length_secs)} buffer`; // the configured length; no live counter
   else if (state === "waiting" && st.last_game) sub = `${st.last_game} closed. You can still save it for a minute.`;
