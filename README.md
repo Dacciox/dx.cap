@@ -79,7 +79,8 @@ A free-form board for images, sounds, videos, notes, links and small flowcharts.
 - Drop images, audio and videos from Explorer, or paste them: **Ctrl+C** in the library copies everything selected, **Ctrl+V** lays it all out on the canvas. Text and links can be pasted too. YouTube links become players, links to an image show the image, other links become a card. Files are linked by their path (move the file and the canvas can't find it); pasted pictures that aren't a file are stored inside the canvas file.
 - Videos play on the canvas. Double-click one (or its fullscreen button) for the fullscreen player; **Esc** goes back to the canvas at the same spot.
 - Click the name at the top left (or press **F2**) to rename the file. The screenshot editor's file name at the bottom left works the same way.
-- **T** text, **N** text card, **R** / **O** / **D** flowchart shapes, **A** connector. Double-click edits text and arrow labels, double-click on empty space adds text.
+- **T** text, **N** text card, **R** / **O** / **D** flowchart shapes, **A** connector. Double-click edits whatever is under the mouse (notes, shapes, arrow labels), double-click on empty space adds text. Text is centered; the toolbar above a selected item sets left or right.
+- **P** draws: pick a color and thickness, hold **Shift** for a straight line, **E** switches to the eraser. **V** or **Esc** stops drawing. A finished stroke can be moved, resized and recolored like anything else.
 - Drag any edge to resize, the round handle above an image to rotate it. **G** toggles grid snapping (15° steps for rotation), **Ctrl** flips it while dragging. Hold **Shift** for the connector dots.
 - **Space** + drag or the middle mouse button pans, **Ctrl+wheel** zooms, **F** fits everything, **Ctrl+Z** / **Ctrl+Y** undo and redo.
 
