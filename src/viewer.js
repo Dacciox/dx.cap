@@ -522,7 +522,8 @@ const audio = (() => {
     root.classList.toggle("playing", !au.paused);
   }
   au.onplay = au.onpause = syncPlay;
-  au.onended = () => { if (rep) { au.currentTime = 0; au.play(); } else next(1, true); };
+  // With repeat on, au.loop lets the media pipeline wrap around itself (seamless); seeking back from onended left an audible gap.
+  au.onended = () => { if (rep) { au.currentTime = 0; au.play(); } else next(1, true); }; // fallback only; a looping element never ends
   au.onerror = () => toast("Can't play this file");
   au.onloadedmetadata = () => { const t = cur(); if (t && !t.duration && au.duration) { t.duration = au.duration; refreshRow(t); } fillNow(); };
   function setVol(v, save = true) {
@@ -540,7 +541,7 @@ const audio = (() => {
   $("anext").onclick = () => next(1);
   $("aprev").onclick = () => { if (au.currentTime > 3) au.currentTime = 0; else next(-1); };
   $("ashuf").onclick = () => { shuf = !shuf; $("ashuf").classList.toggle("on", shuf); };
-  $("arep").onclick = () => { rep = !rep; $("arep").classList.toggle("on", rep); };
+  $("arep").onclick = () => { rep = !rep; au.loop = rep; $("arep").classList.toggle("on", rep); };
   $("avol").oninput = (e) => setVol(+e.target.value);
   $("amute").onclick = () => { muted = !muted; au.muted = muted; put("amute", muted ? "mute" : "vol", 17); $("amute").classList.toggle("on", muted); };
   $("alist").onclick = togglePlaylist;
