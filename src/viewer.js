@@ -317,6 +317,7 @@ const audio = (() => {
     au.currentTime = 0;
     $("acur").textContent = "0:00";
     fetchEnv(t);
+    if (rep) lpLoad(t);
     if (play) au.play().catch(() => toast("Can't play this file")); else au.pause();
     drawWave();
   }
@@ -509,6 +510,7 @@ const audio = (() => {
   function tick() {
     if (current !== "audio") return;
     drawViz();
+    lpCheck();
     const dur = au.duration || cur()?.duration || 0;
     $("acur").textContent = fmt(au.currentTime);
     if (dur && $("adur").textContent !== fmt(dur)) $("adur").textContent = fmt(dur);
@@ -516,19 +518,65 @@ const audio = (() => {
   }
   (function loop() { tick(); requestAnimationFrame(loop); })();
 
+  // ---- sample-accurate repeat
+  // A looping <audio> element still glitches at the wrap for some formats (MP3 padding, seek-back latency), so with repeat on the track is also
+  // decoded and played from a looping AudioBufferSource. The element stays the clock/UI (muted while the source plays); tick() re-syncs if they drift apart.
+  const lp = { ctx: null, gain: null, src: null, buf: null, path: "", t0: 0, id: 0 };
+  const LP_MAX_SECONDS = 900; // longer tracks would need a lot of memory once decoded; they keep the native loop
+  const applyMute = () => { au.muted = muted || !!lp.src; if (lp.gain) lp.gain.gain.value = muted ? 0 : au.volume; };
+  function lpStop() {
+    if (lp.src) { try { lp.src.stop(); } catch {} lp.src.disconnect(); lp.src = null; }
+    applyMute();
+  }
+  async function lpLoad(t) {
+    if (!t) return;
+    if (lp.path === t.path) { if (lp.buf) lpStart(); return; }
+    lpStop(); lp.buf = null; lp.path = t.path;
+    const id = ++lp.id;
+    try {
+      if (t.duration > LP_MAX_SECONDS) throw 0;
+      const ab = await (await fetch(convertFileSrc(t.path))).arrayBuffer();
+      if (!lp.ctx) { lp.ctx = new AudioContext(); lp.gain = lp.ctx.createGain(); lp.gain.connect(lp.ctx.destination); }
+      const b = await lp.ctx.decodeAudioData(ab);
+      if (id === lp.id) lp.buf = b;
+    } catch { if (id === lp.id) lp.path = ""; return; }
+    lpStart();
+  }
+  async function lpStart() {
+    if (!rep || !lp.buf || au.paused || lp.path !== cur()?.path) return;
+    if (lp.ctx.state !== "running") await lp.ctx.resume().catch(() => {});
+    if (lp.ctx.state !== "running" || !rep || au.paused || lp.path !== cur()?.path) return;
+    lpStop();
+    const off = au.currentTime % lp.buf.duration;
+    const s = lp.ctx.createBufferSource();
+    s.buffer = lp.buf; s.loop = true; s.connect(lp.gain);
+    s.start(0, off);
+    lp.t0 = lp.ctx.currentTime - off; lp.src = s;
+    applyMute();
+  }
+  function lpCheck() {
+    if (!lp.src) return;
+    const d = lp.buf.duration, e = Math.abs(au.currentTime - ((lp.ctx.currentTime - lp.t0) % d));
+    if (Math.min(e, d - e) > 0.25) lpStart(); // seeked (or drifted): restart the source at the element's position
+  }
+  const lpWant = () => { if (rep) lpLoad(cur()); else lpStop(); };
+  au.addEventListener("seeked", lpCheck);
+
   // ---- controls
   function syncPlay() {
     put("aplay", au.paused ? "play" : "pause", 18);
     root.classList.toggle("playing", !au.paused);
   }
-  au.onplay = au.onpause = syncPlay;
-  au.onended = () => { if (rep) { au.currentTime = 0; au.play(); } else next(1, true); };
+  au.onplay = () => { syncPlay(); lpStart(); };
+  au.onpause = () => { syncPlay(); lpStop(); };
+  // With repeat on, au.loop lets the media pipeline wrap around itself (seamless); seeking back from onended left an audible gap.
+  au.onended = () => { if (rep) { au.currentTime = 0; au.play(); } else next(1, true); }; // fallback only; a looping element never ends
   au.onerror = () => toast("Can't play this file");
   au.onloadedmetadata = () => { const t = cur(); if (t && !t.duration && au.duration) { t.duration = au.duration; refreshRow(t); } fillNow(); };
   function setVol(v, save = true) {
     $("avol").value = v; setP($("avol"));
     au.volume = v / 100;
-    muted = false; au.muted = false;
+    muted = false; applyMute();
     put("amute", v ? "vol" : "mute", 17);
     $("amute").classList.remove("on");
     if (save) storeVol(v);
@@ -540,9 +588,9 @@ const audio = (() => {
   $("anext").onclick = () => next(1);
   $("aprev").onclick = () => { if (au.currentTime > 3) au.currentTime = 0; else next(-1); };
   $("ashuf").onclick = () => { shuf = !shuf; $("ashuf").classList.toggle("on", shuf); };
-  $("arep").onclick = () => { rep = !rep; $("arep").classList.toggle("on", rep); };
+  $("arep").onclick = () => { rep = !rep; au.loop = rep; lpWant(); $("arep").classList.toggle("on", rep); };
   $("avol").oninput = (e) => setVol(+e.target.value);
-  $("amute").onclick = () => { muted = !muted; au.muted = muted; put("amute", muted ? "mute" : "vol", 17); $("amute").classList.toggle("on", muted); };
+  $("amute").onclick = () => { muted = !muted; applyMute(); put("amute", muted ? "mute" : "vol", 17); $("amute").classList.toggle("on", muted); };
   $("alist").onclick = togglePlaylist;
   // Waveform seek bar: click or drag to seek, silently (a playing track just keeps playing from where you drag).
   {
